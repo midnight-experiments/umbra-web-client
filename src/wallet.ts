@@ -152,6 +152,11 @@ export class Wallet {
     return wallet;
   }
 
+  /** Whether a sync is running: the topics' messages wait for it to end. */
+  get syncing(): boolean {
+    return this.#syncing !== undefined;
+  }
+
   /** Whether an earlier session left a synced state. */
   get synced(): boolean {
     return this.shielded.state.manifest !== null;
@@ -200,6 +205,7 @@ export class Wallet {
       this.#follow?.synced();
     } catch (e) {
       error = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+      this.#follow?.syncFailed();
     } finally {
       if (timer !== undefined) clearInterval(timer);
     }
@@ -383,6 +389,8 @@ class Follow {
   /** The height the files held are at, per module: a message applies only when it is the next one. */
   #at: { shielded: number | null; dust: number | null } = { shielded: null, dust: null };
   #retry: ReturnType<typeof setTimeout> | undefined;
+  /** Messages that arrived during a sync. */
+  #waiting: TopicMessage[] = [];
 
   constructor(
     readonly wallet: Wallet,
@@ -393,10 +401,28 @@ class Follow {
     this.#connect();
   }
 
-  /** After a sync: the files are at the manifests' heights. */
+  /**
+   * After a sync: the files are at the manifests' heights. The messages that arrived while it ran are applied now,
+   * those of heights the sync already read left out.
+   */
   synced(): void {
     this.#at = { shielded: this.wallet.shielded.state.manifest?.height ?? null, dust: this.wallet.dust?.state.manifest?.height ?? null };
     this.#sinceSync = 0;
+    const waiting = this.#waiting;
+    this.#waiting = [];
+    for (const message of waiting) this.#apply(message);
+  }
+
+  /** After a sync that failed part way: what the files hold is not known to be one height's, so the next sync catches up. */
+  syncFailed(): void {
+    if (this.#waiting.length > 0) this.#gaps++;
+    this.#waiting = [];
+    this.#at = { shielded: null, dust: null };
+  }
+
+  #apply(message: TopicMessage): void {
+    if (message.topic === "mod-shielded.generations") this.#shielded(message.value);
+    else if (message.topic === "mod-dust.generations") this.#dust(message.value);
   }
 
   status(): NonNullable<WalletView["following"]> {
@@ -445,8 +471,9 @@ class Follow {
     if (frame.type !== "height") return;
     this.#frames++;
     for (const message of frame.messages ?? []) {
-      if (message.topic === "mod-shielded.generations") this.#shielded(message.value);
-      else if (message.topic === "mod-dust.generations") this.#dust(message.value);
+      // A sync reads the same heights from the routes: a message that arrives while one runs waits for its end.
+      if (this.wallet.syncing) this.#waiting.push(message);
+      else this.#apply(message);
     }
     this.#sinceSync++;
     this.onChange();
@@ -462,8 +489,12 @@ class Follow {
 
   #shielded(value: TopicMessage["value"]): void {
     const w = this.wallet.shielded;
+    // A height the files already hold is left out; one past the next is a gap, which the next sync closes.
     if (this.#at.shielded === null || value.height !== this.#at.shielded + 1) {
-      if (this.#at.shielded !== null && value.height > this.#at.shielded + 1) this.#gaps++;
+      if (this.#at.shielded !== null && value.height > this.#at.shielded + 1) {
+        this.#gaps++;
+        this.#at.shielded = null;
+      }
       return;
     }
     const commitments = fromHex(value.entries.commitments ?? "");
@@ -495,7 +526,10 @@ class Follow {
     const w = this.wallet.dust;
     if (w === undefined) return;
     if (this.#at.dust === null || value.height !== this.#at.dust + 1) {
-      if (this.#at.dust !== null && value.height > this.#at.dust + 1) this.#gaps++;
+      if (this.#at.dust !== null && value.height > this.#at.dust + 1) {
+        this.#gaps++;
+        this.#at.dust = null;
+      }
       return;
     }
     const owner = this.wallet.keys.dustPublicKey!;
