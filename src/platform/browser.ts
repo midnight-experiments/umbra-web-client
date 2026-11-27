@@ -17,7 +17,7 @@ const bytesOf = async (url: string): Promise<Uint8Array> => {
   return new Uint8Array(await response.arrayBuffer());
 };
 
-export async function browserPlatform(options: { readonly persist: boolean }): Promise<Platform> {
+export async function browserPlatform(options: { readonly persist: boolean; readonly scanPorts: readonly MessagePort[] }): Promise<Platform> {
   const module = await compileKernel(await bytesOf(kernelUrl));
   const kernel = new Kernel(module);
   // The bytes are checked against the digest compiled into the client layer, not one fetched with them.
@@ -28,8 +28,7 @@ export async function browserPlatform(options: { readonly persist: boolean }): P
   } catch {
     storage = new MemoryStorage();
   }
-  const threads = Math.max(1, Math.min(8, (navigator.hardwareConcurrency ?? 2) - 1));
-  const pool = scanPool(module, kernel, threads);
+  const pool = scanPool(module, kernel, options.scanPorts);
   return {
     ledger,
     kernel,
@@ -37,7 +36,9 @@ export async function browserPlatform(options: { readonly persist: boolean }): P
     storage,
     fetch: (input, init) => fetch(input, init),
     scan: pool.scan,
-    scannerName: pool.name,
+    get scannerName() {
+      return pool.name();
+    },
     openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
     now: () => performance.now(),
   };

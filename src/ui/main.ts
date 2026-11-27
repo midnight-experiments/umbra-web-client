@@ -30,9 +30,18 @@ const ui = {
   form: { server: `${location.origin}/umbra`, startDate: "", persist: true, genesis: PREPROD_GENESIS, every: "10" },
 };
 
+let workerReady: () => void = () => undefined;
+const ready = new Promise<void>((resolve) => {
+  workerReady = resolve;
+});
+
 worker.onmessage = (event: MessageEvent<Reply>) => {
   const reply = event.data;
   if ("event" in reply) {
+    if (reply.event === "ready") {
+      workerReady();
+      return;
+    }
     if (reply.event === "phases") ui.phases = reply.phases;
     else ui.state = reply.state;
     render();
@@ -44,12 +53,26 @@ worker.onmessage = (event: MessageEvent<Reply>) => {
   else entry?.resolve(reply.state);
 };
 
-function call(request: Request): Promise<State | undefined> {
+async function call(request: Request, transfer: Transferable[] = []): Promise<State | undefined> {
+  await ready;
   const id = nextId++;
   return new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject });
-    worker.postMessage({ id, request });
+    worker.postMessage({ id, request }, transfer);
   });
+}
+
+// The scan's threads: workers made by the page, each reached by the wallet's worker over a port of its own.
+{
+  const threads = Math.max(1, Math.min(8, (navigator.hardwareConcurrency ?? 2) - 1));
+  const ports: MessagePort[] = [];
+  for (let i = 0; i < threads; i++) {
+    const channel = new MessageChannel();
+    const scanner = new Worker(new URL("../scan/scan-worker.ts", import.meta.url), { type: "module" });
+    scanner.postMessage({ port: channel.port2 }, [channel.port2]);
+    ports.push(channel.port1);
+  }
+  void call({ method: "scan-ports", ports }, ports);
 }
 
 async function run(what: string, request: Request): Promise<void> {

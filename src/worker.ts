@@ -11,6 +11,8 @@ import { type SyncReport, Wallet, type WalletOptions, type WalletView } from "./
 
 export type Request =
   | { readonly method: "open"; readonly server: string; readonly secret: string; readonly options: WalletOptions; readonly persist: boolean }
+  /** The ports of the page's scan workers, sent once before the first `open`. */
+  | { readonly method: "scan-ports"; readonly ports: readonly MessagePort[] }
   | { readonly method: "sync" }
   | { readonly method: "history" }
   | { readonly method: "view" }
@@ -28,11 +30,14 @@ export interface State {
 
 export type Reply =
   | { readonly id: number; readonly state?: State; readonly error?: string }
+  /** Sent once, when the worker's modules are loaded and it takes requests. */
+  | { readonly event: "ready" }
   | { readonly event: "phases"; readonly phases: readonly PhaseCost[] }
   | { readonly event: "change"; readonly state: State };
 
 let platform: Platform | undefined;
 let persisted = false;
+let scanPorts: readonly MessagePort[] = [];
 let wallet: Wallet | undefined;
 const post = (reply: Reply): void => (self as unknown as Worker).postMessage(reply);
 
@@ -43,9 +48,12 @@ const state = (): State => {
 
 async function handle(request: Request): Promise<State | undefined> {
   switch (request.method) {
+    case "scan-ports":
+      scanPorts = request.ports;
+      return undefined;
     case "open": {
       wallet?.close();
-      if (platform === undefined || persisted !== request.persist) platform = await browserPlatform({ persist: request.persist });
+      if (platform === undefined || persisted !== request.persist) platform = await browserPlatform({ persist: request.persist, scanPorts });
       persisted = request.persist;
       wallet = await Wallet.open(platform, request.server, request.secret, request.options);
       return state();
@@ -81,3 +89,7 @@ self.onmessage = (event: MessageEvent<{ id: number; request: Request }>) => {
     (error: unknown) => post({ id, error: error instanceof Error ? error.message : String(error) }),
   );
 };
+
+// The ledger's WebAssembly loads while this module is evaluated: a message posted before this line would find no
+// handler, so the page waits for this one.
+post({ event: "ready" });

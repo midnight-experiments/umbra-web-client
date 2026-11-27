@@ -27,7 +27,7 @@ export interface Platform {
   readonly ipir: IpirClient;
   readonly storage: Storage;
   readonly fetch: typeof fetch;
-  /** The scan of the commitments file; how it ran (`cpu`, `cpu × n`, `webgpu`) is `scannerName`. */
+  /** The scan of the commitments file; how the last one ran (the CPU's threads, or WebGPU) is `scannerName`. */
   readonly scan: Scanner;
   readonly scannerName: string;
   readonly openSocket: (url: string) => SocketLike;

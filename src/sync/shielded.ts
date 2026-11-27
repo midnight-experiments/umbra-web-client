@@ -261,7 +261,7 @@ async function syncOnce(ctx: SyncContext, wallet: ShieldedWallet): Promise<Shiel
   const found = await meter.phase("shielded · scan", async (note) => {
     const from = (wallet.state.scanned - wallet.state.start[0]) * COMMITMENT_ENTRY_BYTES;
     const entries = wallet.commitments.subarray(from);
-    const hits = await platform.scan(entries, keys.scanSecret);
+    const hits = await platform.scan(entries, keys.scanSecret, (done, total) => note(`${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} entries`));
     const candidates: ShieldedCandidate[] = [];
     for (const hit of hits) {
       const entry = entries.slice(hit * COMMITMENT_ENTRY_BYTES, (hit + 1) * COMMITMENT_ENTRY_BYTES);

@@ -1,6 +1,6 @@
 /**
  * The scan of the commitments file on the device's cores: the entries cut into pieces, each tested by a Web Worker
- * with its own instance of the kernel. Every piece is tested whatever the others found, and the result is the same as
+ * with its own instance of the kernel, reached over a message port. Every piece is tested whatever the others found, and the result is the same as
  * one thread's.
  */
 
@@ -12,11 +12,16 @@ const PIECE_ENTRIES = 8192;
 
 export interface ScanPool {
   readonly scan: Scanner;
-  readonly name: string;
+  /** How the last scan ran. */
+  readonly name: () => string;
 }
 
-/** A pool of `threads` scan workers over the compiled kernel; one thread in place when workers cannot be made here. */
-export function scanPool(module: WebAssembly.Module, kernel: Kernel, threads: number): ScanPool {
+/**
+ * A pool over the scan workers behind `ports` (made by the page, one port each); with fewer than two, or when they do
+ * not answer, the same scan runs on this thread.
+ */
+export function scanPool(module: WebAssembly.Module, kernel: Kernel, ports: readonly MessagePort[]): ScanPool {
+  let name = "cpu (one thread)";
   const single: Scanner = async (entries, secret, progress) => {
     const hits: number[] = [];
     const total = entries.length / ENTRY_BYTES;
@@ -29,19 +34,44 @@ export function scanPool(module: WebAssembly.Module, kernel: Kernel, threads: nu
     }
     return hits;
   };
-  let workers: Worker[] = [];
-  try {
-    if (typeof Worker === "undefined" || threads < 2) return { scan: single, name: "cpu (one thread)" };
-    workers = Array.from({ length: threads }, () => new Worker(new URL("./scan-worker.ts", import.meta.url), { type: "module" }));
-    for (const w of workers) w.postMessage({ module });
-  } catch {
-    for (const w of workers) w.terminate();
-    return { scan: single, name: "cpu (one thread)" };
+  let workers = [...ports];
+  /** Settles once every scan worker holds its kernel; rejects when one does not answer. */
+  let ready: Promise<void> = Promise.reject(new Error("no scan workers were given"));
+  ready.catch(() => undefined);
+  const stop = (): void => {
+    for (const w of workers) w.close();
+    workers = [];
+  };
+  if (workers.length >= 2) {
+    ready = Promise.all(
+      workers.map(
+        (w) =>
+          new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("a scan worker did not start")), 8000);
+            w.onmessage = (event: MessageEvent<{ ready?: boolean; error?: string }>) => {
+              clearTimeout(timer);
+              if (event.data.ready === true) resolve();
+              else reject(new Error(event.data.error ?? "a scan worker did not start"));
+            };
+            w.postMessage({ module });
+          }),
+      ),
+    ).then(() => undefined);
+    ready.catch(() => undefined);
   }
   let nextId = 0;
   const scan: Scanner = async (entries, secret, progress) => {
     const total = entries.length / ENTRY_BYTES;
     if (total <= PIECE_ENTRIES) return single(entries, secret, progress);
+    try {
+      await ready;
+    } catch (error) {
+      // Scan workers that do not answer: the same scan on this thread.
+      stop();
+      name = `cpu (one thread; ${(error as Error).message})`;
+      return single(entries, secret, progress);
+    }
+    name = `cpu (${workers.length} threads)`;
     const pieces: number[] = [];
     for (let at = 0; at < total; at += PIECE_ENTRIES) pieces.push(at);
     const hits: number[] = [];
@@ -80,5 +110,5 @@ export function scanPool(module: WebAssembly.Module, kernel: Kernel, threads: nu
     );
     return hits.sort((a, b) => a - b);
   };
-  return { scan, name: `cpu (${threads} threads)` };
+  return { scan, name: () => name };
 }
