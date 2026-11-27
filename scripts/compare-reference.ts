@@ -92,6 +92,15 @@ const byCommitment = (rows: Row[]): Map<string, Row> => new Map(rows.map((r) => 
 const refBy = byCommitment(refCoins);
 const walletBy = byCommitment(walletCoins);
 check("shielded: the number of coins", refCoins.length, walletCoins.length);
+// Where each spent coin was spent: the height the wallet read from the nullifier record against the reference's history.
+{
+  const refHeights = Object.fromEntries((ref.shielded.coins as any[]).filter((c) => c.spent && c.spentBy?.height != null).map((c) => [c.commitment, c.spentBy.height]));
+  const walletHeights = Object.fromEntries(
+    (view.shielded.coins as any[]).filter((c) => c.position < zswapEnd && c.spent && c.spentHeight !== undefined && c.spentHeight <= H).map((c) => [c.commitment, c.spentHeight]),
+  );
+  const sortedBy = (o: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
+  check("shielded: the height each spent coin was spent at", sortedBy(refHeights), sortedBy(walletHeights), "the wallet's heights come from the nullifier table, read on demand");
+}
 for (const [commitment, r] of refBy) {
   const w = walletBy.get(commitment);
   if (w === undefined) check(`shielded coin ${commitment.slice(0, 16)}… at position ${r.position}`, r, null, "the wallet did not find this coin");
