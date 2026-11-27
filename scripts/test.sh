@@ -37,7 +37,7 @@ node "$HERE/node-run.mjs" "$BASE"
 
 if [[ "$BROWSER" != none && -x "$BROWSER" ]]; then
   echo "== Browser (headless): $BROWSER"
-  "$BROWSER" --headless=new --disable-gpu --no-first-run --user-data-dir="$PROFILE" "http://localhost:$PORT/" \
+  "$BROWSER" --headless=new --disable-gpu --no-first-run --user-data-dir="$PROFILE" "http://localhost:$PORT/round-trip.html" \
     > "$HERE/results/browser.log" 2>&1 &
   CHROME=$!
   for _ in $(seq 1 120); do [[ "$(grep -c '"web-browser"' "$REPORTS")" -ge 3 ]] && break; sleep 0.5; done

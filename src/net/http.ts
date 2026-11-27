@@ -87,13 +87,21 @@ export class ModuleClient {
 
   async #send(method: "GET" | "POST", path: string, init: { headers?: Record<string, string>; body?: Uint8Array } = {}): Promise<{ response: Response; started: number }> {
     const started = performance.now();
-    const response = await this.#fetch(`${this.#base}/${path}`, {
-      method,
-      ...(init.headers === undefined ? {} : { headers: init.headers }),
-      ...(init.body === undefined ? {} : { body: init.body as Uint8Array<ArrayBuffer> }),
-      cache: "no-store",
-    });
-    return { response, started };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await this.#fetch(`${this.#base}/${path}`, {
+          method,
+          ...(init.headers === undefined ? {} : { headers: init.headers }),
+          ...(init.body === undefined ? {} : { body: init.body as Uint8Array<ArrayBuffer> }),
+          cache: "no-store",
+        });
+        return { response, started };
+      } catch (error) {
+        // A connection the server closed while it sat idle fails the first request sent on it: sent again, twice at most.
+        if (attempt >= 2 || !(error instanceof TypeError)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
+      }
+    }
   }
 
   #count(method: string, path: string, status: number, up: number, down: number, started: number): void {

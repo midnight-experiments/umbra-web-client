@@ -1,0 +1,83 @@
+/// <reference lib="webworker" />
+/**
+ * The wallet in a Web Worker: the page sends it the server's address and the mnemonic once, in memory, and then asks
+ * for syncs and views. The mnemonic and the keys never leave this worker, and nothing of them is stored.
+ */
+
+import type { PhaseCost } from "./net/meter.js";
+import { browserPlatform } from "./platform/browser.js";
+import type { Platform } from "./platform/types.js";
+import { type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
+
+export type Request =
+  | { readonly method: "open"; readonly server: string; readonly secret: string; readonly options: WalletOptions; readonly persist: boolean }
+  | { readonly method: "sync" }
+  | { readonly method: "history" }
+  | { readonly method: "view" }
+  | { readonly method: "follow"; readonly everyHeights: number }
+  | { readonly method: "unfollow" }
+  | { readonly method: "close" }
+  | { readonly method: "forget" };
+
+export interface State {
+  readonly view: WalletView;
+  readonly reports: readonly SyncReport[];
+  readonly synced: boolean;
+  readonly scanner: string;
+}
+
+export type Reply =
+  | { readonly id: number; readonly state?: State; readonly error?: string }
+  | { readonly event: "phases"; readonly phases: readonly PhaseCost[] }
+  | { readonly event: "change"; readonly state: State };
+
+let platform: Platform | undefined;
+let persisted = false;
+let wallet: Wallet | undefined;
+const post = (reply: Reply): void => (self as unknown as Worker).postMessage(reply);
+
+const state = (): State => {
+  if (wallet === undefined) throw new Error("no wallet is open");
+  return { view: wallet.view(), reports: wallet.reports, synced: wallet.synced, scanner: wallet.platform.scannerName };
+};
+
+async function handle(request: Request): Promise<State | undefined> {
+  switch (request.method) {
+    case "open": {
+      wallet?.close();
+      if (platform === undefined || persisted !== request.persist) platform = await browserPlatform({ persist: request.persist });
+      persisted = request.persist;
+      wallet = await Wallet.open(platform, request.server, request.secret, request.options);
+      return state();
+    }
+    case "sync":
+      await wallet!.sync((phases) => post({ event: "phases", phases: phases.map((p) => ({ ...p })) }));
+      return state();
+    case "history":
+      await wallet!.readSpendPlaces();
+      return state();
+    case "view":
+      return state();
+    case "follow":
+      wallet!.follow(request.everyHeights, () => post({ event: "change", state: state() }));
+      return state();
+    case "unfollow":
+      wallet!.stopFollowing();
+      return state();
+    case "forget":
+      await wallet!.forget();
+      return state();
+    case "close":
+      wallet?.close();
+      wallet = undefined;
+      return undefined;
+  }
+}
+
+self.onmessage = (event: MessageEvent<{ id: number; request: Request }>) => {
+  const { id, request } = event.data;
+  handle(request).then(
+    (result) => post({ id, ...(result === undefined ? {} : { state: result }) }),
+    (error: unknown) => post({ id, error: error instanceof Error ? error.message : String(error) }),
+  );
+};
