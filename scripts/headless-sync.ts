@@ -31,6 +31,8 @@ const { values } = parseArgs({
     short: { type: "boolean", default: false },
     calls: { type: "string", default: "4" },
     "no-dust": { type: "boolean", default: false },
+    follow: { type: "string", default: "0" },
+    every: { type: "string", default: "5" },
   },
 });
 
@@ -78,6 +80,26 @@ if (values.history && !failed) {
   reports.push(report);
   printReport(report);
   failed ||= report.error !== undefined;
+}
+
+// Following the topics for a while: each frame's bytes are appended to the files held; a sync runs on the schedule
+// alone. The sync after it checks the files held against the manifest's etags, the bytes the topic brought included.
+if (Number(values.follow) > 0 && !failed) {
+  const before = wallet.reports.length;
+  wallet.follow(Number(values.every), () => undefined);
+  await new Promise((resolve) => setTimeout(resolve, Number(values.follow) * 1000));
+  const status = wallet.view().following;
+  wallet.stopFollowing();
+  process.stdout.write(`\nfollowed for ${values.follow} s: ${JSON.stringify(status)}; ${wallet.reports.length - before} scheduled syncs\n`);
+  for (const report of wallet.reports.slice(before)) {
+    reports.push(report);
+    process.stdout.write(`  ${report.kind} sync at ${report.startedAt}: ${report.totals.ms.toFixed(0)} ms, ${report.totals.requests} requests, ${report.totals.calls} calls, ${kb(report.totals.bytesDown)} down${report.error === undefined ? "" : `  FAILED: ${report.error}`}\n`);
+    failed ||= report.error !== undefined;
+  }
+  const last = await wallet.sync();
+  reports.push(last);
+  printReport(last);
+  failed ||= last.error !== undefined;
 }
 
 const view = wallet.view();
