@@ -1,0 +1,23 @@
+# TEST PROFILE tiny: one column block's masks (20 bytes under tiny; 14,848 under ipir-sp-1), whole (200), with no ETag.
+REQUEST
+GET /mod-shielded/100/masks/commitments/0/2?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
+Host: umbradb.example
+
+BODY 0
+RESPONSE
+HTTP/1.1 200 OK
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 101
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+accept-ranges: bytes
+content-type: application/octet-stream
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+BODY 20
+e63bc2b11ca3aa2047ce7ebe506cd663da97210e

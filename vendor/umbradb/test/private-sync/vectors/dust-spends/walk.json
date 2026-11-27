@@ -1,0 +1,122 @@
+{
+ "about": "A test wallet's walk through the Dust fixture world's spend file at its last height (test/features/mod-dust-spends/fixture-world.ts; its key is a fixed test value given there, not here). Per chain: its first coin's position, and each search: the 4 bytes of the coin's nullifier and the first entry looked at (the first whose position is above the coin's, then the entry after a match); the entries that matched and were kept, with the coin each gave (its position); and the entries that matched and were dropped, their derived coin refused by the check (its commitment is not the one at its position). falseMatches: the entries of other owners sharing a wallet coin's 4 bytes.",
+ "file": "5053534455535431000c0406c29ad8ca0604e95c04594171a1ade95c04599bae8478b13e29628796bac612bfa6fd1f54c2f2ce870ef9ee0a56d27210dbfe1b4cd9f0018afef8aebdeb9101120000a03800a03800c07000a03800a038c07014010100ee07010100f10700f2070100f5070101010c000000000000000100000100",
+ "entries": 12,
+ "prefixes": [
+  "e95c0459",
+  "4171a1ad",
+  "e95c0459",
+  "9bae8478",
+  "b13e2962",
+  "8796bac6",
+  "12bfa6fd",
+  "1f54c2f2",
+  "ce870ef9",
+  "ee0a56d2",
+  "7210dbfe",
+  "1b4cd9f0"
+ ],
+ "falseMatches": [
+  {
+   "entry": 0,
+   "of": "A"
+  },
+  {
+   "entry": 4,
+   "of": "C"
+  },
+  {
+   "entry": 9,
+   "of": "A2"
+  }
+ ],
+ "chains": [
+  {
+   "name": "A",
+   "firstCoinPosition": 0,
+   "searches": [
+    {
+     "prefix": "e95c0459",
+     "from": 0
+    },
+    {
+     "prefix": "1281a53f",
+     "from": 1
+    },
+    {
+     "prefix": "12bfa6fd",
+     "from": 3
+    },
+    {
+     "prefix": "ee0a56d2",
+     "from": 7
+    },
+    {
+     "prefix": "8b952b35",
+     "from": 10
+    }
+   ],
+   "kept": [
+    {
+     "entry": 2,
+     "position": 6
+    },
+    {
+     "entry": 6,
+     "position": 10
+    }
+   ],
+   "dropped": [
+    0,
+    9
+   ]
+  },
+  {
+   "name": "B",
+   "firstCoinPosition": 2,
+   "searches": [
+    {
+     "prefix": "8796bac6",
+     "from": 0
+    },
+    {
+     "prefix": "ce870ef9",
+     "from": 6
+    },
+    {
+     "prefix": "d86278b8",
+     "from": 9
+    }
+   ],
+   "kept": [
+    {
+     "entry": 5,
+     "position": 9
+    },
+    {
+     "entry": 8,
+     "position": 13
+    }
+   ],
+   "dropped": []
+  },
+  {
+   "name": "C",
+   "firstCoinPosition": 3,
+   "searches": [
+    {
+     "prefix": "b13e2962",
+     "from": 0
+    },
+    {
+     "prefix": "747662ba",
+     "from": 5
+    }
+   ],
+   "kept": [],
+   "dropped": [
+    4
+   ]
+  }
+ ]
+}

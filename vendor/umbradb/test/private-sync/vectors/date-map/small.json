@@ -1,0 +1,30 @@
+{
+  "description": "A date map worked by hand. T0 = 1,000 (not a day's start), so day j starts at 1,000 + 86,400 j. Block 2 is one second before day 1 and block 3 exactly at it; day 2 has no block, so block 5 is the first block on or after the starts of days 2 and 3; block 6's counters do not grow. A block is [height, time, first counter before, second counter before]; a lookup is [date, day, pointer]. The bytes: T0 e803000000000000, day 0 00 00, day 1 05 02, day 2 07 aa02 (298), day 3 00 00.",
+  "counters": ["first", "second"],
+  "t0": 1000,
+  "blocks": [
+    [0, 1000, 0, 0],
+    [1, 50000, 3, 1],
+    [2, 87399, 4, 2],
+    [3, 87400, 5, 2],
+    [4, 87401, 9, 2],
+    [5, 260205, 12, 300],
+    [6, 260300, 12, 300]
+  ],
+  "pointers": [
+    [0, 0],
+    [5, 2],
+    [12, 300],
+    [12, 300]
+  ],
+  "lookups": [
+    [999, 0, 0, 0],
+    [1000, 0, 0, 0],
+    [87399, 0, 0, 0],
+    [87400, 1, 5, 2],
+    [173800, 2, 12, 300],
+    [260200, 3, 12, 300],
+    [1000000000, 3, 12, 300]
+  ],
+  "bytes": "e8030000000000000000050207aa020000"
+}

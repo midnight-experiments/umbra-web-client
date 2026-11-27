@@ -1,0 +1,26 @@
+# A read whose If-Match names a version the file no longer is: 412, nothing of the file, the current ETag.
+REQUEST
+GET /demo/file/commitments HTTP/1.1
+Host: umbradb.example
+Range: bytes=36-71
+If-Match: "0000000000000000000000000000000000000000000000000000000000000000"
+
+BODY 0
+RESPONSE
+HTTP/1.1 412 Precondition Failed
+content-type: application/json; charset=utf-8
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 7
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+accept-ranges: bytes
+etag: "107de2bc788e11029f7851f8e1b0b5afb4e34379c709fc840689ebd3d1f51b5b"
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+BODY 94 text
+{"error":{"code":"precondition-failed","message":"the file's ETag is not one If-Match names"}}

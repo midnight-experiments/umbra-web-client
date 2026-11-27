@@ -1,0 +1,274 @@
+{
+ "about": "The Dust spend file and its index spends-chunks at each height of a generated chain whose era begins at block 2: two full chunks and one still filling by block 9. Per height: the spends before the block (the date map's first counter), the file's entries, size, etag (SHA-256) and mark (where its full chunks end), the index's bytes, and each chunk's byte range (inclusive, as Range writes it), first entry, count, first height and SHA-256. The spends are the test generator's (test/features/mod-dust-spends/stored-spends.ts, GeneratedDust with this stream and these counts per block). Written by test/features/mod-dust-spends/vectors.test.ts.",
+ "stream": "spend file vector",
+ "eraFirstHeight": 2,
+ "spendsAt": {
+  "2": 3,
+  "4": 4093,
+  "5": 0,
+  "6": 2,
+  "7": 4094,
+  "8": 1,
+  "9": 7
+ },
+ "heights": [
+  {
+   "height": 2,
+   "spendsBefore": 0,
+   "entries": 3,
+   "bytes": 67,
+   "etag": "20e48340bb9a34406804c6ff33262be1777b9bf61fd7bae7c8f7ebd2aa200c28",
+   "mark": 0,
+   "index": "0000000000000000",
+   "chunks": [
+    {
+     "range": [
+      0,
+      66
+     ],
+     "first": 0,
+     "count": 3,
+     "firstHeight": 2,
+     "sha256": "20e48340bb9a34406804c6ff33262be1777b9bf61fd7bae7c8f7ebd2aa200c28"
+    }
+   ]
+  },
+  {
+   "height": 3,
+   "spendsBefore": 3,
+   "entries": 5,
+   "bytes": 94,
+   "etag": "a118d52b1560c119fe07d8dfbacd4af9c1ec97b603e427a859726d561cf97d2f",
+   "mark": 0,
+   "index": "0000000000000000",
+   "chunks": [
+    {
+     "range": [
+      0,
+      93
+     ],
+     "first": 0,
+     "count": 5,
+     "firstHeight": 2,
+     "sha256": "a118d52b1560c119fe07d8dfbacd4af9c1ec97b603e427a859726d561cf97d2f"
+    }
+   ]
+  },
+  {
+   "height": 4,
+   "spendsBefore": 5,
+   "entries": 4098,
+   "bytes": 48142,
+   "etag": "9804e40fe0254e9fec3b82da93d2f780f5696a0df66d388aaec6e1ba4c71e5b1",
+   "mark": 48093,
+   "index": "0000000000000000ddbb000000000000",
+   "chunks": [
+    {
+     "range": [
+      0,
+      48092
+     ],
+     "first": 0,
+     "count": 4096,
+     "firstHeight": 2,
+     "sha256": "eaaa6fddde899d6f5d9da1a1f1599e4c73dcae7f05aeed3f30a479cd7ee7706b"
+    },
+    {
+     "range": [
+      48093,
+      48141
+     ],
+     "first": 4096,
+     "count": 2,
+     "firstHeight": 4,
+     "sha256": "42d5a679fceaf2c1d36ea4315996d0d1eb544c131e948edf801dc9d8d79c014d"
+    }
+   ]
+  },
+  {
+   "height": 5,
+   "spendsBefore": 4098,
+   "entries": 4098,
+   "bytes": 48142,
+   "etag": "9804e40fe0254e9fec3b82da93d2f780f5696a0df66d388aaec6e1ba4c71e5b1",
+   "mark": 48093,
+   "index": "0000000000000000ddbb000000000000",
+   "chunks": [
+    {
+     "range": [
+      0,
+      48092
+     ],
+     "first": 0,
+     "count": 4096,
+     "firstHeight": 2,
+     "sha256": "eaaa6fddde899d6f5d9da1a1f1599e4c73dcae7f05aeed3f30a479cd7ee7706b"
+    },
+    {
+     "range": [
+      48093,
+      48141
+     ],
+     "first": 4096,
+     "count": 2,
+     "firstHeight": 4,
+     "sha256": "42d5a679fceaf2c1d36ea4315996d0d1eb544c131e948edf801dc9d8d79c014d"
+    }
+   ]
+  },
+  {
+   "height": 6,
+   "spendsBefore": 4098,
+   "entries": 4100,
+   "bytes": 48164,
+   "etag": "4f5d4b6967791cef6394d1cd002871144f2de3ea1d4ff131cd42ce88991a00e2",
+   "mark": 48093,
+   "index": "0000000000000000ddbb000000000000",
+   "chunks": [
+    {
+     "range": [
+      0,
+      48092
+     ],
+     "first": 0,
+     "count": 4096,
+     "firstHeight": 2,
+     "sha256": "eaaa6fddde899d6f5d9da1a1f1599e4c73dcae7f05aeed3f30a479cd7ee7706b"
+    },
+    {
+     "range": [
+      48093,
+      48163
+     ],
+     "first": 4096,
+     "count": 4,
+     "firstHeight": 4,
+     "sha256": "844f763ca8266df811fad81841423bcb0d08cb10ae763fb6cb970dbd342a3b80"
+    }
+   ]
+  },
+  {
+   "height": 7,
+   "spendsBefore": 4100,
+   "entries": 8194,
+   "bytes": 96470,
+   "etag": "d3c2ef6270327b0d76d4356b111f1b34bfb6b5d9ac6e1dcd12a5f588a0912c39",
+   "mark": 96417,
+   "index": "0000000000000000ddbb000000000000a178010000000000",
+   "chunks": [
+    {
+     "range": [
+      0,
+      48092
+     ],
+     "first": 0,
+     "count": 4096,
+     "firstHeight": 2,
+     "sha256": "eaaa6fddde899d6f5d9da1a1f1599e4c73dcae7f05aeed3f30a479cd7ee7706b"
+    },
+    {
+     "range": [
+      48093,
+      96416
+     ],
+     "first": 4096,
+     "count": 4096,
+     "firstHeight": 4,
+     "sha256": "17d8262a2244e5dd2267f4be984302bf4d726df7871412d93694cd363679d12f"
+    },
+    {
+     "range": [
+      96417,
+      96469
+     ],
+     "first": 8192,
+     "count": 2,
+     "firstHeight": 7,
+     "sha256": "6cbaaee70d1d5c29847b18328a40ebdf18207cbf04cb4e50b11ad107ffa47761"
+    }
+   ]
+  },
+  {
+   "height": 8,
+   "spendsBefore": 8194,
+   "entries": 8195,
+   "bytes": 96485,
+   "etag": "8d7e6839bbdacf47369c491e4cc839e625ed12ed729910aeb0aebe1b6ec762cb",
+   "mark": 96417,
+   "index": "0000000000000000ddbb000000000000a178010000000000",
+   "chunks": [
+    {
+     "range": [
+      0,
+      48092
+     ],
+     "first": 0,
+     "count": 4096,
+     "firstHeight": 2,
+     "sha256": "eaaa6fddde899d6f5d9da1a1f1599e4c73dcae7f05aeed3f30a479cd7ee7706b"
+    },
+    {
+     "range": [
+      48093,
+      96416
+     ],
+     "first": 4096,
+     "count": 4096,
+     "firstHeight": 4,
+     "sha256": "17d8262a2244e5dd2267f4be984302bf4d726df7871412d93694cd363679d12f"
+    },
+    {
+     "range": [
+      96417,
+      96484
+     ],
+     "first": 8192,
+     "count": 3,
+     "firstHeight": 7,
+     "sha256": "6fc0d30984e14023f60703e0f3f48b4580e40dabfac71952b93ea9f5f82c646d"
+    }
+   ]
+  },
+  {
+   "height": 9,
+   "spendsBefore": 8195,
+   "entries": 8202,
+   "bytes": 96575,
+   "etag": "858a4c7f7e109190881c4807a42cae8f92a719687fdea2fcbf91e075b52f7d7d",
+   "mark": 96417,
+   "index": "0000000000000000ddbb000000000000a178010000000000",
+   "chunks": [
+    {
+     "range": [
+      0,
+      48092
+     ],
+     "first": 0,
+     "count": 4096,
+     "firstHeight": 2,
+     "sha256": "eaaa6fddde899d6f5d9da1a1f1599e4c73dcae7f05aeed3f30a479cd7ee7706b"
+    },
+    {
+     "range": [
+      48093,
+      96416
+     ],
+     "first": 4096,
+     "count": 4096,
+     "firstHeight": 4,
+     "sha256": "17d8262a2244e5dd2267f4be984302bf4d726df7871412d93694cd363679d12f"
+    },
+    {
+     "range": [
+      96417,
+      96574
+     ],
+     "first": 8192,
+     "count": 10,
+     "firstHeight": 7,
+     "sha256": "01c4cd4af4818b28248cf0db7c151689d397809b49f5515ac960c6a81e87fb0c"
+    }
+   ]
+  }
+ ]
+}

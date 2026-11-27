@@ -1,0 +1,245 @@
+{
+  "capacity": 3,
+  "description": "A table of the IPIR+SP profile ipir-sp-1 as the server's add-on holds it (docs/private-sync/ipir-sp/request-and-answer.md): 2,048 rows allocated for 3 column blocks, built with the cells of 2 (cell (row, col) is the low 16 bits of lowbias32(col * rows + row); the third block's cells are zeros), then a record written into the third block, which is compiled and served. One call of four requests, each built from fixed randomness (SHA-256 of ASCII ipir-sp/vector/, then rows and row as u64 little-endian), is answered at both steps: a request does not depend on the column count. blockMasks holds the masks of the blocks compiled at the step, each 14,848 bytes with no header (the build's two blocks, then the third block alone); a masks file is the magic RNP3, the setup identifier, every served block's first mask, then every one's second mask. answers holds the call's answers end to end. cellsSha256 is the SHA-256 of a read row's cells as u16 little-endian; firstCells and lastCells are its first and last four cells.",
+  "profile": "ipir-sp-1",
+  "requests": [
+    {
+      "randomness": "721fdd0f423af5e621b7b8671f6586c59ea6ff66db294c7bbdef051072ea04b7",
+      "requestBytes": 40228,
+      "requestSha256": "900a34080e3db54cd016524a28852d80e3c0e85e37b2a8cb16f0f23340ab2395",
+      "row": 0
+    },
+    {
+      "randomness": "fc429ae6cf3931239469d6796f36dd84caad890a8c08952bed7b567a45b4fb95",
+      "requestBytes": 40228,
+      "requestSha256": "3dc8309670cea3345c4c2aa8deca979bc097b2525552237e8ff9e95bd2d60a22",
+      "row": 1
+    },
+    {
+      "randomness": "a35c29e5999e0861c63338768b93bb3cbffd146bd9ff7f29a1be58f4f7f94a2a",
+      "requestBytes": 40228,
+      "requestSha256": "0757b61b35ca40deac8dbd0300c41b6300ce03e477607aacf023055d51989bf5",
+      "row": 1234
+    },
+    {
+      "randomness": "fe75a88608a53c4795f6a6057c8d1809a7fbd13c378cd1244696b99b725e675a",
+      "requestBytes": 40228,
+      "requestSha256": "f3a868cf9cefab37e5bbab7bf2e310602407f8b10ecf09c5285cd073d1535559",
+      "row": 2047
+    }
+  ],
+  "rows": 2048,
+  "setupId": "e3c3440da6949391aa12bd4a4f981ec2aa2e17062a6da0b05bd035cfad20161e",
+  "steps": [
+    {
+      "answerBytes": 11332,
+      "answers": "answers-build.bin",
+      "answersSha256": "14b6d7987637a1dce854d9871944e69a35a48ad8a1966dbe8600f298603106ec",
+      "blockMasks": "block-masks-build.bin",
+      "blockMasksSha256": "dc9743bbcf2c2319de79d074978b2988f56d388cf1d42d2b7977308fbbf64520",
+      "masksFileBytes": 29732,
+      "masksFileSha256": "235360cac04bf88d60f915e681a5b407c7a29cf8999845a498a2cabe6d0724f4",
+      "reads": [
+        {
+          "cellsSha256": "8cebbc42ba29ca68a2c1d2a2590ff7b61d4f167c5964c9df515f984f47c8e998",
+          "firstCells": [
+            0,
+            58255,
+            57832,
+            65061
+          ],
+          "lastCells": [
+            11528,
+            37188,
+            7323,
+            45897
+          ],
+          "row": 0
+        },
+        {
+          "cellsSha256": "b6df11f821f9b2dc14e9bcf37426615a571a12b63df6eba1e6994c509cb25846",
+          "firstCells": [
+            37056,
+            52650,
+            33673,
+            58865
+          ],
+          "lastCells": [
+            53276,
+            36875,
+            21186,
+            47418
+          ],
+          "row": 1
+        },
+        {
+          "cellsSha256": "e082ce3f584b9edcef46efd055eec43e88d036ae65abc0d8dfc7b0d61aa88fad",
+          "firstCells": [
+            29294,
+            8068,
+            14277,
+            28211
+          ],
+          "lastCells": [
+            950,
+            41916,
+            61600,
+            50646
+          ],
+          "row": 1234
+        },
+        {
+          "cellsSha256": "966139f1eeee45d649e9f83c6819118c01d5586f3fa0b882b616ee3733c0d7d0",
+          "firstCells": [
+            48867,
+            10740,
+            334,
+            40099
+          ],
+          "lastCells": [
+            51859,
+            32863,
+            29812,
+            43287
+          ],
+          "row": 2047
+        }
+      ],
+      "served": 2,
+      "step": "build"
+    },
+    {
+      "answerBytes": 16964,
+      "answers": "answers-grow.bin",
+      "answersSha256": "9f4816c81ca173229c0b2c76e26252296851125407d721526003008803d02d30",
+      "blockMasks": "block-masks-grow.bin",
+      "blockMasksSha256": "cf45c596078e2309d6bb614b1d78f7202b93361fae2d8d1954cc847ba52fbcc8",
+      "compiled": 2,
+      "masksFileBytes": 44580,
+      "masksFileSha256": "5e9a837e26421cb355b737f65f6b52bc7d94dd6cf4e69654c3008838aa9b6ec5",
+      "reads": [
+        {
+          "cellsSha256": "b27f63d24a0d970cf2da16eb6056fadce63b808db6299ad8d3d48d7dc3428ba0",
+          "firstCells": [
+            0,
+            58255,
+            57832,
+            65061
+          ],
+          "lastCells": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "row": 0
+        },
+        {
+          "cellsSha256": "cac4e39fdbf1f353da2c15e4c50713a0a7526c2cecc8c3a899cc5eb2de5da93b",
+          "firstCells": [
+            37056,
+            52650,
+            33673,
+            58865
+          ],
+          "lastCells": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "row": 1
+        },
+        {
+          "cellsSha256": "13f2d90c1c9f60dbc0ada50cda09a343d73d3f5163a66ea036ed42998081c478",
+          "firstCells": [
+            29294,
+            8068,
+            14277,
+            28211
+          ],
+          "lastCells": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "row": 1234
+        },
+        {
+          "cellsSha256": "49d6be6726ef171d8646541f3c36e88bab006c681c11d377f8667189514318d0",
+          "firstCells": [
+            48867,
+            10740,
+            334,
+            40099
+          ],
+          "lastCells": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "row": 2047
+        }
+      ],
+      "served": 3,
+      "step": "grow",
+      "write": {
+        "cells": [
+          4096,
+          4353,
+          4610,
+          4867,
+          5124,
+          5381,
+          5638,
+          5895,
+          6152,
+          6409,
+          6666,
+          6923,
+          7180,
+          7437,
+          7694,
+          7951,
+          8208,
+          8465,
+          8722,
+          8979,
+          9236,
+          9493,
+          9750,
+          10007,
+          10264,
+          10521,
+          10778,
+          11035,
+          11292,
+          11549,
+          11806,
+          12063,
+          12320,
+          12577,
+          12834,
+          13091,
+          13348,
+          13605,
+          13862,
+          14119,
+          14376,
+          14633,
+          14890,
+          15147,
+          15404,
+          15661,
+          15918,
+          16175,
+          16432
+        ],
+        "col": 4096,
+        "row": 1234
+      }
+    }
+  ]
+}

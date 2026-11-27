@@ -1,0 +1,206 @@
+{
+  "about": "The generations topic's message of each height published after the start, as a module emits it, in order. Written by test/private-sync/tables/module/vectors.test.ts.",
+  "stream": "generations vectors",
+  "messages": [
+    {
+      "height": 11,
+      "entries": {
+        "commitments": "",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 12,
+      "entries": {
+        "commitments": "764c45e8c6d3aff426062964436e24d83c1cb283993183cb9aa67e1cbf29674fac6966e4e0d8e56b9305476b1ffd29596beb788ed039a9fc591c9a99a3fe59ad93b00baa52e87356",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 13,
+      "entries": {
+        "commitments": "2d22cdc766ed13899fcf24c868cc0c47618644c0e1e7e5eab2443fd225a68acc0885bfb1bfa54bfde787b2a5267834a6f0ed7c2dbcae3ba92c6262f9e717a986b5117ae7312f1b48",
+        "nullifiers": "1c4d26f830c5ec2067a5c1e2ebf0"
+      }
+    },
+    {
+      "height": 14,
+      "entries": {
+        "commitments": "ffd3243978739e96c2ecce91f0a7b8545d96863467f4da11938047c1f67f984791575558d5174b12a3ef2387fb96a34542ce49de48f305627aad9b0511f3056fb3cc63722a56abfe33a5b3db0c253d6eef3903bb2b16ada0b3b3fadd1e841266504300ed5fbfb13aff5246b7",
+        "nullifiers": "e6f9033e3a3ef4e87b5e24842dc8"
+      }
+    },
+    {
+      "height": 15,
+      "entries": {
+        "commitments": "5f2094ea728ebbe92fd2c0f90875dda1266a0f40ebc41de44bf9de74e8dcfa8ebc18248b173a99fa98d3d49f6d86fc80eee0d39bc73248083ebc9fce8ca3bafe086d91033152f5505b4b4ffbbf31716b777f55424eef59553256219ce12f2f4803ae1c554d4253bd969ef271",
+        "nullifiers": "3e26c09e2ed93100b59fb06bdb9d"
+      }
+    },
+    {
+      "height": 16,
+      "entries": {
+        "commitments": "",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 17,
+      "entries": {
+        "commitments": "9689a0d8d5cd330b074413035f78c833a9ddc3c74fae21b52bc3975a70b8c842ed32289679b1f1e3f8d055437684fd5ec7e24e84fd894bd70fe161b7625dd5af983907a7213590a3",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 18,
+      "entries": {
+        "commitments": "a78267b33f2258ae8457639a9be1cb7f721420b917a352253120339518195b900d1713df",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 19,
+      "entries": {
+        "commitments": "7cb5a1a6d13ab91cc899e79eba617487dcc497d25777f8c73220fef9ab674a57e8b4330646fc2a1b1b994c51fbeeeae45ccc9de52ed5d924fa3c5de87694c7368472447129a8febb",
+        "nullifiers": "41ec0447da7451"
+      }
+    },
+    {
+      "height": 20,
+      "entries": {
+        "commitments": "e7eb783e73d786a38325669ffb8550480001d4524d5ca68c2db5c7ca7b8cf663c698caac5649c8661f71cbee867bb436889623cdf9bea9b557bf915223e8491ebc7b84ca358f8557",
+        "nullifiers": "a0fbd47fa3cb2c251ae7b4254791"
+      }
+    },
+    {
+      "height": 21,
+      "entries": {
+        "commitments": "6311a3c07e5d922d4ae13370b7c7ca7abdd9d4bda6a4fb37b83f4c6b068a6804471adaf8071224e501f0f4078b57ba67f29d15c9b90fa0af742acfb212320b7242e32d234a91ffee66cb60670269c7d4904d4ce86525f7d552ee9314b0ec5ef491dc5a29d358a2a34a1d9f02",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 22,
+      "entries": {
+        "commitments": "ff73f045c9ffd54561e7d5b4bbe4090b1f02095b090d2e673474f7da48bc0e3c5e317d3fa9e2a17ef736ccdbd6a4bd07a7588b0afb9ff2e065bb37dba8916f8c4a797f3f6e0c0c37",
+        "nullifiers": "d6286747d15734347e9a4368146e"
+      }
+    },
+    {
+      "height": 23,
+      "entries": {
+        "commitments": "",
+        "nullifiers": "86c35e2b33b5cd7e9d9f30c43630"
+      }
+    },
+    {
+      "height": 24,
+      "entries": {
+        "commitments": "b8e418a70a85e91b25c7fd47a93586de76a52a2a243624202d9014658b720efe182213eb",
+        "nullifiers": "4515f7ef6a52134487cf065c258b"
+      }
+    },
+    {
+      "height": 25,
+      "entries": {
+        "commitments": "cb0ab26d51e959b02bf1c0962d487ebd3571c24fcb4c3b5069c0b0ffb0791a14c6b5d153b562b5971312bf306fe1db73b2fe92ebf964888971ee6bcb8eda7698b3e04e0ee0998ed5",
+        "nullifiers": "b2314aa23ca01867f53e70f4b4e5"
+      }
+    },
+    {
+      "height": 26,
+      "entries": {
+        "commitments": "e660c065a0d1738be97c8dde59012507f526dfc0297b8b35c338ed043bb0b8d20407365c71072907dbe83d50002063b31dd0bbdf57be304eec5b5e241c0d2abc15b8d20301214008717f7226faee518bc22394867f40dd2bbdc90f0b690241c68966cc558a232e212d1b2926",
+        "nullifiers": "31287df68ac8d0497bd88494f54c"
+      }
+    },
+    {
+      "height": 27,
+      "entries": {
+        "commitments": "814f4515156a701c551a72345013f9c4d0843fcccf73e0095152c0a65a7a28fb944c64725ea1e72d98238024eee4fad12d3fc6233e985f53d45ecbcf51bef7bb972b52cb13870f71543aea83d1df6e96d6caf11886b2dbb3b9ad5718f4497efa09c00d67a181f75ecaac8537",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 28,
+      "entries": {
+        "commitments": "54dbaaf12600458133a0eb555da1ddacf1817ba194b791ceadb1adc3b96ae289ef18e6b13d66295f6b7e10bfcadc543ac28ae8a65c71705fa7a9ece465ac4c7ec27f9b838595fb279722ab16996381b72e21735dca0b0019ca5dc152e4ea4166a83d7b5cb25f261f72f75e06",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 29,
+      "entries": {
+        "commitments": "4b19c2839c53950be8ef95944c0f58015f96b0f90dd3541d51211f761743e0e273c1f600fb88d415d484f70d00e4e4642341fafd5254a90fee7522d50c11fe41d3e545b1a9ee4861",
+        "nullifiers": ""
+      }
+    },
+    {
+      "height": 30,
+      "entries": {
+        "commitments": "f498f0a0f8bbc636a42bf0dc6395f3cfb5d4a041c4bbadcb44becbfb2c0492b5d95289ff",
+        "nullifiers": "ea15a9b645b2d3"
+      }
+    },
+    {
+      "height": 31,
+      "entries": {
+        "commitments": "73e8ae8ab03cd5ecd6bae8ac0b547a4d95d61ce8ce4aecfc49ec30bedc8ef2d55cc83da60ff5af39b7c9a685e0fa21705676c7a927da8469bb739fcb4b5bc5672f3bf114525464200afb4e06439325f1fa7bdd932274acbe14add41d55a90c10a545d686ffa8ef7f8a648b8f"
+      }
+    },
+    {
+      "height": 32,
+      "entries": {
+        "commitments": "682f41ae2d005c71e842f0277e9f503cb0945429f264ac502b9adca7444d1a3b53450d27"
+      }
+    },
+    {
+      "height": 33,
+      "entries": {
+        "commitments": "0ef887c877eb74ce56e048b938f47b340d3b0f0f8fae88d42d31f39b3165fd8e2d1f6b0d"
+      }
+    },
+    {
+      "height": 34,
+      "entries": {
+        "commitments": "472a73d68c811e37521901d8f143e374dc790897d8c693647e373a5f7fb6304a040ef2fdaa1e9c5989457ec0d38eb3b0b249a3d0a6279cfb52732e11bf8d2b3952aecd1745aa2c01"
+      }
+    },
+    {
+      "height": 35,
+      "entries": {
+        "commitments": "9ac293885e017ba81c5f6d98504e658d263cf1eb5a76da1a086148d6e5898d45b0173528735849222df4bdd26167424a7082422911f407f8a304056a893cb0b936aace3ca60921d7"
+      }
+    },
+    {
+      "height": 36,
+      "entries": {
+        "commitments": ""
+      }
+    },
+    {
+      "height": 37,
+      "entries": {
+        "commitments": ""
+      }
+    },
+    {
+      "height": 38,
+      "entries": {
+        "commitments": ""
+      }
+    },
+    {
+      "height": 39,
+      "entries": {
+        "commitments": "e37f3fef2da3306a137bdca55e12b9c1dc96287ec005ae8806c57e726f48cbfcff9abf68c487339b427495a633ecdeacb4c8bdc6d6a823595b7b6403634a28c4156b4054333543127be398aa448e11459963424b09a1d913929bc99ab441a13a1405e1c35ca6d36f2833bf9c"
+      }
+    },
+    {
+      "height": 40,
+      "entries": {
+        "commitments": "49b83d76a6d0be3764c154a0c249ddadbf2686c4fe000d00962e9b964780b7ccdaa6f55e7c733d1d623da84930e57806e21ffe13df885858ceb753353f7824acbfdcdaafcd81d44a"
+      }
+    }
+  ]
+}
