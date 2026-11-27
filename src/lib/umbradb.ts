@@ -7,6 +7,7 @@
 export * from "../../vendor/umbradb/src/private-sync/tables/index.js";
 export { decodeDateMap, dateMapDay, dateMapPointer, type DateMap } from "../../vendor/umbradb/src/private-sync/tables/files/date-map.js";
 export {
+  degrade,
   GROUP_SIZE,
   NODE_BYTES,
   type GroupRoots,

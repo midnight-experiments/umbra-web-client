@@ -150,6 +150,46 @@ export class ModuleClient {
     return out;
   }
 
+  /**
+   * `file/<name>` from byte `start` to its end, for a file whose length the manifest does not give (the Dust spend
+   * file): ranges of the route's limit, each with the same `If-Match`, until one comes back short or past the end.
+   */
+  async fileFrom(name: string, start: number, etag: string): Promise<Uint8Array> {
+    const parts: Uint8Array[] = [];
+    for (let at = start; ; at += FILE_READ_BYTES) {
+      const path = `${this.module}/file/${name}`;
+      const headers = { range: `bytes=${at}-${at + FILE_READ_BYTES - 1}`, "if-match": `"${etag}"` };
+      const { response, started } = await this.#send("GET", path, { headers });
+      if (response.status === 416) {
+        await response.arrayBuffer();
+        this.#count("GET", path, 416, 0, 0, started);
+        break;
+      }
+      if (response.status !== 206 && response.status !== 200) {
+        const error = response.status === 412 ? new MovedOn(`file/${name}`) : await failure(response, `file/${name}`);
+        if (response.status === 412) await response.arrayBuffer();
+        this.#count("GET", path, response.status, 0, 0, started);
+        throw error;
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      this.#count("GET", path, response.status, 0, bytes.byteLength, started);
+      parts.push(bytes);
+      if (bytes.byteLength < FILE_READ_BYTES) break;
+    }
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  }
+
+  /** A whole file whose entries vary in size (the date map), as the manifest whose `etag` is given describes it. */
+  fileWhole(name: string, etag: string): Promise<Uint8Array> {
+    return this.#bytes("GET", `${this.module}/file/${name}`, { headers: { "if-match": `"${etag}"` } }, [200], `file/${name}`);
+  }
+
   /** One column block's masks at a height (no `If-Match`: the route has no `ETag`). */
   masks(height: number, name: string, table: number, block: number, genesis: string): Promise<Uint8Array> {
     return this.#bytes("GET", `${this.module}/${height}/masks/${name}/${table}/${block}?genesis=${genesis}`, {}, [200], `masks of ${name} ${table}/${block}`);

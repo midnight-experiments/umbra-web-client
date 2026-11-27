@@ -1,0 +1,495 @@
+/**
+ * The wallet: its keys, its shielded and Dust halves, a sync of both against one server, what each sync cost, and the
+ * following of new heights through the `generations` topics.
+ */
+
+import { addressesOf, clearKeys, keysFromSecret, type WalletKeys } from "./keys.js";
+import { fromHex, sha256Hex, toHex } from "./lib/bytes.js";
+import { COMMITMENT_ENTRY_BYTES, decodeSpendChunks, FIRST_COIN_CHANGE_BYTES, firstCoinChangesOf, firstCoinMatches, firstCoinRecordParts, nullifierMatches, withSpentTime } from "./lib/umbradb.js";
+import { ModuleClient } from "./net/http.js";
+import { Meter, type PhaseCost } from "./net/meter.js";
+import type { Platform, SocketLike } from "./platform/types.js";
+import { appended, DEFAULT_OPTIONS, drawStepBack, type SyncContext, type SyncOptions } from "./sync/common.js";
+import { chainValue, dustParameters, type DustSummary, DustWallet, syncDust } from "./sync/dust.js";
+import { isSpent, readSpendPlaces, type ShieldedSummary, ShieldedWallet, syncShielded } from "./sync/shielded.js";
+
+/** Preprod's genesis block hash (`reaching-a-server.md`, "The genesis check"). */
+export const PREPROD_GENESIS = "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b";
+
+export interface WalletOptions extends Partial<SyncOptions> {
+  /** The network of the wallet's addresses: `preprod` by default. */
+  readonly network?: string;
+  /** Whether to sync Dust (a wallet opened from a mnemonic does by default). */
+  readonly dust?: boolean;
+}
+
+/** What one sync did and cost. */
+export interface SyncReport {
+  readonly startedAt: string;
+  readonly kind: "first" | "incremental";
+  readonly scanner: string;
+  readonly phases: readonly PhaseCost[];
+  readonly totals: Omit<PhaseCost, "phase" | "note">;
+  readonly shielded?: ShieldedSummary;
+  readonly dust?: DustSummary;
+  readonly log: readonly string[];
+  readonly error?: string;
+}
+
+export interface CoinView {
+  readonly position: number;
+  readonly commitment: string;
+  readonly type: string;
+  readonly nonce: string;
+  readonly value: string;
+  readonly spent: boolean;
+  readonly spentHeight?: number;
+  readonly spentTransaction?: number;
+  readonly foundAt: number;
+  /** The height of the root its path was last assembled against; absent while its group is unread. */
+  readonly pathHeight?: number;
+  readonly groupReadFull: boolean;
+}
+
+export interface ChainView {
+  readonly index: number;
+  readonly firstPosition: number;
+  readonly position: number;
+  readonly steps: number;
+  readonly status: string;
+  readonly nightValue: string;
+  /** Seconds since 1970, or null while the Night is unspent. */
+  readonly nightSpentTime: string | null;
+  readonly initialValue: string;
+  readonly ctime: string;
+  /** What the chain's last coin is worth at the view's time, in specks. */
+  readonly value: string;
+  readonly commitmentPathHeight?: number;
+  readonly generationPathHeight?: number;
+}
+
+export interface WalletView {
+  readonly walletId: string;
+  readonly server: string;
+  readonly network: string;
+  readonly addresses: { readonly shielded: string; readonly dust: string | null };
+  readonly genesis: string | null;
+  readonly shielded: {
+    readonly height: number | null;
+    readonly blockTime: string | null;
+    readonly entries: number;
+    readonly coins: readonly CoinView[];
+    readonly balances: readonly { readonly type: string; readonly value: string }[];
+    readonly pending: number;
+  };
+  readonly dust: {
+    readonly height: number | null;
+    readonly blockTime: string | null;
+    readonly eraFirstHeight: number | null;
+    readonly chains: readonly ChainView[];
+    readonly balance: string;
+    readonly at: string;
+    readonly pending: number;
+  } | null;
+  readonly parameters: Record<string, unknown> | null;
+  readonly following: { readonly connected: boolean; readonly shieldedHeight: number | null; readonly dustHeight: number | null; readonly frames: number; readonly gaps: number } | null;
+}
+
+export class Wallet {
+  readonly shielded: ShieldedWallet;
+  readonly dust: DustWallet | undefined;
+  readonly reports: SyncReport[] = [];
+  parameters: Record<string, unknown> | null = null;
+  readonly options: SyncOptions;
+  readonly network: string;
+  #syncing: Promise<SyncReport> | undefined;
+  #follow: Follow | undefined;
+
+  private constructor(
+    readonly platform: Platform,
+    readonly server: string,
+    readonly keys: WalletKeys,
+    options: WalletOptions,
+    prefix: string,
+  ) {
+    this.network = options.network ?? "preprod";
+    this.options = {
+      ...DEFAULT_OPTIONS,
+      ...Object.fromEntries(Object.entries(options).filter(([k, v]) => v !== undefined && k !== "network" && k !== "dust")),
+      // One step back for every file of both modules, drawn afresh for a first sync and never stored.
+      stepBackDays: options.stepBackDays ?? (options.startDate === undefined ? 0 : drawStepBack()),
+    };
+    this.shielded = new ShieldedWallet(platform.storage, `${prefix}/shielded`);
+    this.dust = keys.dust !== undefined && options.dust !== false ? new DustWallet(platform.storage, `${prefix}/dust`) : undefined;
+  }
+
+  /** Opens the wallet of a mnemonic (or a Zswap seed in hex) against a server, with what an earlier session stored. */
+  static async open(platform: Platform, server: string, secret: string, options: WalletOptions = {}): Promise<Wallet> {
+    const keys = await keysFromSecret(platform.ledger, platform.kernel, secret);
+    const base = server.replace(/\/+$/, "");
+    const prefix = `wallet/${keys.walletId}/${(await sha256Hex(new TextEncoder().encode(base))).slice(0, 12)}`;
+    const wallet = new Wallet(platform, base, keys, options, prefix);
+    await wallet.shielded.load();
+    await wallet.dust?.load();
+    return wallet;
+  }
+
+  /** Whether an earlier session left a synced state. */
+  get synced(): boolean {
+    return this.shielded.state.manifest !== null;
+  }
+
+  #context(module: "mod-shielded" | "mod-dust", meter: Meter, log: string[]): SyncContext {
+    return {
+      platform: this.platform,
+      client: new ModuleClient(this.server, module, this.platform.fetch, meter),
+      meter,
+      keys: this.keys,
+      options: this.options,
+      log: (text) => log.push(text),
+    };
+  }
+
+  /** One sync of both modules. A sync already running is joined, not doubled. */
+  sync(onPhase?: (phases: readonly PhaseCost[]) => void): Promise<SyncReport> {
+    this.#syncing ??= this.#sync(onPhase).finally(() => {
+      this.#syncing = undefined;
+    });
+    return this.#syncing;
+  }
+
+  async #sync(onPhase?: (phases: readonly PhaseCost[]) => void): Promise<SyncReport> {
+    const meter = new Meter(this.platform.now);
+    const log: string[] = [];
+    const startedAt = new Date().toISOString();
+    const kind = this.synced ? "incremental" : "first";
+    let shielded: ShieldedSummary | undefined;
+    let dust: DustSummary | undefined;
+    let error: string | undefined;
+    const timer = onPhase === undefined ? undefined : setInterval(() => onPhase(meter.phases), 250);
+    try {
+      shielded = await syncShielded(this.#context("mod-shielded", meter, log), this.shielded);
+      if (this.dust !== undefined) dust = await syncDust(this.#context("mod-dust", meter, log), this.dust);
+      // The ledger parameters, read at each sync: how long a path stays valid, and the fee prices of the last sync.
+      await meter.phase("parameters", async (note) => {
+        try {
+          this.parameters = await new ModuleClient(this.server, "mod-shielded", this.platform.fetch, meter).parameters();
+          note(`shieldedRootTtl ${String(this.parameters.shieldedRootTtl)} s`);
+        } catch (e) {
+          note(`not read: ${(e as Error).message}`);
+        }
+      });
+      this.#follow?.synced();
+    } catch (e) {
+      error = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    } finally {
+      if (timer !== undefined) clearInterval(timer);
+    }
+    const report: SyncReport = {
+      startedAt,
+      kind,
+      scanner: this.platform.scannerName,
+      phases: meter.phases,
+      totals: meter.totals(),
+      ...(shielded === undefined ? {} : { shielded }),
+      ...(dust === undefined ? {} : { dust }),
+      log,
+      ...(error === undefined ? {} : { error }),
+    };
+    this.reports.push(report);
+    onPhase?.(meter.phases);
+    return report;
+  }
+
+  /** Reads, on demand, where the spent coins were spent (the nullifier table). */
+  async readSpendPlaces(): Promise<SyncReport> {
+    const meter = new Meter(this.platform.now);
+    const log: string[] = [];
+    const startedAt = new Date().toISOString();
+    let error: string | undefined;
+    try {
+      await readSpendPlaces(this.#context("mod-shielded", meter, log), this.shielded);
+    } catch (e) {
+      error = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    }
+    const report: SyncReport = { startedAt, kind: "incremental", scanner: this.platform.scannerName, phases: meter.phases, totals: meter.totals(), log, ...(error === undefined ? {} : { error }) };
+    this.reports.push(report);
+    return report;
+  }
+
+  /** The wallet as the page shows it; `now` is the time the Dust is valued at. */
+  view(now: Date = new Date()): WalletView {
+    const s = this.shielded;
+    const coins: CoinView[] = s.state.coins.map((c) => ({
+      position: c.position,
+      commitment: c.commitment,
+      type: c.type,
+      nonce: c.nonce,
+      value: c.value.toString(),
+      spent: isSpent(c),
+      ...(typeof c.spend === "object" ? { spentHeight: c.spend.height, spentTransaction: c.spend.transactionIndex } : {}),
+      foundAt: c.foundAt,
+      ...(c.pathHeight === undefined ? {} : { pathHeight: c.pathHeight }),
+      groupReadFull: s.groups.get(Math.floor(c.position / 256))?.full === true,
+    }));
+    let dust: WalletView["dust"] = null;
+    if (this.dust !== undefined) {
+      const d = this.dust;
+      const owner = this.keys.dustPublicKey!;
+      const parameters = d.state.manifest === null ? undefined : dustParameters(this.platform.ledger, d.state.manifest);
+      let balance = 0n;
+      const chains: ChainView[] = d.state.chains.map((chain) => {
+        const parts = firstCoinRecordParts(chain.record);
+        const value = parameters === undefined ? 0n : chainValue(this.platform.ledger, owner, chain, now, parameters);
+        balance += value;
+        return {
+          index: chain.index,
+          firstPosition: chain.first.mtIndex,
+          position: chain.last.mtIndex,
+          steps: chain.steps,
+          status: chain.status,
+          nightValue: parts.nightValue.toString(),
+          nightSpentTime: parts.spentTime === null ? null : parts.spentTime.toString(),
+          initialValue: chain.last.initialValue.toString(),
+          ctime: new Date(chain.last.ctime).toISOString(),
+          value: value.toString(),
+          ...(chain.commitmentPathHeight === undefined ? {} : { commitmentPathHeight: chain.commitmentPathHeight }),
+          ...(chain.generationPathHeight === undefined ? {} : { generationPathHeight: chain.generationPathHeight }),
+        };
+      });
+      dust = {
+        height: d.state.manifest?.height ?? null,
+        blockTime: d.state.manifest?.blockTime ?? null,
+        eraFirstHeight: d.state.manifest?.eraFirstHeight ?? null,
+        chains,
+        balance: balance.toString(),
+        at: now.toISOString(),
+        pending: d.state.candidates.length,
+      };
+    }
+    return {
+      walletId: this.keys.walletId,
+      server: this.server,
+      network: this.network,
+      addresses: addressesOf(this.keys, this.network),
+      genesis: s.state.manifest?.genesis ?? null,
+      shielded: {
+        height: s.state.manifest?.height ?? null,
+        blockTime: s.state.manifest?.blockTime ?? null,
+        entries: s.state.scanned,
+        coins,
+        balances: [...s.balances()].map(([type, value]) => ({ type, value: value.toString() })),
+        pending: s.state.candidates.length,
+      },
+      dust,
+      parameters: this.parameters,
+      following: this.#follow?.status() ?? null,
+    };
+  }
+
+  /**
+   * Follows new heights through the topics `mod-shielded.generations` and `mod-dust.generations`: each message's bytes
+   * are appended to the files held and compared with the wallet's keys on the device. The PIR reads stay on a schedule
+   * fixed in advance: a sync every `everyHeights` heights, whatever the messages brought.
+   */
+  follow(everyHeights: number, onChange: () => void): void {
+    this.stopFollowing();
+    this.#follow = new Follow(this, everyHeights, onChange);
+  }
+
+  stopFollowing(): void {
+    this.#follow?.stop();
+    this.#follow = undefined;
+  }
+
+  /** Forgets the secret keys and stops following. What was synced stays in storage, under the wallet's public identifier. */
+  close(): void {
+    this.stopFollowing();
+    clearKeys(this.keys);
+  }
+
+  /** Drops everything this wallet stored for this server. */
+  async forget(): Promise<void> {
+    this.stopFollowing();
+    await this.shielded.reset();
+    await this.dust?.reset();
+  }
+}
+
+interface TopicMessage {
+  readonly topic: string;
+  readonly value: { readonly height: number; readonly entries: Record<string, string> };
+}
+
+/** The wallet's connection to the topics, and the schedule of its syncs while connected. */
+class Follow {
+  #socket: SocketLike | undefined;
+  #stopped = false;
+  #connected = false;
+  #frames = 0;
+  #gaps = 0;
+  #sinceSync = 0;
+  /** The height the files held are at, per module: a message applies only when it is the next one. */
+  #at: { shielded: number | null; dust: number | null } = { shielded: null, dust: null };
+  #retry: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    readonly wallet: Wallet,
+    readonly everyHeights: number,
+    readonly onChange: () => void,
+  ) {
+    this.synced();
+    this.#connect();
+  }
+
+  /** After a sync: the files are at the manifests' heights. */
+  synced(): void {
+    this.#at = { shielded: this.wallet.shielded.state.manifest?.height ?? null, dust: this.wallet.dust?.state.manifest?.height ?? null };
+    this.#sinceSync = 0;
+  }
+
+  status(): NonNullable<WalletView["following"]> {
+    return { connected: this.#connected, shieldedHeight: this.#at.shielded, dustHeight: this.#at.dust, frames: this.#frames, gaps: this.#gaps };
+  }
+
+  stop(): void {
+    this.#stopped = true;
+    if (this.#retry !== undefined) clearTimeout(this.#retry);
+    this.#socket?.close();
+  }
+
+  #connect(): void {
+    if (this.#stopped) return;
+    const url = this.wallet.server.replace(/^http/, "ws");
+    const socket = this.wallet.platform.openSocket(url);
+    this.#socket = socket;
+    socket.onopen = () => {
+      const topics = ["mod-shielded.generations", ...(this.wallet.dust === undefined ? [] : ["mod-dust.generations"])];
+      socket.send(JSON.stringify({ type: "subscribe", topics }));
+    };
+    socket.onmessage = (event) => {
+      try {
+        this.#frame(JSON.parse(String(event.data)) as { type?: string; messages?: TopicMessage[] });
+      } catch {
+        // A frame the wallet cannot read is a gap: the next sync catches up through the routes.
+        this.#gaps++;
+      }
+    };
+    socket.onclose = () => {
+      this.#connected = false;
+      this.onChange();
+      // After a reconnect nothing is replayed: the next sync reads the files from the counts held.
+      if (!this.#stopped) this.#retry = setTimeout(() => this.#connect(), 3000);
+    };
+    socket.onerror = () => undefined;
+  }
+
+  #frame(frame: { type?: string; messages?: TopicMessage[] }): void {
+    if (frame.type === "subscribed") {
+      this.#connected = true;
+      // Whatever was published before the subscription is caught up through the routes.
+      void this.#sync();
+      return;
+    }
+    if (frame.type !== "height") return;
+    this.#frames++;
+    for (const message of frame.messages ?? []) {
+      if (message.topic === "mod-shielded.generations") this.#shielded(message.value);
+      else if (message.topic === "mod-dust.generations") this.#dust(message.value);
+    }
+    this.#sinceSync++;
+    this.onChange();
+    // The schedule does not depend on what the messages brought.
+    if (this.#sinceSync >= this.everyHeights) void this.#sync();
+  }
+
+  async #sync(): Promise<void> {
+    this.#sinceSync = 0;
+    await this.wallet.sync();
+    this.onChange();
+  }
+
+  #shielded(value: TopicMessage["value"]): void {
+    const w = this.wallet.shielded;
+    if (this.#at.shielded === null || value.height !== this.#at.shielded + 1) {
+      if (this.#at.shielded !== null && value.height > this.#at.shielded + 1) this.#gaps++;
+      return;
+    }
+    const commitments = fromHex(value.entries.commitments ?? "");
+    const nullifiers = fromHex(value.entries.nullifiers ?? "");
+    const first = w.commitmentsHeld;
+    const firstNullifier = w.nullifiersHeld;
+    w.commitments = appended(w.commitments, commitments);
+    w.nullifiers = appended(w.nullifiers, nullifiers);
+    // The new entries are scanned on the device at once; a match waits for the next scheduled sync's call.
+    if (commitments.length > 0 && w.state.scanned === first) {
+      const keys = this.wallet.keys;
+      for (const hit of this.wallet.platform.kernel.scan(commitments, keys.scanSecret)) {
+        const entry = commitments.slice(hit * COMMITMENT_ENTRY_BYTES, (hit + 1) * COMMITMENT_ENTRY_BYTES);
+        if (this.wallet.platform.kernel.pads(entry.subarray(0, 32), keys.scanSecret) !== null) w.state.candidates.push({ position: first + hit, entry, tries: 0 });
+      }
+      w.state.scanned += commitments.length / COMMITMENT_ENTRY_BYTES;
+    }
+    // A spend shows at once, with no request.
+    if (nullifiers.length > 0) {
+      for (const coin of w.state.coins) {
+        const matches = nullifierMatches(nullifiers, fromHex(coin.nullifier, 32), firstNullifier).filter((p) => !coin.spentEntries.includes(p));
+        if (matches.length > 0) coin.spentEntries.push(...matches);
+      }
+    }
+    this.#at.shielded = value.height;
+  }
+
+  #dust(value: TopicMessage["value"]): void {
+    const w = this.wallet.dust;
+    if (w === undefined) return;
+    if (this.#at.dust === null || value.height !== this.#at.dust + 1) {
+      if (this.#at.dust !== null && value.height > this.#at.dust + 1) this.#gaps++;
+      return;
+    }
+    const owner = this.wallet.keys.dustPublicKey!;
+    const map = fromHex(value.entries["first-coins"] ?? "");
+    if (map.length > 0 && w.state.scanned === w.mapHeld) {
+      const ownerBytes = new Uint8Array(32);
+      for (let i = 0, v = owner; i < 32; i++, v >>= 8n) ownerBytes[i] = Number(v & 0xffn);
+      for (const match of firstCoinMatches(map, [ownerBytes], w.mapHeld)) w.state.candidates.push({ index: match.index, tries: 0 });
+      w.map = appended(w.map, map);
+      w.state.scanned = w.mapHeld;
+    } else w.map = appended(w.map, map);
+    const changes = fromHex(value.entries["first-coins-changes"] ?? "");
+    if (changes.length > 0 && w.state.changesHeld !== undefined) {
+      for (const change of firstCoinChangesOf(changes, w.state.chains.map((c) => c.index))) {
+        const chain = w.state.chains.find((c) => c.index === change.index)!;
+        chain.record = withSpentTime(chain.record, change.spentTime);
+      }
+      w.state.changesHeld += changes.length / FIRST_COIN_CHANGE_BYTES;
+    }
+    // The height's spends, as one chunk of the file's format holding them alone: kept as entries, walked at the next sync.
+    const spends = fromHex(value.entries.spends ?? "");
+    if (spends.length > 0) {
+      for (const chunk of decodeSpendChunks(spends)) {
+        if (chunk.first !== w.spendsHeld) {
+          this.#gaps++;
+          return;
+        }
+        const count = w.spends.prefixes.length;
+        const words = new Uint32Array(count + chunk.count);
+        words.set(w.spends.prefixes);
+        for (let i = 0; i < chunk.count; i++) {
+          const at = i * 4;
+          words[count + i] = (chunk.prefixes[at]! | (chunk.prefixes[at + 1]! << 8) | (chunk.prefixes[at + 2]! << 16) | (chunk.prefixes[at + 3]! << 24)) >>> 0;
+        }
+        const times = new Float64Array(count + chunk.count);
+        times.set(w.spends.declaredTimes);
+        times.set(chunk.declaredTimes, count);
+        const positions = new Float64Array(count + chunk.count);
+        positions.set(w.spends.positions);
+        positions.set(chunk.positions, count);
+        w.spends = { first: w.spends.first, prefixes: words, declaredTimes: times, positions, fees: [...w.spends.fees, ...chunk.fees] };
+      }
+    }
+    this.#at.dust = value.height;
+  }
+}
+
+export { toHex };
