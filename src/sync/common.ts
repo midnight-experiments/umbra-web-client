@@ -16,7 +16,12 @@ export interface SyncOptions {
   readonly stepBackDays: number;
   /** How the wallet calls a name at a sync. The documents recommend `full`. */
   readonly call: CallChoice;
-  /** The most calls a sync sends to one name. One call shows the server nothing of how many rows the wallet reads. */
+  /**
+   * The most calls a sync sends to `commitments` and to `first-coins` for its candidates' records. A second call to a
+   * name at one height shows the server that the wallet reads more rows of one table than a call holds; candidates
+   * beyond the calls sent wait for the next sync. The group tables (`paths` of both modules, `generation-paths`) get
+   * one call a sync, whatever the wallet has to read.
+   */
   readonly maxCalls: number;
   /** Whether a sync reads the shielded `paths` table: on the wallet's schedule (every sync), or never. */
   readonly readShieldedPaths: boolean;

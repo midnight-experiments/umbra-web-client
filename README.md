@@ -1,85 +1,209 @@
-# umbra-web-client
+# umbra-web-client: a web wallet over UmbraDB's private sync
 
-The Web shell of the IPIR+SP client: the C-ABI WebAssembly built by
-[`universal-gpu-reinspire-client`](https://github.com/midnight-experiments/universal-gpu-reinspire-client) (`dist/web/pss-ipir.wasm`), loaded with no
-wasm-bindgen, and a round trip that runs unchanged in the browser and in Node.
+A proof of concept. A browser page takes a Midnight wallet's mnemonic, derives the keys in the page, and finds the
+wallet's shielded tokens and its Dust through UmbraDB's private sync: it downloads the same public files as every
+other wallet, scans them on the device, and reads its own records by private information retrieval (IPIR+SP), so the
+server sees which tables are read and when, never which records.
 
-| File | What |
-|---|---|
-| `ps-wasm.mjs` | `loadClientWasm(bytes)`: the wasm's C-ABI (alloc, `client_new`, `request_new`, `decode`, …) as a `Client` class; the one host import, `env.fill_random`, answered by `crypto.getRandomValues`. `runAll(base, wasm, platform)`: the round trip against the test server |
-| `index.html` | runs `runAll` in the page; the title becomes `PASS`, `FAIL` or `ERROR` |
-| `node-run.mjs` | the same in Node (`node node-run.mjs [server]`) |
+It speaks the protocol of UmbraDB's client documents (`docs/private-sync/` at commit `ea2d629b`, branch
+`00065-ps-32-client-documents`). The features follow the iOS app
+[`ios-shielded-umbra-sync`](https://github.com/midnight-experiments/ios-shielded-umbra-sync), which speaks an older
+protocol; the code base is this repository's WebAssembly shell, which stays as `round-trip.html`.
 
-## Build and test
+## Run it
 
-Needs the Rust repository next to this one (or `RUST_CLIENT=<path>`), Node 20+ (24.9 used) and, for the browser
-step, Google Chrome (or `BROWSER=<path to a Chromium-based browser>`; `BROWSER=none` skips it).
+Needs Node 24 and a running UmbraDB server with `mod-shielded` and `mod-dust`
+(`docs/private-sync/reaching-a-server.md`, "A server of one's own").
 
 ```sh
-scripts/test.sh
+npm ci --ignore-scripts
+UMBRA_SERVER=http://127.0.0.1:10570 npm run dev      # the page: http://127.0.0.1:10572/
 ```
 
-It builds `pss-ipir.wasm` (and checks its digest against the reference) and the test server in the Rust repository,
-copies the wasm here, starts `ps-server` on port 8787 (`PORT`) with this folder as its web root and three tables
-(2,048 × 2,048, 8,192 × 4,096, 32,768 × 2,048), and runs the round trip in Node, then in headless Chrome. Each run
-loads the masks, makes 7 requests per table, has the server answer them, decodes, and compares the decoded row with the
-table's row byte for byte. Every report (timings, sizes, `match`) is in `results/reports.jsonl`.
+- The page calls `/umbra/…` on its own origin, and the dev server forwards that to `UMBRA_SERVER` (HTTP and the
+  topics' WebSocket). A page cannot call an UmbraDB server on another origin: the server sends no CORS headers.
+- On the page: the server (the proxy by default), the mnemonic (12 to 24 words) or a 32-byte Zswap seed in hex, an
+  optional start date, and **Add key and sync**. The mnemonic goes to the wallet's Web Worker in memory and is never
+  stored or sent; the field is emptied at once.
+- **Wallet** tab: the balance of each token, the Dust balance, the heights synced to, the last sync's phases, the
+  coins (spent ones struck through, with the height once read), the Dust chains, the addresses, what the server
+  received. **Details** tab: every sync's phases with requests, PIR calls, bytes and time, each request sent, a
+  measurement of the scan, and the ledger parameters of the last sync.
 
-To watch it in a browser, start the server as the script does and open `http://localhost:8787/`.
+## What a sync does
 
-<!-- common: start (the same section in all four repositories) -->
-## The four repositories
+One sync reads both modules, each at its own height, the way the documents recommend for each read.
 
-| Repository | What it holds |
+| Step | Shielded (`mod-shielded`) | Dust (`mod-dust`) |
+|---|---|---|
+| Manifest | The latest; its genesis checked against Preprod's | The latest; genesis and ledger era checked |
+| Public files, by range with `If-Match` | `commitments`, `nullifiers`, the group roots `paths`, from the counts held (or the date map's pointer after a step back of 0 to 30 days) | The first-coins map, its change log (a returning wallet), `spends` from the chunk held with its index, the group roots of both trees |
+| On the device | The scan of the new commitment entries (WebGPU, or the CPU's threads): every match is a candidate | The map against the Dust public key: every match is a candidate; the walk of each chain through the spend entries, every matching entry a branch |
+| Masks | Every block served of `commitments` and `paths`; a returning wallet only the blocks that changed | The same for `paths`, `first-coins`, `generation-paths` |
+| PIR calls, full (padded) | `commitments`: the candidates' records, each settled by decrypting the coin and recomputing its commitment. `paths`: the groups of the coins it holds no full record of | `first-coins`: the candidates' records. `paths`: the group of every coin the walk reached. `generation-paths`: the groups of the chains' Night records |
+| Checks | The files against the manifest's `etag`; each coin's path to the manifest's root | The files' `etag`s; each chain's last coin's slot and path; each Night record's leaf and path |
+| With no request | Spends, from the nullifier file's 7 bytes | Where a chain goes, from the spend file's 4 bytes |
+
+- **Five PIR calls a sync, always**: one to each name above, also when the wallet has nothing to read, so their number
+  and time say nothing of what it found. A candidate that does not settle is read again only inside the next syncs'
+  calls, then dropped.
+- **Where a coin was spent** (the nullifier table) is read only on demand (**Read where coins were spent**): that call
+  shows the server the wallet holds a spent coin.
+- **A shielded coin's group, once read full, is kept**: at every later sync its path is assembled against the new
+  root from the record, the group roots and the manifest, with no call.
+- **Kept between sessions** (IndexedDB, under a digest of the wallet's public keys): the files, the masks, the coins
+  and chains, the group records, the manifests. Never the mnemonic, a seed or a secret key. A second sync, in the same
+  session or after a reload, reads only what is new.
+- **New heights**: **Follow new heights** subscribes to `mod-shielded.generations` and `mod-dust.generations`. Each
+  frame's bytes are appended to the files held and compared with the wallet's keys on the device (a spend shows at
+  once); the PIR calls stay on a schedule fixed in advance, a sync every N heights. After a gap or a reconnect the
+  next sync catches up through the routes.
+
+## What it cost
+
+Wallet A on Preprod (16 shielded coins of 5 tokens, 6 of them spent; 2 Dust chains, one with 30 spends), against a
+local server at heights near 3,607,700: 75,592 shielded outputs, 60,000 nullifiers, 3,820 first coins, 169,879 Dust
+spends, 173,700 Dust leaves. Headless Chrome on an Apple M4 Max, the server on the same machine, 2026-11-27.
+
+| Sync | Time | Requests | PIR calls | Up | Down |
+|---|---|---|---|---|---|
+| First, scan on WebGPU | 2.45 s | 24 | 5 | 8.04 MB | 6.38 MB |
+| First, scan on 8 CPU threads | 9.40 s | 24 | 5 | 8.04 MB | 6.38 MB |
+| Second, 15 s later | 2.09 s | 11 | 5 | 8.04 MB | 1.49 MB |
+| After a reload of the page | 2.09 s | 8 | 5 | 8.04 MB | 1.46 MB |
+| First, with short calls (Node) | 6.54 s | 24 | 5 | 1.07 MB | 5.10 MB |
+| Where 6 coins were spent, on demand | 0.27 s | 3 | 1 | 1.29 MB | 0.20 MB |
+
+The first sync, phase by phase:
+
+| Phase | Requests | PIR calls | Up | Down | Time | What it did |
+|---|---|---|---|---|---|---|
+| shielded · manifest | 1 | 0 | 0 | 1.1 kB | 10 ms | height 3,607,713 |
+| shielded · files | 3 | 0 | 0 | 3.15 MB | 15 ms | 75,592 commitments, 60,000 nullifiers, 295 group roots; three `etag`s checked |
+| shielded · scan | 0 | 0 | 0 | 0 | 206 ms | 75,592 entries on WebGPU: 16 candidates |
+| shielded · masks | 3 | 0 | 0 | 44.5 kB | 7 ms | 3 blocks |
+| shielded · read coins | 1 | 1 | 1.29 MB | 182.4 kB | 308 ms | 1 full call, 6 of its 32 rows the wallet's: 16 coins settled |
+| shielded · spends | 0 | 0 | 0 | 0 | 4 ms | 6 coins spent, from the file alone |
+| shielded · paths | 1 | 1 | 1.29 MB | 362.6 kB | 521 ms | 1 full call reading 5 groups; 10 paths lead to the root |
+| dust · manifest | 1 | 0 | 0 | 1.7 kB | 6 ms | height 3,607,714, era from 3,348,434 |
+| dust · files | 5 | 0 | 0 | 1.65 MB | 74 ms | 3,820 first coins, 169,879 spends, 678 and 14 group roots; three `etag`s checked |
+| dust · scan | 0 | 0 | 0 | 0 | 0 ms | 2 candidates |
+| dust · masks | 5 | 0 | 0 | 74.2 kB | 12 ms | 5 blocks |
+| dust · read first coins | 1 | 1 | 1.29 MB | 182.4 kB | 278 ms | 1 full call, 1 row the wallet's |
+| dust · walk | 0 | 0 | 0 | 0 | 36 ms | 2 chains: 32 coins reached, no request |
+| dust · check chains | 1 | 1 | 2.89 MB | 362.6 kB | 611 ms | 1 full call reading 6 groups for 32 coins: 2 chains |
+| dust · generation paths | 1 | 1 | 1.29 MB | 362.6 kB | 331 ms | 1 full call reading 1 group: 2 paths lead to the root |
+| parameters | 1 | 0 | 0 | 1.9 kB | 6 ms | the ledger parameters |
+| **Total** | 24 | 5 | 8.04 MB | 6.38 MB | 2.45 s | |
+
+- **The calls are the cost of a sync that finds nothing new**: 8.04 MB up and about 1.4 MB down, 2 s, of which the
+  server's answers take 20 to 70 ms each and building 32 requests about 250 ms (8 ms a request at 2,048 rows, more at
+  the Dust `paths` table's 10,240).
+- **A wallet with no coin sends the same**: a fresh mnemonic gave 24 requests, 5 calls, 8.04 MB up and 6.38 MB down.
+- **The scan** is the one step that grows with the chain:
+
+  | Scanner | Entries | Time | Per entry |
+  |---|---|---|---|
+  | WebGPU (Apple M4 Max) | 75,000 | 171 ms | 2.27 µs |
+  | WebGPU | 250,000 | 491 ms | 1.96 µs |
+  | WebGPU | 1,000,000 | 1.84 s | 1.84 µs |
+  | CPU, 8 threads | 75,000 | 6.82 s | 91 µs |
+  | CPU, one thread | 75,588 | 35.7 s | 472 µs |
+
+  The page scans on WebGPU where the browser has it and falls back to the CPU's threads. Before use the GPU scanner
+  must give the known matches of a known file, and the CPU kernel confirms every match it reports. Both gave the same
+  16 candidates.
+
+## Test it
+
+```sh
+npm test                 # the documents' vectors against this client's code (8 tests)
+npm run typecheck
+```
+
+Against a server, with the mnemonic in an environment file (never printed, written or put in a URL):
+
+```sh
+# Node: first sync, a second one, where coins were spent, and the wallet's reading as JSON
+node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --server http://127.0.0.1:10570 \
+     --syncs 2 --wait 20 --history --out results/wallet.json
+# the topics for 75 s, a sync every 5 heights
+node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --follow 75 --every 5
+# the comparison with a reference reading of the same wallet by the ordinary wallet sync
+node --import tsx scripts/compare-reference.ts --wallet results/wallet.json --reference <classic-sync.json>
+# the page in headless Chrome (the dev server running): first sync, second sync, a reload, the scan measured
+node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --measure --out results/browser.json
+```
+
+`--env NAME` names the variable (default `PSS_MNEMONIC_A`); `--short` sends short calls; `--start-date YYYY-MM-DD`
+syncs as a wallet with a start date; `--scanner cpu` or `webgpu` picks the browser's scan.
+
+**The comparison (2026-11-27).** At the reference's height 3,607,611 the wallet's reading equals the reference in all
+27 checks: each of the 16 shielded coins (commitment, position, token, value, nullifier, spent or not), the height each
+of the 6 spent coins was spent at, the balance of each of the 5 tokens, both Dust chains (generation index, the Night's
+value and spent time, the current coin's position, commitment, sequence, initial value, creation time and nonce), each
+chain's value and the Dust balance at the reference's block time (50,000 DUST), and the Dust parameters. The same held
+with short calls and for a wallet started from a date. The readings are compared at one height by tree position: the
+wallet's coins at positions below the Zswap tree's size at the reference's height, spent when the spend's height is at
+or below it.
+
+## What the iOS app has that this does not, and the reverse
+
+| The iOS app | Here | Why |
+|---|---|---|
+| The key kept in the Keychain; the next launch opens the wallet | The mnemonic is typed at each session and held in memory only | A page has no Keychain. Keeping a key would need it wrapped by a passkey (WebAuthn PRF) or a password, which this proof of concept does not build |
+| The scan on the GPU through Metal, 32-bit limbs | The scan on WebGPU, 13-bit limbs, or the CPU's threads | WGSL has no 64-bit integers |
+| The client's PIR multiplications on the GPU | The IPIR+SP client's WebAssembly on the CPU | The current scheme's client work is 8 ms a request; nothing to move |
+| Benchmarks of the PIR client at 1, 10 and 100 million outputs | Only the scan is measured, to 1 million entries | Those tables were SimplePIR's; a request here depends on the rows alone (at most 32,768) |
+| Measurements on a phone: GPU time limits, no GPU in the background, memory | None | A browser on a phone was not measured |
+| The tail of new outputs after a snapshot | New heights through the topics or an incremental sync | The current protocol has no snapshot: files only grow |
+| Paths read on request in the Details tab | Paths read at every sync and checked against the root | The current documents recommend a schedule that does not depend on a spend |
+| No Dust | Dust chains, the Dust balance, both Dust paths | |
+| Files and coins held in memory: each launch downloads and scans again | Kept in IndexedDB: the next sync is incremental | |
+| Send: not built | Send: not built | Below |
+
+## What a spend would need
+
+Nothing here builds or proves a transaction, and the base repository does not either.
+
+- **A shielded input**: the coin, its position and its path. The wallet holds all three after a sync: `merklePath` gives
+  the 32 siblings against the root of the last sync, which the ledger accepts for `shieldedRootTtl` (14 days on
+  Preprod). The ledger package's `ZswapLocalState` would take the path as collapsed updates
+  (`docs/private-sync/common/merkle-path.md`, "Assembling a path").
+- **The fee in Dust**: the chain's last coin with its commitment path and its Night record's generation path, both
+  from one height, which every sync reads and checks; a one-use `DustLocalState` built from them, and a declared time
+  within `dustGracePeriodSeconds` of the block (`docs/private-sync/dust/commitment-path.md`, "Paying a fee with the
+  path").
+- **Not here**: the transaction's construction with the ledger package, a proof server or an in-browser prover with its
+  keys, the fee estimate from the ledger parameters the sync already reads, and a node to submit to.
+
+## Layout
+
+| Path | What |
 |---|---|
-| [universal-gpu-reinspire-client](https://github.com/midnight-experiments/universal-gpu-reinspire-client) | The Rust code: the shared client over upstream `ipir-sp`, the C-ABI wasm for the Web, the UniFFI crate for Swift and Kotlin, and the test server. It builds `dist/` for the three below. |
-| [umbra-web-client](https://github.com/midnight-experiments/umbra-web-client) | Web: the wasm in the browser and in Node |
-| [umbra-ios-client](https://github.com/midnight-experiments/umbra-ios-client) | iOS: Swift package over the XCFramework, XCTest on the simulator |
-| [umbra-android-client](https://github.com/midnight-experiments/umbra-android-client) | Android: Gradle library over `libps_client.so`, instrumentation test on the emulator |
+| `index.html`, `src/ui/` | The page: Wallet and Details tabs |
+| `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker: keys, both modules' sync, costs, the topics |
+| `src/sync/` | `shielded.ts`, `dust.ts`, the coin's decryption, the loops around a moving server |
+| `src/pir/` | The masks file and its setup identifier; a call to a name and the decoding of its rows |
+| `src/net/` | The requests to a module, their refusals, and the meter of bytes, calls and time |
+| `src/scan/`, `src/gpu/`, `src/kernel/` | The scan: a pool of workers over the CPU kernel, the WebGPU kernel, the kernel's wrapper |
+| `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads) |
+| `vendor/umbradb/` | UmbraDB's client-side library, the IPIR+SP client's WebAssembly and the vectors, copied unchanged from `ea2d629b` by `scripts/vendor-umbradb.sh` (Apache-2.0) |
+| `vendor/pss-kernel/` | The scan kernel of the earlier proof of concept, with its digest |
+| `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `vendor-umbradb.sh`; `test.sh` is the base's round trip |
+| `test/` | The documents' vectors against this client: the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths |
+| `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the upstream IPIR+SP client, unchanged but for the page's name |
 
-The platform repositories expect `universal-gpu-reinspire-client` to be cloned next to them (or at `RUST_CLIENT`).
-Each one's `scripts/test.sh` builds what it needs there, starts the test server and runs the round trip.
+## Limits
 
-## Results (2026-11-25)
+- One wallet key (account 0, index 0), one server. A wallet that changes servers syncs from nothing.
+- The sync of the two modules is one after the other, and a sync is not cancelled once started.
+- The page was run in Chrome on macOS only. Without WebGPU the first sync's scan runs on the CPU's threads.
+- No unshielded Night, no transaction history beyond where a coin was spent, no send.
+- The token names are a table of three Preprod test tokens; any other token type shows its first bytes and base units.
 
-Every platform ran the same round trip against the same native server. For each of three tables (2,048 × 2,048,
-8,192 × 4,096, and 32,768 × 2,048, the row cap), the client loaded the masks and made 7 requests (5 for wasmtime). The
-server answered each one, the client decoded it, and the decoded row equalled the table's row byte for byte on every
-platform.
+## Licences of what is copied in
 
-| Platform | Code | Round trip | Query build, ms (2048² / 8192×4096 / 32768×2048) | Decode, ms | Masks load, ms | Client binary | Memory |
-|---|---|---|---|---|---|---|---|
-| iOS simulator (iPhone 17, iOS 26.3) | UniFFI Swift | 3/3 match | 4.5 / 7.7 / 19.1 | 0.04–0.07 | 1.5 | 0.50 MB (arm64 dylib) | +5.7 to +11.7 MB footprint |
-| Android emulator (API 35, arm64-v8a) | UniFFI Kotlin + JNA | 3/3 match | 6.2 / 9.3 / 26.1 | 0.76–1.35 | 2.9–21.0 ¹ | 0.57 MB (arm64 `.so`) | 7.0–8.4 MB native heap ² |
-| Browser (Chromium) | C-ABI wasm | 3/3 match | 7.3 / 12.1 / 30.3 | ≤ 0.1 ³ | 2.5–7.1 | 157,625 B (wasm) | 2.2–3.5 MB wasm memory |
-| Node 24.9 | C-ABI wasm | 3/3 match | 7.4 / 12.4 / 30.7 | 0.03–0.06 | 2.6–5.7 | same wasm | 2.2–3.5 MB wasm memory |
-| macOS, native Rust (baseline) | Rust | 3/3 match | 5.7 / 7.5 / 18.9 | 0.02–0.04 | 1.4–2.0 | — | 2.6–10.1 MB peak RSS ² |
-| wasmtime 36, Cranelift JIT (on macOS) | same wasm | 3/3 match | 10.0 / 17.3 / 43.4 | 0.02–0.04 | 2.6–3.2 | wasm + 7.5 MB runtime | 2.2–4.6 MB wasm memory |
-| wasmtime 36, Pulley interpreter (on macOS; what iOS would need, no JIT) | same wasm | 3/3 match | 230 / 401 / 1,045 | 0.57–1.10 | 48–64 | wasm + 7.5 MB runtime | 2.2–4.6 MB wasm memory |
-
-¹ The first load includes loading the library through JNA. ² The whole process. ³ The browser clamps
-`performance.now()` to 0.1 ms.
-
-The sizes on the wire are the same on every platform:
-
-| Table | Masks (once per table) | Request (fresh key in each) | Answer | Decoded row |
-|---|---|---|---|---|
-| 2,048 × 2,048 | 14,884 B | 40,228 B | 5,700 B | 4,096 B |
-| 8,192 × 4,096 | 29,732 B | 77,860 B | 11,332 B | 8,192 B |
-| 32,768 × 2,048 | 14,884 B | 228,388 B | 5,700 B | 4,096 B |
-
-How it was run:
-
-- One Apple M4 Max (48 GB), shared with other work. Times are medians of the client's own work, without the
-  network. The server answered each request in 1–3 ms.
-- The iOS simulator and the Android emulator (an arm64 guest under the macOS hypervisor) run at close to the Mac's
-  speed, not a phone's. No real device was measured.
-- The wasm is bit-identical to the private shielded sync proof of concept's: sha256 `826610cd…49e6`.
-
-**Conclusion.** UniFFI for iOS and Android and the C-ABI wasm for the Web, all over one Rust crate. Both bindings ran
-at native speed from the same source as the wasm. Running the wasm in an embedded runtime on iOS would mean an
-interpreter (no JIT is allowed there), 40–55× slower: a second per query at the row cap.
-
-Every report, the timings of each run and the build steps are in
-[`docs/platform-results-2026-11-25.md`](https://github.com/midnight-experiments/universal-gpu-reinspire-client/blob/main/docs/platform-results-2026-11-25.md).
-<!-- common: end -->
+The files under `vendor/umbradb/` are UmbraDB's, Apache-2.0 (`vendor/umbradb/LICENSE`). The scan kernel
+(`vendor/pss-kernel/`) and the WebGPU scan (`src/gpu/`) come from UmbraDB's earlier proof of concept, Apache-2.0 too;
+`src/gpu/poseidon-constants.json` holds constants of `midnight-circuits` 7.3.0 (Apache-2.0).

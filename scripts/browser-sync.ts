@@ -62,10 +62,12 @@ try {
     await page.goto(values.url, { waitUntil: "load" });
     await page.waitForFunction(() => (window as unknown as { __wallet?: unknown }).__wallet !== undefined, { timeout: 30_000 });
   };
+  const runs: { label: string; report: unknown }[] = [];
   const report = async (label: string): Promise<void> => {
     const state = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.state());
     const last = state?.reports.at(-1);
     if (last === undefined) throw new Error(`${label}: no report`);
+    runs.push({ label, report: last });
     const scan = last.phases.find((p) => p.phase === "shielded · scan");
     process.stdout.write(
       `${label}: ${last.kind}, ${(last.totals.ms / 1000).toFixed(2)} s, ${last.totals.requests} requests, ${last.totals.calls} PIR calls, ` +
@@ -111,7 +113,7 @@ try {
   const state = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.state());
   if (values.out !== undefined) {
     mkdirSync(dirname(values.out), { recursive: true });
-    writeFileSync(values.out, `${JSON.stringify(state, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2)}\n`);
+    writeFileSync(values.out, `${JSON.stringify({ ...state, runs }, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2)}\n`);
     process.stdout.write(`written ${values.out}\n`);
   }
   if (values.screenshot !== undefined) {

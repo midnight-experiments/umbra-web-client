@@ -483,7 +483,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
   let moved = 0;
   let newChains = 0;
   await meter.phase("dust · check chains", async (note) => {
-    const room = requestsPerTable(m.profile, m.names.paths!.tables!) * options.maxCalls;
+    const room = requestsPerTable(m.profile, m.names.paths!.tables!);
     const taken = new Map<number, Set<number>>();
     const inCall: Reached[] = [];
     const groups = new Set<number>();
@@ -501,7 +501,8 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
         inCall.push(coin);
       }
     }
-    const read = await readRecords(platform, client, m, wallet.masks, "paths", [...groups], GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: options.maxCalls });
+    // One call a sync, whatever the chains did: what does not fit waits for the next sync.
+    const read = await readRecords(platform, client, m, wallet.masks, "paths", [...groups], GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: 1 });
     for (const coin of inCall) {
       const record = read.records.get(Math.floor(coin.coin.mtIndex / GROUP_SIZE));
       if (record !== undefined) coin.record = record;
@@ -575,7 +576,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
   // One padded call to `generation-paths`: the groups of the chains' generation records.
   await meter.phase("dust · generation paths", async (note) => {
     const size = m.names["first-coins"]!.entries!;
-    const room = requestsPerTable(m.profile, m.names["generation-paths"]!.tables!) * options.maxCalls;
+    const room = requestsPerTable(m.profile, m.names["generation-paths"]!.tables!);
     const taken = new Map<number, Set<number>>();
     const groups = new Set<number>();
     for (const chain of wallet.state.chains) {
@@ -587,7 +588,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
       taken.set(place.place.table, rows);
       groups.add(place.group);
     }
-    const read = await readRecords(platform, client, m, wallet.masks, "generation-paths", [...groups], GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: options.maxCalls });
+    const read = await readRecords(platform, client, m, wallet.masks, "generation-paths", [...groups], GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: 1 });
     const roots = { size, closedRoots: wallet.generationRoots, openRoot: fromHex(m.names["generation-paths"]!.openRoot!, 32) };
     const expectedRoot = fromHex(m.names["generation-paths"]!.root!, 32);
     let checked = 0;

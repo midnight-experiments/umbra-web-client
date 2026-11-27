@@ -393,12 +393,12 @@ async function syncOnce(ctx: SyncContext, wallet: ShieldedWallet): Promise<Shiel
           const place = pathOf(m, "paths", coin.position);
           if (wallet.groups.get(place.group)?.full === true || wanted.includes(place.group)) continue;
           const rows = taken.get(place.place.table) ?? new Set<number>();
-          if (!rows.has(place.place.row) && rows.size >= room * options.maxCalls) continue;
+          if (!rows.has(place.place.row) && rows.size >= room) continue;
           rows.add(place.place.row);
           taken.set(place.place.table, rows);
           wanted.push(place.group);
         }
-        const result = await readRecords(platform, client, m, wallet.masks, "paths", wanted, GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: options.maxCalls });
+        const result = await readRecords(platform, client, m, wallet.masks, "paths", wanted, GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: 1 });
         calls = result.calls;
         for (const [group, record] of result.records) {
           const open = groupsOf(m, "paths").openGroup === group;
