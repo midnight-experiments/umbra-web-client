@@ -39,6 +39,7 @@ export interface SyncReport {
 export interface CoinView {
   readonly position: number;
   readonly commitment: string;
+  readonly nullifier: string;
   readonly type: string;
   readonly nonce: string;
   readonly value: string;
@@ -60,8 +61,14 @@ export interface ChainView {
   readonly nightValue: string;
   /** Seconds since 1970, or null while the Night is unspent. */
   readonly nightSpentTime: string | null;
+  /** The chain's last coin: its fields as the ledger's `QualifiedDustOutput` holds them, and its commitment. */
   readonly initialValue: string;
   readonly ctime: string;
+  readonly seq: number;
+  readonly nonce: string;
+  readonly commitment: string;
+  /** The Night output's initial nonce, hex. */
+  readonly backingNight: string;
   /** What the chain's last coin is worth at the view's time, in specks. */
   readonly value: string;
   readonly commitmentPathHeight?: number;
@@ -223,6 +230,7 @@ export class Wallet {
     const coins: CoinView[] = s.state.coins.map((c) => ({
       position: c.position,
       commitment: c.commitment,
+      nullifier: c.nullifier,
       type: c.type,
       nonce: c.nonce,
       value: c.value.toString(),
@@ -252,6 +260,12 @@ export class Wallet {
           nightSpentTime: parts.spentTime === null ? null : parts.spentTime.toString(),
           initialValue: chain.last.initialValue.toString(),
           ctime: new Date(chain.last.ctime).toISOString(),
+          seq: chain.last.seq,
+          nonce: chain.last.nonce.toString(),
+          commitment: this.platform.ledger
+            .dustCommitment({ ...chain.last, owner, ctime: new Date(chain.last.ctime), mtIndex: BigInt(chain.last.mtIndex) })
+            .toString(),
+          backingNight: chain.last.backingNight,
           value: value.toString(),
           ...(chain.commitmentPathHeight === undefined ? {} : { commitmentPathHeight: chain.commitmentPathHeight }),
           ...(chain.generationPathHeight === undefined ? {} : { generationPathHeight: chain.generationPathHeight }),
