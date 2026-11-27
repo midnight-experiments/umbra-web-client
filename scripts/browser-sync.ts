@@ -1,0 +1,122 @@
+/**
+ * The wallet in a real browser, driven without a person: headless Chrome with a profile made for the run and removed
+ * after it, the page of a running dev server, and the mnemonic read from the environment and handed to the page's
+ * wallet in memory (never typed into a field, printed, stored or captured).
+ *
+ *   node --env-file=<file with the mnemonic> --import tsx scripts/browser-sync.ts [--url http://127.0.0.1:10572/]
+ *        [--env PSS_MNEMONIC_A] [--scanner auto|cpu|webgpu] [--out FILE] [--screenshot FILE] [--wait SECONDS]
+ *
+ * It runs a first sync, a second sync after `--wait` seconds, then reloads the page and opens the wallet again: with
+ * what the first session stored in the profile's IndexedDB, that sync is incremental too. `--out` gets the wallet's
+ * view and every sync's costs (coins, balances, chains: nothing secret).
+ */
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { parseArgs } from "node:util";
+
+import puppeteer from "puppeteer-core";
+
+const { values } = parseArgs({
+  options: {
+    url: { type: "string", default: "http://127.0.0.1:10572/" },
+    env: { type: "string", default: "PSS_MNEMONIC_A" },
+    scanner: { type: "string", default: "auto" },
+    out: { type: "string" },
+    screenshot: { type: "string" },
+    wait: { type: "string", default: "20" },
+    chrome: { type: "string", default: process.env.BROWSER ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
+  },
+});
+
+const secret = process.env[values.env];
+if (secret === undefined || secret.trim() === "") {
+  process.stderr.write(`the environment variable ${values.env} holds no mnemonic\n`);
+  process.exit(2);
+}
+
+interface Hook {
+  open(server: string, secret: string, options: Record<string, unknown>, persist: boolean, scanner: string): Promise<string>;
+  sync(): Promise<string>;
+  state(): { view: unknown; reports: { kind: string; scanner: string; error?: string; totals: { ms: number; requests: number; calls: number; bytesUp: number; bytesDown: number }; phases: { phase: string; ms: number; note?: string }[] }[]; scanner: string } | undefined;
+}
+
+const profile = mkdtempSync(join(tmpdir(), "umbra-wallet-profile-"));
+const browser = await puppeteer.launch({
+  executablePath: values.chrome,
+  headless: true,
+  userDataDir: profile,
+  args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=metal", "--no-first-run", "--window-size=1200,1600"],
+});
+let failed = false;
+try {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1200, height: 1600 });
+  page.on("pageerror", (error) => process.stderr.write(`page error: ${(error as Error).message}\n`));
+  const base = new URL(values.url);
+  const server = `${base.origin}/umbra`;
+  const ready = async (): Promise<void> => {
+    await page.goto(values.url, { waitUntil: "load" });
+    await page.waitForFunction(() => (window as unknown as { __wallet?: unknown }).__wallet !== undefined, { timeout: 30_000 });
+  };
+  const report = async (label: string): Promise<void> => {
+    const state = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.state());
+    const last = state?.reports.at(-1);
+    if (last === undefined) throw new Error(`${label}: no report`);
+    const scan = last.phases.find((p) => p.phase === "shielded · scan");
+    process.stdout.write(
+      `${label}: ${last.kind}, ${(last.totals.ms / 1000).toFixed(2)} s, ${last.totals.requests} requests, ${last.totals.calls} PIR calls, ` +
+        `${(last.totals.bytesUp / 1e6).toFixed(2)} MB up, ${(last.totals.bytesDown / 1e6).toFixed(2)} MB down; scan ${scan?.ms.toFixed(0)} ms (${scan?.note})` +
+        `${last.error === undefined ? "" : `  FAILED: ${last.error}`}\n`,
+    );
+    failed ||= last.error !== undefined;
+  };
+
+  await ready();
+  // The secret crosses to the page as an argument of this one call, in memory; the page's hook hands it to the worker.
+  const opened = await page.evaluate(
+    (s, key, scanner) => (window as unknown as { __wallet: Hook }).__wallet.open(s, key, {}, true, scanner),
+    server,
+    secret,
+    values.scanner,
+  );
+  if (opened !== "ok") throw new Error(`the first sync failed: ${opened}`);
+  await report("first sync");
+
+  await new Promise((resolve) => setTimeout(resolve, Number(values.wait) * 1000));
+  const again = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.sync());
+  if (again !== "ok") throw new Error(`the second sync failed: ${again}`);
+  await report("second sync");
+
+  // A new session: the page is loaded again and holds nothing; the wallet finds what the first session stored.
+  await ready();
+  const reopened = await page.evaluate(
+    (s, key, scanner) => (window as unknown as { __wallet: Hook }).__wallet.open(s, key, {}, true, scanner),
+    server,
+    secret,
+    values.scanner,
+  );
+  if (reopened !== "ok") throw new Error(`the sync after a reload failed: ${reopened}`);
+  await report("after a reload");
+
+  const state = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.state());
+  if (values.out !== undefined) {
+    mkdirSync(dirname(values.out), { recursive: true });
+    writeFileSync(values.out, `${JSON.stringify(state, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2)}\n`);
+    process.stdout.write(`written ${values.out}\n`);
+  }
+  if (values.screenshot !== undefined) {
+    mkdirSync(dirname(values.screenshot), { recursive: true });
+    await page.screenshot({ path: values.screenshot as `${string}.png`, fullPage: true });
+    process.stdout.write(`written ${values.screenshot}\n`);
+  }
+} catch (error) {
+  failed = true;
+  process.stderr.write(`${(error as Error).message}\n`);
+} finally {
+  await browser.close();
+  // The profile held the synced data (never the key): removed with the run.
+  rmSync(profile, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

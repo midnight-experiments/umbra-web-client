@@ -26,6 +26,7 @@
   "devDependencies": {
     "@types/node": "^24.3.0",
     "@webgpu/types": "^0.1.74",
+    "puppeteer-core": "^25.19.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",
     "vite": "^7.0.0",
