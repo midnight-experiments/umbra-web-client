@@ -10,7 +10,7 @@ import type { Platform } from "./platform/types.js";
 import { type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
 
 export type Request =
-  | { readonly method: "open"; readonly server: string; readonly secret: string; readonly options: WalletOptions; readonly persist: boolean }
+  | { readonly method: "open"; readonly server: string; readonly secret: string; readonly options: WalletOptions; readonly persist: boolean; readonly scanner?: "auto" | "cpu" | "webgpu" }
   /** The ports of the page's scan workers, sent once before the first `open`. */
   | { readonly method: "scan-ports"; readonly ports: readonly MessagePort[] }
   | { readonly method: "sync" }
@@ -37,6 +37,7 @@ export type Reply =
 
 let platform: Platform | undefined;
 let persisted = false;
+let scannerChoice = "auto";
 let scanPorts: readonly MessagePort[] = [];
 let wallet: Wallet | undefined;
 const post = (reply: Reply): void => (self as unknown as Worker).postMessage(reply);
@@ -53,8 +54,10 @@ async function handle(request: Request): Promise<State | undefined> {
       return undefined;
     case "open": {
       wallet?.close();
-      if (platform === undefined || persisted !== request.persist) platform = await browserPlatform({ persist: request.persist, scanPorts });
+      const scanner = request.scanner ?? "auto";
+      if (platform === undefined || persisted !== request.persist || scannerChoice !== scanner) platform = await browserPlatform({ persist: request.persist, scanPorts, scanner });
       persisted = request.persist;
+      scannerChoice = scanner;
       wallet = await Wallet.open(platform, request.server, request.secret, request.options);
       return state();
     }

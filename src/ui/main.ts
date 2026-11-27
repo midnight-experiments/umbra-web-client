@@ -27,7 +27,7 @@ const ui = {
   phases: [] as readonly PhaseCost[],
   error: "" as string,
   following: false,
-  form: { server: `${location.origin}/umbra`, startDate: "", persist: true, genesis: PREPROD_GENESIS, every: "10" },
+  form: { server: `${location.origin}/umbra`, startDate: "", persist: true, genesis: PREPROD_GENESIS, every: "10", scanner: "auto" as "auto" | "cpu" | "webgpu" },
 };
 
 let workerReady: () => void = () => undefined;
@@ -136,6 +136,9 @@ function addKeyCard(): string {
       <div><label for="start">Wallet's start date (optional; empty reads every file from its start)</label><input id="start" type="date" value="${esc(f.startDate)}" /></div>
       <div><label for="genesis">Genesis expected (Preprod's by default; empty takes the server's)</label><input id="genesis" class="mono" value="${esc(f.genesis)}" spellcheck="false" /></div>
     </div>
+    <label for="scanner">Scan of the commitments file</label>
+    <select id="scanner"><option value="auto" ${f.scanner === "auto" ? "selected" : ""}>WebGPU where the browser has it, the CPU's threads otherwise</option>
+      <option value="webgpu" ${f.scanner === "webgpu" ? "selected" : ""}>WebGPU only</option><option value="cpu" ${f.scanner === "cpu" ? "selected" : ""}>The CPU's threads only</option></select>
     <label class="row"><input id="persist" type="checkbox" style="width:auto" ${f.persist ? "checked" : ""} /> Keep what is synced in this browser (never the key), so the next sync reads only what is new</label>
     <div class="row" style="margin-top:12px"><button id="add" class="primary" type="button" ${ui.busy ? "disabled" : ""}>Add key and sync</button>
     <span class="dim small">${esc(ui.busy)}</span></div>
@@ -252,6 +255,8 @@ function render(): void {
     const el = field(id);
     if (el !== null) ui.form[key] = el.value;
   }
+  const chosen = document.getElementById("scanner") as HTMLSelectElement | null;
+  if (chosen !== null) ui.form.scanner = chosen.value as "auto" | "cpu" | "webgpu";
   const persist = field("persist");
   if (persist !== null) ui.form.persist = persist.checked;
   app.innerHTML = ui.tab === "wallet" ? walletTab() : detailsTab();
@@ -284,7 +289,8 @@ async function addKey(): Promise<void> {
   const server = field("server").value.trim();
   const startDate = field("start").value;
   const genesis = field("genesis").value.trim();
-  ui.form = { ...ui.form, server, startDate, genesis, persist: field("persist").checked };
+  const scanner = (document.getElementById("scanner") as HTMLSelectElement).value as "auto" | "cpu" | "webgpu";
+  ui.form = { ...ui.form, server, startDate, genesis, persist: field("persist").checked, scanner };
   // The field is emptied as soon as the worker has the words.
   field("secret").value = "";
   await run("Deriving the keys…", {
@@ -292,6 +298,7 @@ async function addKey(): Promise<void> {
     server,
     secret,
     persist: ui.form.persist,
+    scanner,
     options: {
       ...(genesis === "" ? {} : { expectedGenesis: genesis }),
       ...(startDate === "" ? {} : { startDate: Math.floor(Date.parse(`${startDate}T00:00:00Z`) / 1000) }),
@@ -331,8 +338,8 @@ render();
   busy: () => ui.busy,
   error: () => ui.error,
   /** Opens a wallet from a secret handed in memory by a test and syncs it. */
-  open: async (server: string, secret: string, options: Record<string, unknown> = {}, persist = false) => {
-    await run("Deriving the keys…", { method: "open", server, secret, persist, options: { expectedGenesis: PREPROD_GENESIS, maxCalls: 4, ...options } });
+  open: async (server: string, secret: string, options: Record<string, unknown> = {}, persist = false, scanner: "auto" | "cpu" | "webgpu" = "auto") => {
+    await run("Deriving the keys…", { method: "open", server, secret, persist, scanner, options: { expectedGenesis: PREPROD_GENESIS, maxCalls: 4, ...options } });
     if (ui.state !== undefined && ui.error === "") await run("Syncing…", { method: "sync" });
     return ui.error === "" ? "ok" : ui.error;
   },

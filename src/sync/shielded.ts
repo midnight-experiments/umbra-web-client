@@ -265,7 +265,9 @@ async function syncOnce(ctx: SyncContext, wallet: ShieldedWallet): Promise<Shiel
     const candidates: ShieldedCandidate[] = [];
     for (const hit of hits) {
       const entry = entries.slice(hit * COMMITMENT_ENTRY_BYTES, (hit + 1) * COMMITMENT_ENTRY_BYTES);
-      // A match counts only for a point the ledger accepts: in the prime-order subgroup, not the identity.
+      // Whatever scanned (the CPU's threads, the GPU), the CPU kernel confirms each match; and a match counts only
+      // for a point the ledger accepts: in the prime-order subgroup, not the identity.
+      if (platform.kernel.scan(entry, keys.scanSecret).length !== 1) continue;
       if (platform.kernel.pads(entry.subarray(0, 32), keys.scanSecret) === null) continue;
       candidates.push({ position: wallet.state.scanned + hit, entry, tries: 0 });
     }

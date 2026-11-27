@@ -6,6 +6,7 @@ import kernelUrl from "../../vendor/pss-kernel/pss-kernel.wasm?url";
 import ipirUrl from "../../vendor/umbradb/native/ipir-sp/wasm/ipir-sp-client.wasm?url";
 import { compileKernel, Kernel } from "../kernel/kernel.js";
 import { instantiateIpirClient } from "../lib/umbradb.js";
+import { gpuScan } from "../scan/gpu.js";
 import { scanPool } from "../scan/pool.js";
 import { IndexedDbStorage } from "../storage/indexeddb.js";
 import { MemoryStorage, type Storage } from "../storage/storage.js";
@@ -17,7 +18,14 @@ const bytesOf = async (url: string): Promise<Uint8Array> => {
   return new Uint8Array(await response.arrayBuffer());
 };
 
-export async function browserPlatform(options: { readonly persist: boolean; readonly scanPorts: readonly MessagePort[] }): Promise<Platform> {
+export interface BrowserPlatformOptions {
+  readonly persist: boolean;
+  readonly scanPorts: readonly MessagePort[];
+  /** `auto`: WebGPU where the browser has it and its check passes, the CPU's threads otherwise. */
+  readonly scanner: "auto" | "cpu" | "webgpu";
+}
+
+export async function browserPlatform(options: BrowserPlatformOptions): Promise<Platform> {
   const module = await compileKernel(await bytesOf(kernelUrl));
   const kernel = new Kernel(module);
   // The bytes are checked against the digest compiled into the client layer, not one fetched with them.
@@ -29,15 +37,35 @@ export async function browserPlatform(options: { readonly persist: boolean; read
     storage = new MemoryStorage();
   }
   const pool = scanPool(module, kernel, options.scanPorts);
+  const gpu = options.scanner === "cpu" ? { unavailable: "not asked for" } : await gpuScan();
+  if (options.scanner === "webgpu" && "unavailable" in gpu) throw new Error(`no WebGPU scan: ${gpu.unavailable}`);
+  let name = "unavailable" in gpu ? "" : `WebGPU (${gpu.description})`;
   return {
     ledger,
     kernel,
     ipir,
     storage,
     fetch: (input, init) => fetch(input, init),
-    scan: pool.scan,
+    scan: async (entries, secret, progress) => {
+      if (!("unavailable" in gpu)) {
+        try {
+          const hits = await gpu.scan(entries, secret, progress);
+          name = `WebGPU (${gpu.description})`;
+          return hits;
+        } catch (error) {
+          // A GPU that fails a scan (a lost device, a refused buffer): the same scan on the CPU's threads.
+          name = `after WebGPU failed (${(error as Error).message}): `;
+          const hits = await pool.scan(entries, secret, progress);
+          name += pool.name();
+          return hits;
+        }
+      }
+      const hits = await pool.scan(entries, secret, progress);
+      name = pool.name();
+      return hits;
+    },
     get scannerName() {
-      return pool.name();
+      return name === "" ? pool.name() : name;
     },
     openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
     now: () => performance.now(),
