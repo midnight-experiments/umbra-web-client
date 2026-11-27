@@ -45,7 +45,6 @@ import {
   servesTable,
   SPEND_CHUNK_ENTRIES,
   SPEND_INDEX_ENTRY_BYTES,
-  spendIndexStarts,
   type TreeId,
   UpperMemo,
   withSpentTime,
@@ -646,8 +645,11 @@ async function readSpends(ctx: SyncContext, wallet: DustWallet, m: Manifest): Pr
   const chunk = Math.floor(held / SPEND_CHUNK_ENTRIES);
   const chunks = Math.ceil(entries / SPEND_CHUNK_ENTRIES);
   // The index has no etag: its first ⌈entries / 4,096⌉ entries are the manifest's, and a chunk's start never changes.
-  const index = spendIndexStarts(await ctx.client.fileRange("spends-chunks", chunk * SPEND_INDEX_ENTRY_BYTES, chunks * SPEND_INDEX_ENTRY_BYTES, undefined, SPEND_INDEX_ENTRY_BYTES));
-  const start = index[0]!;
+  // Only the entry of the chunk read from is needed: a little-endian u64. (The library's `spendIndexStarts` takes the
+  // index from its first entry only, so a range that begins at a later chunk is read here.)
+  const index = await ctx.client.fileRange("spends-chunks", chunk * SPEND_INDEX_ENTRY_BYTES, chunks * SPEND_INDEX_ENTRY_BYTES, undefined, SPEND_INDEX_ENTRY_BYTES);
+  const start = Number(new DataView(index.buffer, index.byteOffset, index.byteLength).getBigUint64(0, true));
+  if (!Number.isSafeInteger(start) || (chunk === 0) !== (start === 0)) throw new Error(`file/spends-chunks gives chunk ${chunk} the start ${start}`);
   // The file's length is not in the manifest: each range is asked to the end, and a `416` ends the read.
   const bytes = await readToEnd(ctx, "spends", start, m.names.spends!.etag);
   const decoded = decodeSpendChunks(bytes, chunk);
