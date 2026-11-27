@@ -7,7 +7,7 @@ import { addressesOf, clearKeys, keysFromSecret, type WalletKeys } from "./keys.
 import { fromHex, sha256Hex, toHex } from "./lib/bytes.js";
 import { COMMITMENT_ENTRY_BYTES, decodeSpendChunks, FIRST_COIN_CHANGE_BYTES, firstCoinChangesOf, firstCoinMatches, firstCoinRecordParts, nullifierMatches, withSpentTime } from "./lib/umbradb.js";
 import { ModuleClient } from "./net/http.js";
-import { Meter, type PhaseCost } from "./net/meter.js";
+import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
 import { appended, DEFAULT_OPTIONS, drawStepBack, type SyncContext, type SyncOptions } from "./sync/common.js";
 import { chainValue, dustParameters, type DustSummary, DustWallet, syncDust } from "./sync/dust.js";
@@ -30,10 +30,21 @@ export interface SyncReport {
   readonly scanner: string;
   readonly phases: readonly PhaseCost[];
   readonly totals: Omit<PhaseCost, "phase" | "note">;
+  /** Every request sent, in order: what the server received. */
+  readonly requests: readonly RequestLog[];
   readonly shielded?: ShieldedSummary;
   readonly dust?: DustSummary;
   readonly log: readonly string[];
   readonly error?: string;
+}
+
+/** One timing of the scan on this device. */
+export interface ScanMeasurement {
+  readonly scanner: string;
+  readonly entries: number;
+  readonly ms: number;
+  readonly microsecondsPerEntry: number;
+  readonly matches: number;
 }
 
 export interface CoinView {
@@ -198,6 +209,7 @@ export class Wallet {
       scanner: this.platform.scannerName,
       phases: meter.phases,
       totals: meter.totals(),
+      requests: meter.requests,
       ...(shielded === undefined ? {} : { shielded }),
       ...(dust === undefined ? {} : { dust }),
       log,
@@ -219,10 +231,35 @@ export class Wallet {
     } catch (e) {
       error = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     }
-    const report: SyncReport = { startedAt, kind: "incremental", scanner: this.platform.scannerName, phases: meter.phases, totals: meter.totals(), log, ...(error === undefined ? {} : { error }) };
+    const report: SyncReport = { startedAt, kind: "incremental", scanner: this.platform.scannerName, phases: meter.phases, totals: meter.totals(), requests: meter.requests, log, ...(error === undefined ? {} : { error }) };
     this.reports.push(report);
     return report;
   }
+
+  /**
+   * Times the scan on this device: the commitments file held, repeated to each size, with the wallet's own secret, on
+   * every scanner the platform has. Nothing is sent. The CPU's threads are timed up to 100,000 entries.
+   */
+  async measureScan(sizes: readonly number[] = [75_000, 250_000, 1_000_000]): Promise<ScanMeasurement[]> {
+    const file = this.shielded.commitments;
+    if (file.length === 0) throw new Error("no commitments file is held yet: sync first");
+    const out: ScanMeasurement[] = [];
+    for (const size of sizes) {
+      const entries = new Uint8Array(size * COMMITMENT_ENTRY_BYTES);
+      for (let at = 0; at < entries.length; at += file.length) entries.set(file.subarray(0, Math.min(file.length, entries.length - at)), at);
+      for (const scanner of this.platform.scanners ?? [{ name: this.platform.scannerName, scan: this.platform.scan }]) {
+        if (scanner.name.startsWith("cpu") && size > 100_000) continue;
+        const started = this.platform.now();
+        const hits = await scanner.scan(entries, this.keys.scanSecret);
+        const ms = this.platform.now() - started;
+        out.push({ scanner: scanner.name, entries: size, ms, microsecondsPerEntry: (ms * 1000) / size, matches: hits.length });
+      }
+    }
+    this.scanMeasurements = out;
+    return out;
+  }
+
+  scanMeasurements: ScanMeasurement[] = [];
 
   /** The wallet as the page shows it; `now` is the time the Dust is valued at. */
   view(now: Date = new Date()): WalletView {

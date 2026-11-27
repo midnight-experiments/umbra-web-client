@@ -17,6 +17,8 @@ const TOKENS: Record<string, { symbol: string; decimals: number }> = {
 const PREPROD_GENESIS = "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b";
 
 const worker = new Worker(new URL("../worker.ts", import.meta.url), { type: "module" });
+/** When the last sync ended, for the sync made on coming back to the page. */
+let lastSync = 0;
 let nextId = 1;
 const waiting = new Map<number, { resolve: (state: State | undefined) => void; reject: (error: Error) => void }>();
 
@@ -84,6 +86,7 @@ async function run(what: string, request: Request): Promise<void> {
     const state = await call(request);
     ui.state = state;
     const last = state?.reports.at(-1);
+    if (request.method === "sync") lastSync = Date.now();
     if (last?.error !== undefined && (request.method === "sync" || request.method === "history")) ui.error = last.error;
   } catch (error) {
     ui.error = (error as Error).message;
@@ -212,8 +215,8 @@ function walletTab(): string {
   </section>`}
   <section class="card">
     <h2>Addresses</h2>
-    <label>Shielded</label><div class="mono break">${esc(v.addresses.shielded)}</div>
-    ${v.addresses.dust === null ? "" : `<label>Dust</label><div class="mono break">${esc(v.addresses.dust)}</div>`}
+    <label>Shielded</label><div class="row"><div class="mono break" style="flex:1">${esc(v.addresses.shielded)}</div><button type="button" class="copy" data-copy="${esc(v.addresses.shielded)}">Copy</button></div>
+    ${v.addresses.dust === null ? "" : `<label>Dust</label><div class="row"><div class="mono break" style="flex:1">${esc(v.addresses.dust)}</div><button type="button" class="copy" data-copy="${esc(v.addresses.dust)}">Copy</button></div>`}
     <p class="small dim">Server ${esc(v.server)}; genesis ${esc(v.genesis ?? "–")}; scan on ${esc(s.scanner)}.</p>
   </section>
   ${last === undefined ? "" : `<section class="card"><h2>What the server received</h2>
@@ -236,10 +239,20 @@ function detailsTab(): string {
       }</p>
       ${phasesTable(r.phases, r.totals)}
       ${r.log.length === 0 ? "" : `<p class="small">${r.log.map(esc).join("<br>")}</p>`}
-      ${i === 0 ? "" : ""}
+      <details ${i === 0 ? "" : ""}><summary class="small">The ${r.requests.length} requests the server received</summary>
+      <table><thead><tr><th>Phase</th><th>Request</th><th class="num">Status</th><th class="num">Up</th><th class="num">Down</th><th class="num">Time</th></tr></thead><tbody>${r.requests
+        .map((q) => `<tr><td class="small">${esc(q.phase)}</td><td class="mono">${esc(q.method)} /${esc(q.path)}</td><td class="num">${q.status}</td><td class="num">${bytes(q.bytesUp)}</td><td class="num">${bytes(q.bytesDown)}</td><td class="num">${ms(q.ms)}</td></tr>`)
+        .join("")}</tbody></table></details>
     </section>`,
       )
       .join("") +
+    `<section class="card"><h2>The scan on this device</h2>
+      <p class="small dim">Times the test of the commitments file held, repeated to 75,000, 250,000 and 1,000,000 entries, with this wallet's key. Nothing is sent. The CPU's threads are timed up to 100,000 entries.</p>
+      <div class="row"><button id="measure" type="button" ${ui.busy ? "disabled" : ""}>Measure the scan</button><span class="dim small">${esc(ui.busy)}</span></div>
+      ${s.scanMeasurements.length === 0 ? "" : `<table><thead><tr><th>Scanner</th><th class="num">Entries</th><th class="num">Time</th><th class="num">Per entry</th><th class="num">Matches</th></tr></thead><tbody>${s.scanMeasurements
+        .map((m) => `<tr><td>${esc(m.scanner)}</td><td class="num">${m.entries.toLocaleString("en-US")}</td><td class="num">${ms(m.ms)}</td><td class="num">${m.microsecondsPerEntry.toFixed(2)} µs</td><td class="num">${m.matches}</td></tr>`)
+        .join("")}</tbody></table>`}
+    </section>` +
     (p === null
       ? ""
       : `<section class="card"><h2>Ledger parameters of the last sync</h2><p class="small mono">height ${esc(p.height)}; shieldedRootTtl ${esc(p.shieldedRootTtl)} s; globalTtl ${esc(p.globalTtl)} s; dust ${esc(JSON.stringify(p.dust))}; feePrices ${esc(JSON.stringify(p.feePrices))}</p></section>`)
@@ -281,6 +294,10 @@ function render(): void {
     });
   });
   document.getElementById("forget")?.addEventListener("click", () => void run("Forgetting…", { method: "forget" }));
+  document.getElementById("measure")?.addEventListener("click", () => void run("Measuring the scan…", { method: "measure-scan" }));
+  for (const button of document.querySelectorAll<HTMLButtonElement>("button.copy")) {
+    button.addEventListener("click", () => void navigator.clipboard?.writeText(button.dataset.copy ?? ""));
+  }
 }
 
 async function addKey(): Promise<void> {
@@ -330,11 +347,23 @@ setInterval(() => {
   });
 }, 5000);
 
+// Coming back to the page after a minute or more: a sync, as when the page is opened.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || ui.state === undefined || ui.busy !== "" || ui.following) return;
+  if (Date.now() - lastSync < 60_000) return;
+  lastSync = Date.now();
+  void run("Syncing…", { method: "sync" });
+});
+
 render();
 
 // For automated runs: the page's state, without any key (the worker never returns one).
 (window as unknown as { __wallet: unknown }).__wallet = {
   state: () => ui.state,
+  measureScan: async () => {
+    await run("Measuring the scan…", { method: "measure-scan" });
+    return ui.error === "" ? "ok" : ui.error;
+  },
   busy: () => ui.busy,
   error: () => ui.error,
   /** Opens a wallet from a secret handed in memory by a test and syncs it. */

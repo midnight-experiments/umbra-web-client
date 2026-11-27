@@ -30,6 +30,8 @@ export interface Platform {
   /** The scan of the commitments file; how the last one ran (the CPU's threads, or WebGPU) is `scannerName`. */
   readonly scan: Scanner;
   readonly scannerName: string;
+  /** Every way this platform can scan, for measurements: the GPU where there is one, and the CPU's threads. */
+  readonly scanners?: readonly { readonly name: string; readonly scan: Scanner }[];
   readonly openSocket: (url: string) => SocketLike;
   /** Milliseconds, monotonic. */
   readonly now: () => number;

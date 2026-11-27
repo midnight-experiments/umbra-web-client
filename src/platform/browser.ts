@@ -67,6 +67,7 @@ export async function browserPlatform(options: BrowserPlatformOptions): Promise<
     get scannerName() {
       return name === "" ? pool.name() : name;
     },
+    scanners: [...("unavailable" in gpu ? [] : [{ name: `WebGPU (${gpu.description})`, scan: gpu.scan }]), { name: `cpu (${Math.max(1, options.scanPorts.length)} threads)`, scan: pool.scan }],
     openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
     now: () => performance.now(),
   };

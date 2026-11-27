@@ -26,6 +26,7 @@ const { values } = parseArgs({
     out: { type: "string" },
     screenshot: { type: "string" },
     wait: { type: "string", default: "20" },
+    measure: { type: "boolean", default: false },
     chrome: { type: "string", default: process.env.BROWSER ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
   },
 });
@@ -39,6 +40,7 @@ if (secret === undefined || secret.trim() === "") {
 interface Hook {
   open(server: string, secret: string, options: Record<string, unknown>, persist: boolean, scanner: string): Promise<string>;
   sync(): Promise<string>;
+  measureScan(): Promise<string>;
   state(): { view: unknown; reports: { kind: string; scanner: string; error?: string; totals: { ms: number; requests: number; calls: number; bytesUp: number; bytesDown: number }; phases: { phase: string; ms: number; note?: string }[] }[]; scanner: string } | undefined;
 }
 
@@ -100,6 +102,12 @@ try {
   if (reopened !== "ok") throw new Error(`the sync after a reload failed: ${reopened}`);
   await report("after a reload");
 
+  if (values.measure) {
+    const measured = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.measureScan());
+    if (measured !== "ok") throw new Error(`the scan measurement failed: ${measured}`);
+    const rows = await page.evaluate(() => (window as unknown as { __wallet: { state(): { scanMeasurements: { scanner: string; entries: number; ms: number; microsecondsPerEntry: number; matches: number }[] } } }).__wallet.state().scanMeasurements);
+    for (const m of rows) process.stdout.write(`scan of ${m.entries.toLocaleString("en-US")} entries on ${m.scanner}: ${m.ms.toFixed(0)} ms, ${m.microsecondsPerEntry.toFixed(2)} µs an entry, ${m.matches} matches\n`);
+  }
   const state = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.state());
   if (values.out !== undefined) {
     mkdirSync(dirname(values.out), { recursive: true });
@@ -108,7 +116,8 @@ try {
   }
   if (values.screenshot !== undefined) {
     mkdirSync(dirname(values.screenshot), { recursive: true });
-    await page.screenshot({ path: values.screenshot as `${string}.png`, fullPage: true });
+    // The top of the Wallet tab: the balances, the last sync and the coins. The addresses' card is below the cut.
+    await page.screenshot({ path: values.screenshot as `${string}.png`, clip: { x: 0, y: 0, width: 1200, height: 1150 } });
     process.stdout.write(`written ${values.screenshot}\n`);
   }
 } catch (error) {

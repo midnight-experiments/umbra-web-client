@@ -7,7 +7,7 @@
 import type { PhaseCost } from "./net/meter.js";
 import { browserPlatform } from "./platform/browser.js";
 import type { Platform } from "./platform/types.js";
-import { type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
+import { type ScanMeasurement, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
 
 export type Request =
   | { readonly method: "open"; readonly server: string; readonly secret: string; readonly options: WalletOptions; readonly persist: boolean; readonly scanner?: "auto" | "cpu" | "webgpu" }
@@ -15,6 +15,7 @@ export type Request =
   | { readonly method: "scan-ports"; readonly ports: readonly MessagePort[] }
   | { readonly method: "sync" }
   | { readonly method: "history" }
+  | { readonly method: "measure-scan" }
   | { readonly method: "view" }
   | { readonly method: "follow"; readonly everyHeights: number }
   | { readonly method: "unfollow" }
@@ -26,6 +27,7 @@ export interface State {
   readonly reports: readonly SyncReport[];
   readonly synced: boolean;
   readonly scanner: string;
+  readonly scanMeasurements: readonly ScanMeasurement[];
 }
 
 export type Reply =
@@ -44,7 +46,7 @@ const post = (reply: Reply): void => (self as unknown as Worker).postMessage(rep
 
 const state = (): State => {
   if (wallet === undefined) throw new Error("no wallet is open");
-  return { view: wallet.view(), reports: wallet.reports, synced: wallet.synced, scanner: wallet.platform.scannerName };
+  return { view: wallet.view(), reports: wallet.reports, synced: wallet.synced, scanner: wallet.platform.scannerName, scanMeasurements: wallet.scanMeasurements };
 };
 
 async function handle(request: Request): Promise<State | undefined> {
@@ -66,6 +68,9 @@ async function handle(request: Request): Promise<State | undefined> {
       return state();
     case "history":
       await wallet!.readSpendPlaces();
+      return state();
+    case "measure-scan":
+      await wallet!.measureScan();
       return state();
     case "view":
       return state();
