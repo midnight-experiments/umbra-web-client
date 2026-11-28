@@ -7,6 +7,7 @@
 import type { PhaseCost } from "./net/meter.js";
 import { browserPlatform } from "./platform/browser.js";
 import type { Platform } from "./platform/types.js";
+import type { TransferStep } from "./send/transfer.js";
 import { type ScanMeasurement, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
 
 export type Request =
@@ -21,6 +22,11 @@ export type Request =
   | { readonly method: "view" }
   | { readonly method: "follow"; readonly everyHeights: number }
   | { readonly method: "unfollow" }
+  /** Prepares a transfer (coins, fee, proofs, checks); nothing reaches the chain. `amount` is in base units. */
+  | { readonly method: "prepare-send"; readonly type: string; readonly amount: string; readonly to: string }
+  /** Submits the prepared transfer to the node: this spends the coins. */
+  | { readonly method: "submit-send" }
+  | { readonly method: "cancel-send" }
   | { readonly method: "close" }
   | { readonly method: "forget" };
 
@@ -37,6 +43,10 @@ export type Reply =
   /** Sent once, when the worker's modules are loaded and it takes requests. */
   | { readonly event: "ready" }
   | { readonly event: "phases"; readonly phases: readonly PhaseCost[] }
+  /** A transfer being prepared: the steps done and the one running. */
+  | { readonly event: "send-steps"; readonly steps: readonly TransferStep[]; readonly current: string }
+  /** A transfer being submitted: what the node last reported. */
+  | { readonly event: "send-status"; readonly status: string }
   | { readonly event: "change"; readonly state: State };
 
 let platform: Platform | undefined;
@@ -92,6 +102,15 @@ async function handle(request: Request): Promise<State | undefined> {
       return state();
     case "unfollow":
       wallet!.stopFollowing();
+      return state();
+    case "prepare-send":
+      await wallet!.prepareSend({ type: request.type, amount: BigInt(request.amount), to: request.to }, (steps, current) => post({ event: "send-steps", steps: steps.map((s) => ({ ...s })), current }));
+      return state();
+    case "submit-send":
+      await wallet!.submitSend((status) => post({ event: "send-status", status }));
+      return state();
+    case "cancel-send":
+      wallet!.cancelSend();
       return state();
     case "forget":
       await wallet!.forget();

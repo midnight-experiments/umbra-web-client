@@ -20,6 +20,13 @@ npm ci --ignore-scripts
 UMBRA_SERVER=http://127.0.0.1:10570 npm run dev      # the page: http://127.0.0.1:10572/
 ```
 
+To send as well, a proof server of the chain's ledger release on this machine and a node:
+
+```sh
+docker run -d --name web-wallet-proof-server -p 127.0.0.1:10573:6300 midnightntwrk/proof-server:9.0.0
+UMBRA_SERVER=http://127.0.0.1:10570 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT_NODE=ws://<node>:9944 npm run dev
+```
+
 - The page calls `/umbra/…` on its own origin, and the dev server forwards that to `UMBRA_SERVER` (HTTP and the
   topics' WebSocket). A page cannot call an UmbraDB server on another origin: the server sends no CORS headers.
 - **Wallet** tab. At first it asks only for the mnemonic (12 to 24 words; a 32-byte Zswap seed in hex is taken too),
@@ -31,14 +38,15 @@ UMBRA_SERVER=http://127.0.0.1:10570 npm run dev      # the page: http://127.0.0.
   server received, the sizes (each table's records and shape, one request and one answer, what the browser holds), a
   measurement of the scan, the ledger parameters, and the earlier syncs.
 - **Config** tab. The server, the network and the genesis expected, the wallet's start date, the scan, the padding of
-  the calls, whether synced data is kept in the browser, and the following of new heights. It is kept in the
+  the calls, whether synced data is kept in the browser, the following of new heights, and for sending the proof
+  server and the node (by default the page's own `/prover` and `/midnight-node`, which the dev server forwards). It is kept in the
   browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
   typed again. **Remove key** and **Forget synced data** are here.
 - **A bar at the foot, Receive and Send**, while a wallet is open. **Receive** shows the wallet's addresses, one for
   each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
-  button. **Send** asks for the token, a shielded address and an amount, checks them, and says what a send of that
-  amount would use of what the wallet synced (the coins, the change, their paths, the Dust for the fee). It sends
-  nothing: this proof of concept builds no transaction ("What a spend would need", below).
+  button. **Send** asks for the token, a shielded address and an amount. **Review** prepares the transfer and shows
+  it: the amount, the fee in Dust, the coins spent, the change, the root stated and the node's verdict. Nothing is
+  sent before **Send now**, which submits it and follows it to finality ("Sending", below).
 - **One column with a phone's proportions**, on any screen: in a desktop's window the wallet stands as a framed app
   (412 points wide) in the middle of the page; on a phone it fills the screen.
 - **Each tab has its colour**: the Wallet on the brand's blue, the Details on white, the Config on black. A tab change
@@ -157,7 +165,7 @@ The first sync, phase by phase:
 ## Test it
 
 ```sh
-npm test                 # the documents' vectors against this client's code, and the padding rules (10 tests)
+npm test                 # the documents' vectors against this client's code, the padding rules, a transfer's pieces (13 tests)
 npm run typecheck
 ```
 
@@ -173,6 +181,14 @@ node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --follow 75
 node --import tsx scripts/compare-reference.ts --wallet results/wallet.json --reference <classic-sync.json>
 # the page in headless Chrome (the dev server running): first sync, second sync, a reload, the scan measured
 node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --measure --out results/browser.json
+# a transfer prepared and checked, not submitted (add --submit to send it); --amount is in base units
+node --env-file=<secrets file> --import tsx scripts/send.ts --to <shielded address> --token <64 hex> --amount 1 \
+     --prover http://127.0.0.1:10573 --node ws://<node>:9944
+# the same through the page's Send sheet, up to the review (Send now is never pressed)
+node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --screenshot results/page.png \
+     --send-to <shielded address> --send-token <64 hex> --send-amount 1
+# a wallet's public addresses
+node --env-file=<secrets file> --import tsx scripts/addresses.ts PSS_MNEMONIC_A PSS_MNEMONIC_B
 ```
 
 `--env NAME` names the variable (default `PSS_MNEMONIC_A`); `--padding full|pad8|pad4|pow2|none` sets how calls are padded; `--start-date YYYY-MM-DD`
@@ -200,29 +216,52 @@ or below it.
 | Paths read on request in the Details tab | Paths read at every sync and checked against the root | The current documents recommend a schedule that does not depend on a spend |
 | No Dust | Dust chains, the Dust balance, both Dust paths | |
 | Files and coins held in memory: each launch downloads and scans again | Kept in IndexedDB: the next sync is incremental | |
-| Send: not built | Send: not built | Below |
+| Send: not built | Shielded transfers, the fee paid with the wallet's own Dust coin | "Sending", below |
 
-## What a spend would need
+## Sending
 
-Nothing here builds or proves a transaction, and the base repository does not either.
+A shielded transfer is built from what the last sync holds. The private-sync server receives no request for it.
 
-- **A shielded input**: the coin, its position and its path. The wallet holds all three after a sync: `merklePath` gives
-  the 32 siblings against the root of the last sync, which the ledger accepts for `shieldedRootTtl` (14 days on
-  Preprod). The ledger package's `ZswapLocalState` would take the path as collapsed updates
-  (`docs/private-sync/common/merkle-path.md`, "Assembling a path").
-- **The fee in Dust**: the chain's last coin with its commitment path and its Night record's generation path, both
-  from one height, which every sync reads and checks; a one-use `DustLocalState` built from them, and a declared time
-  within `dustGracePeriodSeconds` of the block (`docs/private-sync/dust/commitment-path.md`, "Paying a fee with the
-  path").
-- **Not here**: the transaction's construction with the ledger package, a proof server or an in-browser prover with its
-  keys, the fee estimate from the ledger parameters the sync already reads, and a node to submit to.
+| Step | What | From |
+|---|---|---|
+| Coins | The smallest unspent coin that holds the amount, or the largest first until they do; only coins whose path leads to the last sync's root | The wallet's coins |
+| Paths | Each coin's 32 siblings and the root, assembled with no call (`docs/private-sync/shielded/path.md`, "The root a spend states") | The last manifest, the group roots of `file/paths`, the coin's group record |
+| Inputs | For each coin a one-use `ZswapLocalState` of the ledger package, built from the path as collapsed updates: the positions before the coin, the coin, each non-empty right sibling. Its root must be the manifest's, the spend's nullifier the coin's | `src/send/updates.ts`, `src/send/shielded.ts` |
+| Outputs | The payment, encrypted to the recipient's key; the change back to this wallet | The recipient's shielded address |
+| Fee | A Dust spend of a chain's last coin: a one-use `DustLocalState` built from the coin's commitment path and its Night record's generation path, dated at the block time of the height both were read at. The fee is the transaction's `feesWithMargin` (5 blocks) under the ledger parameters the last sync read | The last Dust sync; `src/send/dust.ts` |
+| Root check | The node's own Zswap root after the manifest's height must be the root the inputs state | The node (`midnight_zswapStateRoot`) |
+| Proofs | One for each input, each output and the Dust spend, then the binding | The proof server (`/prove`); `src/send/prove.ts` |
+| Check | Well-formed against a blank ledger state with the parameters in force: balanced, within limits, proofs verified | The ledger package |
+| Node's verdict | The node validates the finished transaction against its newest state as its pool would, and takes nothing (`TaggedTransactionQueue_validate_transaction`) | The node |
+| Submission | Only after **Send now**: the unsigned extrinsic `Midnight.send_mn_transaction`, its indexes read from the node's metadata, followed to finality | The node; `src/send/node.ts` |
+
+- **The sync before a transfer.** A wallet whose last sync is older than three minutes syncs first, as it does when it
+  opens: the fee is priced with that sync's parameters and dated at its Dust height.
+- **Until when a prepared transfer is good.** The chain takes a Dust spend while its declared time is within
+  `dustGracePeriodSeconds` (3 hours on Preprod) of the block that holds it. The review shows that time.
+- **After Send now.** The coins and the Dust coin are set aside from the moment the node takes the transaction, and
+  are shown as sent until a sync sees them spent. The page then syncs until it does: the change comes back as a new
+  coin, found by the scan like any other. A node's refusal frees them at once; a transaction the page lost sight of
+  frees them when the chain can no longer take it.
+- **Who sees what.** The proof server is given the coins' secret keys and the Dust secret key in the proofs' inputs,
+  so it must be the user's own: the default is one on this machine. The node sees the finished transaction, as the
+  whole chain will. The transfer states the root of the wallet's last sync and a Dust time that names the height of
+  the last Dust sync: both name a height at which the wallet synced.
+- **Measured on Preprod (2026-11-28), wallet A, 1 base unit to wallet B**: one input, two outputs, a fee of
+  0.385 DUST; 4 proofs in 1.8 to 2.3 s at the local proof server; 18,526 bytes; the whole preparation 2.5 s in the
+  page. The node's verdict: it would take it. The same transfer with its Dust spend dated one hour or thirty hours
+  before the sync's block time: refused (`Custom 170`), so the verdict does check the Dust roots at the declared time.
+- **Not built**: unshielded Night, several token types in one transfer, a prover inside the page (the ledger
+  package's `prove` takes any provider; the wallet SDK has one over WebAssembly with keys of its own to download), a
+  fee from two Dust coins when one does not hold it.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `index.html`, `src/ui/` | The page: Wallet, Details and Config tabs |
-| `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker: keys, both modules' sync, costs, the topics |
+| `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker: keys, both modules' sync, costs, the topics, the transfers |
+| `src/send/` | A transfer: the path as collapsed updates, the shielded inputs and outputs, the Dust fee, the proof server, the node |
 | `src/sync/` | `shielded.ts`, `dust.ts`, the coin's decryption, the loops around a moving server |
 | `src/pir/` | The masks file and its setup identifier; a call to a name and the decoding of its rows |
 | `src/net/` | The requests to a module, their refusals, and the meter of bytes, calls and time |
@@ -231,7 +270,7 @@ Nothing here builds or proves a transaction, and the base repository does not ei
 | `vendor/umbradb/` | UmbraDB's client-side library, the IPIR+SP client's WebAssembly and the vectors, copied unchanged from `ea2d629b` by `scripts/vendor-umbradb.sh` (Apache-2.0) |
 | `vendor/pss-kernel/` | The scan kernel of the earlier proof of concept, with its digest |
 | `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |
-| `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `vendor-umbradb.sh`; `test.sh` is the base's round trip |
+| `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `send.ts`, `addresses.ts`, `vendor-umbradb.sh`; `test.sh` is the base's round trip |
 | `test/` | The documents' vectors against this client: the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths |
 | `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the upstream IPIR+SP client, unchanged but for the page's name |
 
@@ -240,7 +279,8 @@ Nothing here builds or proves a transaction, and the base repository does not ei
 - One wallet key (account 0, index 0), one server. A wallet that changes servers syncs from nothing.
 - The sync of the two modules is one after the other, and a sync is not cancelled once started.
 - The page was run in Chrome on macOS only. Without WebGPU the first sync's scan runs on the CPU's threads.
-- No unshielded Night, no transaction history beyond where a coin was spent, no send.
+- No unshielded Night, no transaction history beyond where a coin was spent and the transfers this browser sent.
+- A transfer needs a proof server of the user's own and a node; the page has no prover of its own.
 - The token names are a table of three Preprod test tokens; any other token type shows its first bytes and base units.
 
 ## Licences of what is copied in

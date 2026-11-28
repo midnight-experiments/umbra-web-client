@@ -29,6 +29,8 @@ const { values } = parseArgs({
     history: { type: "boolean", default: false },
     measure: { type: "boolean", default: false },
     "send-to": { type: "string" },
+    "send-token": { type: "string" },
+    "send-amount": { type: "string", default: "1" },
     chrome: { type: "string", default: process.env.BROWSER ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
   },
 });
@@ -144,20 +146,36 @@ try {
         process.stdout.write(`written ${file}\n`);
       }
     }
-    // The Send sheet, filled for the first token and the address given: the review a press of Send gives (nothing is sent).
+    // The Send sheet, filled for a token and the address given, then Review: the transfer is prepared (coins, fee,
+    // proofs, the node's verdict) and shown. Send now is never pressed here: nothing reaches the chain.
     if (values["send-to"] !== undefined) {
+      type SendHook = { __wallet: { send(): { phase: string; problem: string; prepared: Record<string, unknown> | null } } };
       await page.setViewport({ width: 1280, height: 960, deviceScaleFactor: 2 });
       await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));
       await page.click('#bar [data-sheet="send"]');
+      if (values["send-token"] !== undefined) await page.select("#send-token", values["send-token"]);
       await page.type("#send-address", values["send-to"], { delay: 0 });
-      await page.type("#send-amount", "1.5");
+      await page.type("#send-amount", values["send-amount"]);
       await page.click('[data-action="send"]');
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      const review = await page.evaluate(() => (document.getElementById("send-review") as HTMLElement).innerText.replace(/\s+/g, " "));
-      process.stdout.write(`send review: ${review}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await page.screenshot({ path: `${stem}-desktop-send-preparing.png` as `${string}.png` });
+      await page.waitForFunction(() => (window as unknown as SendHook).__wallet.send().phase !== "preparing", { timeout: 180_000 });
+      const send = await page.evaluate(() => (window as unknown as SendHook).__wallet.send());
+      if (send.phase !== "review" || send.prepared === null) {
+        failed = true;
+        process.stdout.write(`send: not prepared: ${send.problem}\n`);
+      } else {
+        const r = send.prepared as { hash: string; amount: string; fee: string; inputs: unknown[]; change: string | null; bytes: number; rootChecked: boolean; nodeAccepts: boolean; steps: { step: string; ms: number }[] };
+        process.stdout.write(
+          `send prepared in the page: ${r.hash}; amount ${r.amount}, fee ${r.fee} specks, ${r.inputs.length} input(s), change ${r.change ?? "none"}, ${r.bytes} bytes; ` +
+            `root checked with the node: ${r.rootChecked}; the node would take it: ${r.nodeAccepts}; ${r.steps.map((x) => `${x.step} ${x.ms.toFixed(0)} ms`).join(", ")}\n`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
       const file = `${stem}-desktop-send.png` as `${string}.png`;
       await page.screenshot({ path: file });
       process.stdout.write(`written ${file}\n`);
+      if (send.phase === "review") await page.click('[data-action="send-cancel"]');
       await page.click('[data-action="sheet-close"]');
       await new Promise((resolve) => setTimeout(resolve, 400));
     }

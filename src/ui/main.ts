@@ -23,7 +23,8 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 import type { PhaseCost } from "../net/meter.js";
 import type { Padding } from "../pir/reader.js";
-import type { ChainView, CoinView, SyncReport, WalletOptions } from "../wallet.js";
+import type { TransferStep } from "../send/transfer.js";
+import type { ChainView, CoinView, SentTransfer, SyncReport, WalletOptions } from "../wallet.js";
 import type { Reply, Request, State } from "../worker.js";
 
 /** The shielded test tokens of Preprod the page names; any other token type is shown by its first bytes, in base units. */
@@ -54,6 +55,9 @@ interface Config {
   persist: boolean;
   follow: boolean;
   every: number;
+  /** The proof server a transfer is proved at, and the node it is submitted to. */
+  prover: string;
+  node: string;
 }
 
 const CONFIG_KEY = "umbra-wallet-config";
@@ -67,6 +71,8 @@ const defaultConfig = (): Config => ({
   persist: true,
   follow: false,
   every: 10,
+  prover: `${location.origin}/prover`,
+  node: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/midnight-node`,
 });
 
 function loadConfig(): Config {
@@ -92,6 +98,22 @@ const waiting = new Map<number, { resolve: (state: State | undefined) => void; r
 /** When the last sync ended, for the sync made on coming back to the page. */
 let lastSync = 0;
 
+/** A transfer in the Send sheet: the form, the preparation, the review that waits for a confirmation, the submission. */
+interface SendState {
+  phase: "form" | "preparing" | "review" | "sending" | "done";
+  /** The form's values, kept across the sheet's redraws. */
+  type: string;
+  address: string;
+  amount: string;
+  problem: string;
+  steps: readonly TransferStep[];
+  current: string;
+  /** What the node reported, in order. */
+  statuses: string[];
+  result: SentTransfer | undefined;
+}
+const newSend = (): SendState => ({ phase: "form", type: "", address: "", amount: "", problem: "", steps: [], current: "", statuses: [], result: undefined });
+
 type Tab = "wallet" | "details" | "config";
 const TABS: readonly Tab[] = ["wallet", "details", "config"];
 /** The browser's own bar takes the screen's colour on a phone. */
@@ -111,8 +133,8 @@ const ui = {
   notice: "",
   /** The sheet over the screen: the wallet's addresses to receive at, or the form of a send. */
   sheet: "" as "" | "receive" | "send",
-  /** What the Send sheet's last press of its button found. */
-  sendReview: "",
+  /** The Send sheet: where a transfer is between its form and the chain. */
+  send: newSend(),
 };
 
 let workerReady: () => void = () => undefined;
@@ -125,6 +147,17 @@ worker.onmessage = (event: MessageEvent<Reply>) => {
   if ("event" in reply) {
     if (reply.event === "ready") {
       workerReady();
+      return;
+    }
+    if (reply.event === "send-steps") {
+      ui.send.steps = reply.steps;
+      ui.send.current = reply.current;
+      drawSend();
+      return;
+    }
+    if (reply.event === "send-status") {
+      ui.send.statuses.push(reply.status);
+      drawSend();
       return;
     }
     if (reply.event === "phases") ui.phases = reply.phases;
@@ -188,6 +221,8 @@ function walletOptions(config: Config): WalletOptions {
     ...(config.startDate === "" ? {} : { startDate: Math.floor(Date.parse(`${config.startDate}T00:00:00Z`) / 1000) }),
     padding: config.padding,
     maxCalls: 4,
+    ...(config.prover.trim() === "" ? {} : { prover: config.prover.trim() }),
+    ...(config.node.trim() === "" ? {} : { node: config.node.trim() }),
   };
 }
 
@@ -343,7 +378,7 @@ function coinRows(coins: readonly CoinView[], decimals: number): string {
     coins.map((c) => [
       int(c.position),
       `<span class="amount">${units(c.value, decimals)}</span>`,
-      c.spent ? badge(c.spentHeight === undefined ? "spent" : `spent at ${int(c.spentHeight)}`) : badge("unspent", "success"),
+      c.spent ? badge(c.spentHeight === undefined ? "spent" : `spent at ${int(c.spentHeight)}`) : c.sentIn !== undefined ? badge("sent, not seen yet", "warning") : badge("unspent", "success"),
       c.spent ? "–" : c.pathHeight === undefined ? "group not read yet" : `to the root of ${int(c.pathHeight)}${c.groupReadFull ? "" : " (group still filling)"}`,
       `<span class="mono">${esc(c.commitment.slice(0, 16))}…</span>`,
     ]),
@@ -568,7 +603,30 @@ function detailsTab(): string {
           )
           .join("")}</section>`;
 
-  return lastCard + sizes + scan + parameters + earlier;
+  const transfers =
+    v.send.sent.length === 0
+      ? ""
+      : `<section class="card"><h2>Transfers sent</h2>${foldedTable(
+          [...v.send.sent].reverse().map((r, i): FoldedRow => {
+            const t = tokenOf(r.type);
+            return {
+              key: `sent:${v.send.sent.length - 1 - i}`,
+              title: `<span class="ordinal">${esc(r.at.slice(11, 19))}</span>${units(r.amount, t.decimals)} ${esc(t.symbol)}`,
+              value: esc(r.finalized !== undefined ? `final at ${int(r.finalized.height)}` : r.status),
+              cells: [
+                ["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`],
+                ["Fee", `${units(r.fee, 15)} DUST`],
+                ["In block", r.inBlock === undefined ? "0" : `${int(r.inBlock.height)}${r.toInBlockMs === undefined ? "" : `, after ${ms(r.toInBlockMs)}`}`],
+                ["Final", r.finalized === undefined ? "0" : `${int(r.finalized.height)}${r.toFinalizedMs === undefined ? "" : `, after ${ms(r.toFinalizedMs)}`}`],
+                ["Transaction", `<span class="mono break">${esc(r.hash)}</span>`],
+              ],
+              ...(r.error === undefined ? {} : { note: r.error }),
+            };
+          }),
+        )}
+        <p class="small dim">A transfer is built from what the last sync holds, with no request to the private-sync server: the coins' paths, and a Dust coin's two paths for the fee. Its proofs are made at the proof server set in Config; the node receives the finished transaction.</p></section>`;
+
+  return lastCard + transfers + sizes + scan + parameters + earlier;
 }
 
 // ── the Config tab ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -604,6 +662,13 @@ function configTab(): string {
         <p class="hint">A call's requests to a table are the wallet's rows, then dummies up to this count. The server sees the count, never which rows. Fewer dummies upload less and show more of how many rows the wallet reads.</p></div>
       <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="persist" ${c.persist ? "checked" : ""} /><span>Keep what is synced in this browser (never the key), so the next sync reads only what is new</span></label></div>
       <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /><span>Follow new heights, with a sync every <input class="inline" type="number" min="1" max="1000" data-config="every" value="${c.every}" /> heights</span></label></div>
+    </div>
+    <h2>Sending</h2>
+    <div class="fields">
+      <div class="field wide"><label for="c-prover">Proof server (base URL)</label><input id="c-prover" data-config="prover" value="${esc(c.prover)}" spellcheck="false" />
+        <p class="hint">A transfer's proofs are made from the coins' secret keys: the proof server must be your own. <span class="mono break">${esc(location.origin)}/prover</span> is this page's proxy to one on this machine.</p></div>
+      <div class="field wide"><label for="c-node">Node (WebSocket URL)</label><input id="c-node" data-config="node" value="${esc(c.node)}" spellcheck="false" />
+        <p class="hint">Where a transfer is submitted, and a second reading of the root it states. <span class="mono break">${esc(defaultConfig().node)}</span> is this page's proxy to the node the dev server was started with.</p></div>
     </div>
     <div class="actions">
       <button class="primary" type="button" data-action="apply" ${ui.busy ? "disabled" : ""}>${open ? "Save and sync" : "Save"}</button>
@@ -668,66 +733,173 @@ function receiveSheet(s: State): string {
     ${block("Dust", "The address Night is registered to, for the Dust it generates. Dust itself is not sent from wallet to wallet.", a.dust)}`;
 }
 
+/** The coins of `type` a transfer can spend now: unspent, not in a transfer already sent, with a path to the last sync's root. */
+function spendableCoins(s: State, type: string): CoinView[] {
+  const height = s.view.shielded.height;
+  return s.view.shielded.coins.filter((c) => c.type === type && !c.spent && c.sentIn === undefined && c.pathHeight !== undefined && c.pathHeight === height);
+}
+
+const sum = (coins: readonly CoinView[]): bigint => coins.reduce((n, c) => n + BigInt(c.value), 0n);
+const shortAddress = (address: string): string => (address.length > 40 ? `${address.slice(0, 26)}…${address.slice(-8)}` : address);
+const stepLines = (steps: readonly TransferStep[], current: string): string =>
+  `<ol class="steps">${steps.map((step) => `<li><span class="step-name">${esc(step.step)}</span><span class="step-ms">${ms(step.ms)}</span><span class="step-note small dim">${esc(step.note)}</span></li>`).join("")}${
+    current === "" ? "" : `<li class="running"><span class="step-name">${esc(current)}</span><span class="step-ms">…</span></li>`
+  }</ol>`;
+
 function sendSheet(s: State): string {
   const v = s.view;
+  const send = ui.send;
+  const prepared = v.send.prepared;
+
+  if (send.phase === "preparing") {
+    return `<h2>Preparing</h2>
+      <p class="small dim">The coins and their paths, the fee, the proofs and the checks. Nothing reaches the chain yet.</p>
+      ${stepLines(send.steps, send.current || "Starting")}`;
+  }
+
+  if (send.phase === "review" && prepared !== null) {
+    const t = tokenOf(prepared.type);
+    return `<h2>Review</h2>
+      <div class="send-figure"><span class="value">${units(prepared.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>
+      ${pairs([
+        ["To", `<span class="mono break">${esc(shortAddress(prepared.to))}</span>`],
+        ["Fee", `${units(prepared.fee, 15)} DUST`],
+        ["Coins spent", `${plural(prepared.inputs.length, "coin")} of ${units(prepared.inputs.reduce((n, i) => n + BigInt(i.value), 0n).toString(), t.decimals)}`],
+        ["Change back to this wallet", prepared.change === null ? "none" : units(prepared.change, t.decimals)],
+        ["Root stated", `of height ${int(prepared.rootHeight)}${prepared.rootChecked ? ", the node's too" : ""}`],
+        ["Node's verdict", prepared.nodeAccepts ? "it would take it now" : "not asked: no node is set"],
+        ["Good until", new Date(prepared.goodUntil).toLocaleTimeString()],
+      ])}
+      <details><summary>How it was prepared (${ms(prepared.steps.reduce((n, x) => n + x.ms, 0))}, ${int(prepared.bytes)} bytes)</summary>${stepLines(prepared.steps, "")}</details>
+      <p class="small dim">Sending submits the transaction to the chain. It cannot be undone.</p>
+      <div class="actions">
+        <button class="primary" type="button" data-action="send-confirm" ${v.send.node === null ? "disabled" : ""}>Send now</button>
+        <button type="button" data-action="send-cancel">Cancel</button>
+      </div>
+      ${v.send.node === null ? `<p class="bad small">No node is set in Config: the transfer is prepared and checked, and cannot be submitted.</p>` : ""}`;
+  }
+
+  if (send.phase === "sending") {
+    return `<h2>Sending</h2>
+      <p class="small dim">The transaction is with the node. Keep this page open until it is in a block.</p>
+      <ol class="steps">${send.statuses.map((status) => `<li><span class="step-name">${esc(status)}</span></li>`).join("")}<li class="running"><span class="step-name">Waiting for the node</span><span class="step-ms">…</span></li></ol>`;
+  }
+
+  if (send.phase === "done" && send.result !== undefined) {
+    const r = send.result;
+    const t = tokenOf(r.type);
+    const ok = r.status === "finalized" || r.status === "in block";
+    const title = r.status === "finalized" ? "Sent" : r.status === "in block" ? "In a block" : r.status === "refused" ? "Not sent" : "Not confirmed";
+    return `<h2>${title}</h2>
+      ${ok ? `<div class="send-figure"><span class="value">${units(r.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>` : ""}
+      ${r.error === undefined ? "" : `<p class="bad small">${esc(r.error)}</p>`}
+      ${r.status === "refused" ? `<p class="small dim">The node refused the transaction: nothing was spent.</p>` : ""}
+      ${r.status === "submitted" || r.status === "unknown" ? `<p class="small dim">The node took the transaction, and this page did not see it in a block. The coins stay set aside until a sync sees them spent, or until ${esc(new Date(r.goodUntil).toLocaleTimeString())}, when the chain no longer takes it.</p>` : ""}
+      ${pairs([
+        ["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`],
+        ["Fee", `${units(r.fee, 15)} DUST`],
+        ...(r.finalized !== undefined ? [["Finalized in block", int(r.finalized.height)] as const] : r.inBlock !== undefined ? [["In block", int(r.inBlock.height)] as const] : []),
+        ...(r.toFinalizedMs !== undefined ? [["Time to finality", ms(r.toFinalizedMs)] as const] : []),
+        ["Transaction", `<span class="mono break">${esc(r.hash)}</span>`],
+      ])}
+      <div class="actions"><button class="primary" type="button" data-action="sheet-close">Done</button></div>`;
+  }
+
   const types = [...new Set(v.shielded.coins.filter((c) => !c.spent).map((c) => c.type))];
   if (types.length === 0) return `<h2>Send</h2><p class="dim">This wallet holds no shielded token to send.</p>`;
-  const balanceOf = (type: string): string => v.shielded.balances.find((b) => b.type === type)?.value ?? "0";
+  const chosen = types.includes(send.type) ? send.type : types[0]!;
   return `<h2>Send</h2>
     <label for="send-token">Token</label>
     <select id="send-token">${types
       .map((type) => {
         const t = tokenOf(type);
-        return `<option value="${esc(type)}">${esc(t.symbol)}: ${units(balanceOf(type), t.decimals)} available</option>`;
+        return `<option value="${esc(type)}" ${type === chosen ? "selected" : ""}>${esc(t.symbol)}: ${units(sum(spendableCoins(s, type)).toString(), t.decimals)} available</option>`;
       })
       .join("")}</select>
     <label for="send-address">To (a shielded address)</label>
-    <textarea id="send-address" class="mono" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mn_shield-addr_${esc(v.network)}1…"></textarea>
+    <textarea id="send-address" class="mono" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mn_shield-addr_${esc(v.network)}1…">${esc(send.address)}</textarea>
     <label for="send-amount">Amount</label>
-    <div class="amount-row"><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="0" /><button class="small" type="button" data-action="send-max">Max</button></div>
-    <div class="actions"><button class="primary" type="button" data-action="send">Send</button></div>
-    <div id="send-review">${ui.sendReview}</div>`;
+    <div class="amount-row"><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(send.amount)}" /><button class="small" type="button" data-action="send-max">Max</button></div>
+    <div class="actions"><button class="primary" type="button" data-action="send">Review</button></div>
+    <p class="small dim">Review prepares the transfer and shows its fee. Nothing is sent before you confirm.</p>
+    ${send.problem === "" ? "" : `<p class="bad small" id="send-problem">${esc(send.problem)}</p>`}`;
 }
 
-/**
- * What a press of Send finds. Nothing is sent: this proof of concept builds no transaction. It checks the form and
- * says what a send of that amount would use of what the wallet synced: the coins, their paths, the Dust for the fee.
- */
-function reviewSend(s: State): string {
+/** Reads the Send form and says what is wrong with it, or returns the transfer it asks for (the amount in base units). */
+function readSendForm(s: State): { type: string; amount: string; to: string } | string {
   const v = s.view;
-  const type = (document.getElementById("send-token") as HTMLSelectElement).value;
-  const address = (document.getElementById("send-address") as HTMLTextAreaElement).value;
-  const amountText = (document.getElementById("send-amount") as HTMLInputElement).value;
-  const t = tokenOf(type);
-  const problem = (text: string): string => `<p class="bad small">${esc(text)}</p>`;
-  const addressProblem = address.trim() === "" ? "Give the address to send to." : shieldedAddressProblem(address, v.network);
-  if (addressProblem !== undefined) return problem(addressProblem);
-  if (address.trim() === v.addresses.shielded) return problem("That is this wallet's own address.");
-  const amount = parseUnits(amountText, t.decimals);
-  if (amount === undefined || amount <= 0n) return problem(`Give an amount of ${t.symbol}${t.decimals > 0 ? `, with at most ${t.decimals} decimals` : ", a whole number of base units"}.`);
-  const coins = v.shielded.coins.filter((c) => !c.spent && c.type === type).sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1));
-  const balance = coins.reduce((sum, c) => sum + BigInt(c.value), 0n);
-  if (amount > balance) return problem(`The wallet holds ${units(balance.toString(), t.decimals)} ${t.symbol}.`);
-  // The largest coins first, until they cover the amount; what is over comes back as change.
-  const used: CoinView[] = [];
-  let sum = 0n;
-  for (const coin of coins) {
-    if (sum >= amount) break;
-    used.push(coin);
-    sum += BigInt(coin.value);
+  const send = ui.send;
+  send.type = (document.getElementById("send-token") as HTMLSelectElement).value;
+  send.address = (document.getElementById("send-address") as HTMLTextAreaElement).value;
+  send.amount = (document.getElementById("send-amount") as HTMLInputElement).value;
+  const t = tokenOf(send.type);
+  const addressProblem = send.address.trim() === "" ? "Give the address to send to." : shieldedAddressProblem(send.address, v.network);
+  if (addressProblem !== undefined) return addressProblem;
+  if (send.address.trim() === v.addresses.shielded) return "That is this wallet's own address.";
+  const amount = parseUnits(send.amount, t.decimals);
+  if (amount === undefined || amount <= 0n) return `Give an amount of ${t.symbol}${t.decimals > 0 ? `, with at most ${t.decimals} decimals` : ", a whole number of base units"}.`;
+  const available = sum(spendableCoins(s, send.type));
+  if (amount > available) return `The wallet can send ${units(available.toString(), t.decimals)} ${t.symbol} now${available < BigInt(v.shielded.balances.find((b) => b.type === send.type)?.value ?? "0") ? " (the rest waits for a sync)" : ""}.`;
+  if (v.send.prover === null) return "No proof server is set in Config.";
+  if (v.dust === null) return "This wallet has no Dust key: it cannot pay a fee.";
+  return { type: send.type, amount: amount.toString(), to: send.address.trim() };
+}
+
+/** Draws the Send sheet's content again, where it is open. */
+function drawSend(): void {
+  const body = document.querySelector<HTMLElement>("#sheet .panel-body");
+  if (body === null || ui.sheet !== "send" || ui.state === undefined) return;
+  body.innerHTML = sendSheet(ui.state);
+}
+
+/** Review: prepares the transfer in the worker, which reports each step, then shows what it would send. */
+async function prepareSend(): Promise<void> {
+  const s = ui.state;
+  if (s === undefined || ui.send.phase !== "form") return;
+  const request = readSendForm(s);
+  if (typeof request === "string") {
+    ui.send.problem = request;
+    drawSend();
+    return;
   }
-  const withPath = used.filter((c) => c.pathHeight !== undefined);
-  const fee = [...(v.dust?.chains ?? [])].filter((c) => c.commitmentPathHeight !== undefined && c.generationPathHeight !== undefined).sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1))[0];
-  return `<div class="notice">
-      <div class="overline">Not sent</div>
-      <p class="small">This proof of concept builds no transaction: it has no prover and no node to submit to. The form is right, and the wallet holds what a send of ${units(amount.toString(), t.decimals)} ${esc(t.symbol)} needs:</p>
-      ${pairs([
-        ["Coins it would spend", `${plural(used.length, "coin")} of ${units(sum.toString(), t.decimals)}`],
-        ["Change back to this wallet", units((sum - amount).toString(), t.decimals)],
-        ["Their paths", withPath.length === used.length ? `to the root of ${int(Math.min(...withPath.map((c) => c.pathHeight!)))}` : `${withPath.length} of ${used.length} read: sync again`],
-        ["Dust for the fee", fee === undefined ? "no chain with both paths" : `${units(fee.value, 15)} DUST, paths at ${int(fee.commitmentPathHeight!)}`],
-      ])}
-    </div>`;
+  ui.send = { ...ui.send, phase: "preparing", problem: "", steps: [], current: "", statuses: [], result: undefined };
+  drawSend();
+  try {
+    ui.state = await call({ method: "prepare-send", ...request });
+    ui.send.phase = "review";
+  } catch (error) {
+    ui.send.phase = "form";
+    ui.send.problem = (error as Error).message;
+  }
+  drawSend();
+  render();
+}
+
+/** Send now: submits the prepared transfer, follows it to a block, then syncs until the wallet sees it. */
+async function confirmSend(): Promise<void> {
+  if (ui.send.phase !== "review") return;
+  ui.send.phase = "sending";
+  ui.send.statuses = [];
+  drawSend();
+  try {
+    ui.state = await call({ method: "submit-send" });
+    ui.send.result = ui.state?.view.send.sent.at(-1);
+  } catch (error) {
+    ui.send.result = undefined;
+    ui.send.problem = (error as Error).message;
+  }
+  ui.send.phase = ui.send.result === undefined ? "form" : "done";
+  drawSend();
+  render(true);
+  const hash = ui.send.result?.hash;
+  if (hash === undefined || ui.send.result?.status === "refused") return;
+  // The server publishes a height once it is final: a few syncs, until the spent coins show as spent.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 2000 : 6000));
+    if (ui.busy !== "") continue;
+    await run("Syncing…", { method: "sync" });
+    if (!ui.state?.view.shielded.coins.some((c) => c.sentIn === hash)) break;
+  }
 }
 
 /** Draws the bar and, when one is open, its sheet. The sheet is drawn once when it opens, so what is typed in it stays. */
@@ -752,7 +924,7 @@ function renderBar(redrawSheet = false): void {
     sheet.innerHTML = `<div class="scrim" data-action="sheet-close"></div>
       <section class="panel" role="dialog" aria-modal="true" aria-label="${ui.sheet === "receive" ? "Receive" : "Send"}">
         <button class="close ghost small" type="button" data-action="sheet-close" aria-label="Close">${PLUS}</button>
-        ${ui.sheet === "receive" ? receiveSheet(s) : sendSheet(s)}
+        <div class="panel-body">${ui.sheet === "receive" ? receiveSheet(s) : sendSheet(s)}</div>
       </section>`;
   }
 }
@@ -761,7 +933,9 @@ function closeSheet(): void {
   const sheet = document.getElementById("sheet")!;
   if (ui.sheet === "") return;
   ui.sheet = "";
-  ui.sendReview = "";
+  // A transfer being prepared or submitted goes on, and shows again when Send is opened; anything else starts afresh.
+  if (ui.send.phase === "review") void call({ method: "cancel-send" }).then((state) => (ui.state = state ?? ui.state));
+  if (ui.send.phase !== "preparing" && ui.send.phase !== "sending") ui.send = newSend();
   sheet.classList.add("closing");
   setTimeout(() => {
     if (ui.sheet !== "") return;
@@ -886,7 +1060,6 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       return;
     case "sheet":
       ui.sheet = target.dataset.sheet === "send" ? "send" : "receive";
-      ui.sendReview = "";
       renderBar(true);
       return;
     case "sheet-close":
@@ -894,15 +1067,20 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       return;
     case "send-max": {
       const type = (document.getElementById("send-token") as HTMLSelectElement).value;
-      const balance = ui.state?.view.shielded.balances.find((b) => b.type === type)?.value ?? "0";
-      (document.getElementById("send-amount") as HTMLInputElement).value = exactUnits(balance, tokenOf(type).decimals);
+      const available = ui.state === undefined ? 0n : sum(spendableCoins(ui.state, type));
+      (document.getElementById("send-amount") as HTMLInputElement).value = exactUnits(available.toString(), tokenOf(type).decimals);
       return;
     }
     case "send":
-      if (ui.state !== undefined) {
-        ui.sendReview = reviewSend(ui.state);
-        document.getElementById("send-review")!.innerHTML = ui.sendReview;
-      }
+      await prepareSend();
+      return;
+    case "send-confirm":
+      await confirmSend();
+      return;
+    case "send-cancel":
+      ui.state = (await call({ method: "cancel-send" })) ?? ui.state;
+      ui.send = { ...newSend(), type: ui.send.type, address: ui.send.address, amount: ui.send.amount };
+      drawSend();
       return;
     case "open": {
       const field = document.getElementById("secret") as HTMLTextAreaElement;
@@ -1034,10 +1212,11 @@ render(true);
     if (which === "") closeSheet();
     else {
       ui.sheet = which;
-      ui.sendReview = "";
       renderBar(true);
     }
   },
+  /** Where the Send sheet is, and what it shows of a prepared or sent transfer: public values only. */
+  send: () => ({ phase: ui.send.phase, problem: ui.send.problem, steps: ui.send.steps, statuses: ui.send.statuses, result: ui.send.result ?? null, prepared: ui.state?.view.send.prepared ?? null }),
   /** Shows a tab and, when asked, opens every row of the Wallet tab: for a picture of the page. */
   show: (tab: Tab, openRows = false) => {
     // Every row of the Wallet tab, and in Details one phase and one table, as examples of an open row.
