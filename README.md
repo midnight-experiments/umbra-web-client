@@ -248,9 +248,14 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
   whole chain will. The transfer states the root of the wallet's last sync and a Dust time that names the height of
   the last Dust sync: both name a height at which the wallet synced.
 - **Measured on Preprod (2026-11-28), wallet A, 1 base unit to wallet B**: one input, two outputs, a fee of
-  0.385 DUST; 4 proofs in 1.8 to 2.3 s at the local proof server; 18,526 bytes; the whole preparation 2.5 s in the
+  0.385 DUST; 4 proofs in 1.8 to 2.3 s at the local proof server; 18,525 bytes; the whole preparation 2.5 s in the
   page. The node's verdict: it would take it. The same transfer with its Dust spend dated one hour or thirty hours
   before the sync's block time: refused (`Custom 170`), so the verdict does check the Dust roots at the declared time.
+- **Submitted once** (`scripts/send.ts --submit`, transaction `2e701d3e…ef49`): prepared at height 3,622,007, in
+  block 3,622,011 and final there, 1.9 s after submission to the block and 16.5 s to finality. The next syncs: wallet A holds the coin of 750,000 at position
+  69,684 as spent and the change of 749,999 at position 75,731, with its path; its Dust chain moved one coin on (31
+  spends, the coin at position 182,444); wallet B holds a new coin of 1 at position 75,732. The page's **Send now**
+  runs the same code and has not been pressed by a test.
 - **Not built**: unshielded Night, several token types in one transfer, a prover inside the page (the ledger
   package's `prove` takes any provider; the wallet SDK has one over WebAssembly with keys of its own to download), a
   fee from two Dust coins when one does not hold it.
