@@ -246,7 +246,7 @@ interface FoldedRow {
   readonly note?: string;
 }
 
-function foldedTable(rows: readonly FoldedRow[], total?: { readonly title: string; readonly value: string; readonly note: string }): string {
+function foldedTable(rows: readonly FoldedRow[], total?: { readonly title: string; readonly value: string; readonly under?: string; readonly note: string }): string {
   const lines = rows
     .map((row) => {
       const open = ui.open.has(row.key);
@@ -263,7 +263,7 @@ function foldedTable(rows: readonly FoldedRow[], total?: { readonly title: strin
       </div>`;
     })
     .join("");
-  const sum = total === undefined ? "" : `<div class="fold total"><div class="fold-line"><span class="fold-title">${esc(total.title)}</span><span class="fold-value">${total.value}</span></div><p class="small dim">${esc(total.note)}</p></div>`;
+  const sum = total === undefined ? "" : `<div class="fold total"><div class="fold-line"><span class="fold-title">${esc(total.title)}</span><span class="fold-value">${total.value}${total.under === undefined ? "" : `<span class="fold-under">${total.under}</span>`}</span></div><p class="small dim">${esc(total.note)}</p></div>`;
   return `<div class="folds">${lines}${sum}</div>`;
 }
 
@@ -294,7 +294,13 @@ function phasesTable(phases: readonly PhaseCost[], totals: SyncReport["totals"] 
     rows,
     totals === undefined
       ? undefined
-      : { title: "Total", value: ms(totals.ms), note: `${plural(totals.requests, "request")}, ${plural(totals.calls, "PIR call")}, ${bytes(totals.bytesUp)} up, ${bytes(totals.bytesDown)} down; ${ms(totals.networkMs)} of the time on the network` },
+      : {
+          title: "Total",
+          value: ms(totals.ms),
+          // The bytes sent and received in all, under the time.
+          under: `${bytes(totals.bytesUp)} up<br>${bytes(totals.bytesDown)} down`,
+          note: `${plural(totals.requests, "request")}, ${plural(totals.calls, "PIR call")}; ${ms(totals.networkMs)} of the time on the network`,
+        },
   );
 }
 

@@ -759,6 +759,17 @@ summary:hover {
   color: var(--text-primary);
   font-weight: var(--weight-medium);
 }
+.fold.total .fold-line {
+  align-items: flex-start;
+}
+.fold.total .fold-value {
+  text-align: right;
+}
+.fold-under {
+  display: block;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
 .fold.total p {
   margin: 0 0 var(--space-2);
 }
