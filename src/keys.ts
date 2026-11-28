@@ -32,6 +32,11 @@ export interface WalletKeys {
   readonly dust?: DustSecretKey;
   /** The Dust public key, a field element; with `dust`. */
   readonly dustPublicKey?: bigint;
+  /**
+   * The unshielded (Night) address, 32 bytes in hex: the ledger's `addressFromKey` of the verifying key of the Night
+   * seed's signing key. Absent for a wallet opened from a Zswap seed alone. The signing key itself is not kept.
+   */
+  readonly unshieldedAddress?: string;
   /** A name for the wallet's stored data: a digest of its public keys, never a secret. */
   readonly walletId: string;
 }
@@ -52,7 +57,7 @@ export async function keysFromSecret(ledger: Ledger, kernel: Kernel, secret: str
   if (/^(0x)?[0-9a-fA-F]{64}$/.test(text)) {
     const seed = fromHex(text.replace(/^0x/, ""), 32);
     try {
-      return await walletKeys(ledger, kernel, seed, undefined);
+      return await walletKeys(ledger, kernel, seed, undefined, undefined);
     } finally {
       seed.fill(0);
     }
@@ -61,7 +66,7 @@ export async function keysFromSecret(ledger: Ledger, kernel: Kernel, secret: str
   let seeds: ReturnType<typeof WalletSeeds.fromMasterSeed> | undefined;
   try {
     seeds = WalletSeeds.fromMasterSeed(master);
-    return await walletKeys(ledger, kernel, seeds.shielded, seeds.dust);
+    return await walletKeys(ledger, kernel, seeds.shielded, seeds.dust, seeds.unshielded);
   } finally {
     master.fill(0);
     seeds?.shielded.fill(0);
@@ -70,7 +75,7 @@ export async function keysFromSecret(ledger: Ledger, kernel: Kernel, secret: str
   }
 }
 
-async function walletKeys(ledger: Ledger, kernel: Kernel, zswapSeed: Uint8Array, dustSeed: Uint8Array | undefined): Promise<WalletKeys> {
+async function walletKeys(ledger: Ledger, kernel: Kernel, zswapSeed: Uint8Array, dustSeed: Uint8Array | undefined, nightSeed: Uint8Array | undefined): Promise<WalletKeys> {
   const zswap = ledger.ZswapSecretKeys.fromSeed(zswapSeed);
   const scanSecret = encryptionSecretKeyScalar(zswap.encryptionSecretKey.yesIKnowTheSecurityImplicationsOfThis_serialize());
   if (!equalBytes(kernel.publicKey(scanSecret), fromHex(zswap.encryptionPublicKey, 32))) {
@@ -78,6 +83,8 @@ async function walletKeys(ledger: Ledger, kernel: Kernel, zswapSeed: Uint8Array,
   }
   const dust = dustSeed === undefined ? undefined : ledger.DustSecretKey.fromSeed(dustSeed);
   const dustPublicKey = dust?.publicKey;
+  // The Night address only: the signing key made from the seed is used for this one call and not kept.
+  const unshieldedAddress = nightSeed === undefined ? undefined : ledger.addressFromKey(ledger.signatureVerifyingKey({ tag: "schnorr", value: toHex(nightSeed) }));
   const publicText = `${zswap.coinPublicKey}/${zswap.encryptionPublicKey}/${dustPublicKey === undefined ? "" : dustPublicKey.toString(16)}`;
   const walletId = (await sha256Hex(new TextEncoder().encode(publicText))).slice(0, 24);
   return {
@@ -86,6 +93,7 @@ async function walletKeys(ledger: Ledger, kernel: Kernel, zswapSeed: Uint8Array,
     encryptionPublicKey: zswap.encryptionPublicKey,
     scanSecret,
     ...(dust === undefined ? {} : { dust, dustPublicKey: dustPublicKey! }),
+    ...(unshieldedAddress === undefined ? {} : { unshieldedAddress }),
     walletId,
   };
 }
@@ -115,10 +123,14 @@ const prefixFor = (type: string, network: string): string => (network === "mainn
 const encode = (prefix: string, data: Uint8Array): string => bech32m.encode(prefix, bech32m.toWords(data), false);
 
 /** The wallet's addresses on `network` (`preprod`, `preview`, `mainnet`, `undeployed`), as the wallet SDK writes them. */
-export function addressesOf(keys: WalletKeys, network: string): { readonly shielded: string; readonly dust: string | null } {
+export function addressesOf(keys: WalletKeys, network: string): { readonly shielded: string; readonly unshielded: string | null; readonly dust: string | null } {
   const shielded = encode(prefixFor("shield-addr", network), fromHex(keys.coinPublicKey + keys.encryptionPublicKey, 64));
+  const unshielded = keys.unshieldedAddress === undefined ? null : encode(prefixFor("addr", network), fromHex(keys.unshieldedAddress, 32));
   const dust = keys.dustPublicKey === undefined ? null : encode(prefixFor("dust", network), scaleCompact(keys.dustPublicKey));
-  return { shielded, dust };
+  return { shielded, unshielded, dust };
 }
+
+/** The prefix of a shielded address on `network`, for a page that checks a recipient's address. */
+export const shieldedAddressPrefix = (network: string): string => prefixFor("shield-addr", network);
 
 export { toHex };

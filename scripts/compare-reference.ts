@@ -57,6 +57,11 @@ const notes: string[] = [];
 if (view.shielded.height < H) notes.push(`the wallet's shielded height ${view.shielded.height} is below the reference's ${H}: sync again and compare again`);
 if (view.dust !== null && view.dust.height < H) notes.push(`the wallet's Dust height ${view.dust.height} is below the reference's ${H}: sync again and compare again`);
 
+// ── The addresses: the keys' derivation from the mnemonic ───────────────────────────────────────────────────────
+check("the shielded address", ref.addresses.shielded, view.addresses.shielded);
+check("the unshielded address", ref.addresses.unshielded, view.addresses.unshielded ?? null);
+check("the Dust address", ref.addresses.dust, view.addresses.dust);
+
 // ── Shielded ─────────────────────────────────────────────────────────────────────────────────────────────────────
 interface Row {
   commitment: string;

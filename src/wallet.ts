@@ -102,7 +102,7 @@ export interface WalletView {
   readonly walletId: string;
   readonly server: string;
   readonly network: string;
-  readonly addresses: { readonly shielded: string; readonly dust: string | null };
+  readonly addresses: { readonly shielded: string; readonly unshielded: string | null; readonly dust: string | null };
   readonly genesis: string | null;
   readonly shielded: {
     readonly height: number | null;

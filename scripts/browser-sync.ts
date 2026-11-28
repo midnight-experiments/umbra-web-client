@@ -28,6 +28,7 @@ const { values } = parseArgs({
     wait: { type: "string", default: "20" },
     history: { type: "boolean", default: false },
     measure: { type: "boolean", default: false },
+    "send-to": { type: "string" },
     chrome: { type: "string", default: process.env.BROWSER ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
   },
 });
@@ -142,6 +143,23 @@ try {
         await page.screenshot({ path: file });
         process.stdout.write(`written ${file}\n`);
       }
+    }
+    // The Send sheet, filled for the first token and the address given: the review a press of Send gives (nothing is sent).
+    if (values["send-to"] !== undefined) {
+      await page.setViewport({ width: 1280, height: 960, deviceScaleFactor: 2 });
+      await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));
+      await page.click('#bar [data-sheet="send"]');
+      await page.type("#send-address", values["send-to"], { delay: 0 });
+      await page.type("#send-amount", "1.5");
+      await page.click('[data-action="send"]');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const review = await page.evaluate(() => (document.getElementById("send-review") as HTMLElement).innerText.replace(/\s+/g, " "));
+      process.stdout.write(`send review: ${review}\n`);
+      const file = `${stem}-desktop-send.png` as `${string}.png`;
+      await page.screenshot({ path: file });
+      process.stdout.write(`written ${file}\n`);
+      await page.click('[data-action="sheet-close"]');
+      await new Promise((resolve) => setTimeout(resolve, 400));
     }
     // The tab change itself: the screen leaves, the colours cross over, the next screen settles, in under a second.
     await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));

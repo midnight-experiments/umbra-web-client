@@ -17,6 +17,7 @@ import "@fontsource/outfit/latin-400.css";
 import "@fontsource/outfit/latin-500.css";
 import "@fontsource/outfit/latin-600.css";
 
+import { bech32m } from "@scure/base";
 import { generateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 
@@ -108,6 +109,10 @@ const ui = {
   /** A new wallet's words, shown until dismissed. */
   newWords: "",
   notice: "",
+  /** The sheet over the screen: the wallet's addresses to receive at, or the form of a send. */
+  sheet: "" as "" | "receive" | "send",
+  /** What the Send sheet's last press of its button found. */
+  sendReview: "",
 };
 
 let workerReady: () => void = () => undefined;
@@ -205,6 +210,14 @@ function units(value: string, decimals: number): string {
   const whole = BigInt(digits.slice(0, -decimals)).toLocaleString("en-US");
   const fraction = digits.slice(-decimals).replace(/0+$/, "");
   return fraction === "" ? whole : `${whole}.${fraction.slice(0, 8)}`;
+}
+
+/** A balance in base units as a decimal amount, every digit kept and no separators: what a form field takes. */
+function exactUnits(value: string, decimals: number): string {
+  if (decimals === 0) return value;
+  const digits = value.padStart(decimals + 1, "0");
+  const fraction = digits.slice(-decimals).replace(/0+$/, "");
+  return digits.slice(0, -decimals) + (fraction === "" ? "" : `.${fraction}`);
 }
 
 const tokenOf = (type: string): { symbol: string; decimals: number } => TOKENS[type] ?? { symbol: `${type.slice(0, 8)}…`, decimals: 0 };
@@ -440,6 +453,7 @@ function walletTab(): string {
     <h2>Your addresses</h2>
     <label>Shielded</label>
     <div class="address"><div class="mono break">${esc(v.addresses.shielded)}</div><button class="small" type="button" data-action="copy" data-copy="${esc(v.addresses.shielded)}">Copy</button></div>
+    ${v.addresses.unshielded === null ? "" : `<label>Unshielded</label><div class="address"><div class="mono break">${esc(v.addresses.unshielded)}</div><button class="small" type="button" data-action="copy" data-copy="${esc(v.addresses.unshielded)}">Copy</button></div>`}
     ${v.addresses.dust === null ? "" : `<label>Dust</label><div class="address"><div class="mono break">${esc(v.addresses.dust)}</div><button class="small" type="button" data-action="copy" data-copy="${esc(v.addresses.dust)}">Copy</button></div>`}
   </section>`;
 }
@@ -612,11 +626,157 @@ function configTab(): string {
   }`;
 }
 
+// ── the bar at the foot, and its sheets ─────────────────────────────────────────────────────────────────────────
+
+/** A decimal amount as a token's base units; undefined for text that is no amount of that many decimals. */
+function parseUnits(text: string, decimals: number): bigint | undefined {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(text.trim().replace(/,/g, ""));
+  if (match === null) return undefined;
+  const fraction = match[2] ?? "";
+  if (fraction.length > decimals) return undefined;
+  return BigInt(match[1]! + fraction.padEnd(decimals, "0"));
+}
+
+/** Whether `text` is a shielded address of `network`: bech32m, the network's prefix, two 32-byte keys. */
+function shieldedAddressProblem(text: string, network: string): string | undefined {
+  const prefix = network === "mainnet" ? "mn_shield-addr" : `mn_shield-addr_${network}`;
+  try {
+    const decoded = bech32m.decode(text.trim() as `${string}1${string}`, false);
+    if (decoded.prefix !== prefix) return `The address is not a shielded address of ${NETWORKS[network]?.label ?? network} (it starts with ${decoded.prefix}).`;
+    if (bech32m.fromWords(decoded.words).length !== 64) return "The address does not hold a shielded address's two keys.";
+    return undefined;
+  } catch {
+    return "The address is not a Midnight address.";
+  }
+}
+
+function receiveSheet(s: State): string {
+  const a = s.view.addresses;
+  const block = (name: string, what: string, address: string | null): string =>
+    address === null
+      ? ""
+      : `<div class="receive">
+          <div class="overline">${esc(name)}</div>
+          <p class="small dim">${esc(what)}</p>
+          <div class="mono break address-text">${esc(address)}</div>
+          <div class="actions"><button class="small" type="button" data-action="copy" data-copy="${esc(address)}">Copy</button></div>
+        </div>`;
+  return `<h2>Receive</h2>
+    <p class="small dim">Each kind of asset has an address of its own. Give the sender the one for what is sent.</p>
+    ${block("Shielded", "Shielded tokens. What arrives shows here after the next sync.", a.shielded)}
+    ${block("Unshielded", "Night and other unshielded tokens. This wallet does not read them yet: what arrives here is not shown.", a.unshielded)}
+    ${block("Dust", "The address Night is registered to, for the Dust it generates. Dust itself is not sent from wallet to wallet.", a.dust)}`;
+}
+
+function sendSheet(s: State): string {
+  const v = s.view;
+  const types = [...new Set(v.shielded.coins.filter((c) => !c.spent).map((c) => c.type))];
+  if (types.length === 0) return `<h2>Send</h2><p class="dim">This wallet holds no shielded token to send.</p>`;
+  const balanceOf = (type: string): string => v.shielded.balances.find((b) => b.type === type)?.value ?? "0";
+  return `<h2>Send</h2>
+    <label for="send-token">Token</label>
+    <select id="send-token">${types
+      .map((type) => {
+        const t = tokenOf(type);
+        return `<option value="${esc(type)}">${esc(t.symbol)}: ${units(balanceOf(type), t.decimals)} available</option>`;
+      })
+      .join("")}</select>
+    <label for="send-address">To (a shielded address)</label>
+    <textarea id="send-address" class="mono" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mn_shield-addr_${esc(v.network)}1…"></textarea>
+    <label for="send-amount">Amount</label>
+    <div class="amount-row"><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="0" /><button class="small" type="button" data-action="send-max">Max</button></div>
+    <div class="actions"><button class="primary" type="button" data-action="send">Send</button></div>
+    <div id="send-review">${ui.sendReview}</div>`;
+}
+
+/**
+ * What a press of Send finds. Nothing is sent: this proof of concept builds no transaction. It checks the form and
+ * says what a send of that amount would use of what the wallet synced: the coins, their paths, the Dust for the fee.
+ */
+function reviewSend(s: State): string {
+  const v = s.view;
+  const type = (document.getElementById("send-token") as HTMLSelectElement).value;
+  const address = (document.getElementById("send-address") as HTMLTextAreaElement).value;
+  const amountText = (document.getElementById("send-amount") as HTMLInputElement).value;
+  const t = tokenOf(type);
+  const problem = (text: string): string => `<p class="bad small">${esc(text)}</p>`;
+  const addressProblem = address.trim() === "" ? "Give the address to send to." : shieldedAddressProblem(address, v.network);
+  if (addressProblem !== undefined) return problem(addressProblem);
+  if (address.trim() === v.addresses.shielded) return problem("That is this wallet's own address.");
+  const amount = parseUnits(amountText, t.decimals);
+  if (amount === undefined || amount <= 0n) return problem(`Give an amount of ${t.symbol}${t.decimals > 0 ? `, with at most ${t.decimals} decimals` : ", a whole number of base units"}.`);
+  const coins = v.shielded.coins.filter((c) => !c.spent && c.type === type).sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1));
+  const balance = coins.reduce((sum, c) => sum + BigInt(c.value), 0n);
+  if (amount > balance) return problem(`The wallet holds ${units(balance.toString(), t.decimals)} ${t.symbol}.`);
+  // The largest coins first, until they cover the amount; what is over comes back as change.
+  const used: CoinView[] = [];
+  let sum = 0n;
+  for (const coin of coins) {
+    if (sum >= amount) break;
+    used.push(coin);
+    sum += BigInt(coin.value);
+  }
+  const withPath = used.filter((c) => c.pathHeight !== undefined);
+  const fee = [...(v.dust?.chains ?? [])].filter((c) => c.commitmentPathHeight !== undefined && c.generationPathHeight !== undefined).sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1))[0];
+  return `<div class="notice">
+      <div class="overline">Not sent</div>
+      <p class="small">This proof of concept builds no transaction: it has no prover and no node to submit to. The form is right, and the wallet holds what a send of ${units(amount.toString(), t.decimals)} ${esc(t.symbol)} needs:</p>
+      ${pairs([
+        ["Coins it would spend", `${plural(used.length, "coin")} of ${units(sum.toString(), t.decimals)}`],
+        ["Change back to this wallet", units((sum - amount).toString(), t.decimals)],
+        ["Their paths", withPath.length === used.length ? `to the root of ${int(Math.min(...withPath.map((c) => c.pathHeight!)))}` : `${withPath.length} of ${used.length} read: sync again`],
+        ["Dust for the fee", fee === undefined ? "no chain with both paths" : `${units(fee.value, 15)} DUST, paths at ${int(fee.commitmentPathHeight!)}`],
+      ])}
+    </div>`;
+}
+
+/** Draws the bar and, when one is open, its sheet. The sheet is drawn once when it opens, so what is typed in it stays. */
+function renderBar(redrawSheet = false): void {
+  const bar = document.getElementById("bar")!;
+  const sheet = document.getElementById("sheet")!;
+  const s = ui.state;
+  bar.hidden = s === undefined;
+  if (s === undefined) {
+    ui.sheet = "";
+    sheet.hidden = true;
+    sheet.innerHTML = "";
+    return;
+  }
+  if (bar.childElementCount === 0) {
+    bar.innerHTML = `<button type="button" data-action="sheet" data-sheet="receive">Receive</button><button class="primary" type="button" data-action="sheet" data-sheet="send">Send</button>`;
+  }
+  if (ui.sheet === "") return;
+  if (redrawSheet || sheet.hidden) {
+    sheet.hidden = false;
+    sheet.classList.remove("closing");
+    sheet.innerHTML = `<div class="scrim" data-action="sheet-close"></div>
+      <section class="panel" role="dialog" aria-modal="true" aria-label="${ui.sheet === "receive" ? "Receive" : "Send"}">
+        <button class="close ghost small" type="button" data-action="sheet-close" aria-label="Close">${PLUS}</button>
+        ${ui.sheet === "receive" ? receiveSheet(s) : sendSheet(s)}
+      </section>`;
+  }
+}
+
+function closeSheet(): void {
+  const sheet = document.getElementById("sheet")!;
+  if (ui.sheet === "") return;
+  ui.sheet = "";
+  ui.sendReview = "";
+  sheet.classList.add("closing");
+  setTimeout(() => {
+    if (ui.sheet !== "") return;
+    sheet.hidden = true;
+    sheet.innerHTML = "";
+    sheet.classList.remove("closing");
+  }, 220);
+}
+
 // ── rendering and actions ────────────────────────────────────────────────────────────────────────────────────────
 
 /** Draws the current tab. The Config tab's form is left as it is while it is on screen, unless `force` is set. */
 function render(force = false): void {
   const app = document.getElementById("app")!;
+  renderBar();
   for (const tab of ["wallet", "details", "config"] as const) document.getElementById(`tab-${tab}`)!.classList.toggle("active", ui.tab === tab);
   // Each tab has its context of the design system: the Wallet on blue, the Details on white, the Config on black.
   const frame = document.getElementById("frame")!;
@@ -648,6 +808,7 @@ let switching = 0;
  * for less of it, or when `animate` is false.
  */
 function switchTab(tab: Tab, animate = true): void {
+  closeSheet();
   if (tab === ui.tab && switching === 0) return;
   const app = document.getElementById("app")!;
   const frame = document.getElementById("frame")!;
@@ -722,6 +883,26 @@ async function act(action: string, target: HTMLElement): Promise<void> {
   switch (action) {
     case "tab":
       switchTab(target.dataset.tab as Tab);
+      return;
+    case "sheet":
+      ui.sheet = target.dataset.sheet === "send" ? "send" : "receive";
+      ui.sendReview = "";
+      renderBar(true);
+      return;
+    case "sheet-close":
+      closeSheet();
+      return;
+    case "send-max": {
+      const type = (document.getElementById("send-token") as HTMLSelectElement).value;
+      const balance = ui.state?.view.shielded.balances.find((b) => b.type === type)?.value ?? "0";
+      (document.getElementById("send-amount") as HTMLInputElement).value = exactUnits(balance, tokenOf(type).decimals);
+      return;
+    }
+    case "send":
+      if (ui.state !== undefined) {
+        ui.sendReview = reviewSend(ui.state);
+        document.getElementById("send-review")!.innerHTML = ui.sendReview;
+      }
       return;
     case "open": {
       const field = document.getElementById("secret") as HTMLTextAreaElement;
@@ -799,6 +980,10 @@ document.addEventListener("click", (event) => {
   void act(target.dataset.action ?? "", target);
 });
 
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeSheet();
+});
+
 // A network picked in Config brings its genesis with it.
 document.addEventListener("change", (event) => {
   const el = event.target as HTMLElement;
@@ -844,6 +1029,15 @@ render(true);
   },
   sync: async () => ((await run("Syncing…", { method: "sync" })) ? "ok" : ui.error),
   measureScan: async () => ((await run("Measuring the scan…", { method: "measure-scan" })) ? "ok" : ui.error),
+  /** Opens a sheet (`receive`, `send`) or closes it (`""`). */
+  sheet: (which: "" | "receive" | "send") => {
+    if (which === "") closeSheet();
+    else {
+      ui.sheet = which;
+      ui.sendReview = "";
+      renderBar(true);
+    }
+  },
   /** Shows a tab and, when asked, opens every row of the Wallet tab: for a picture of the page. */
   show: (tab: Tab, openRows = false) => {
     // Every row of the Wallet tab, and in Details one phase and one table, as examples of an open row.

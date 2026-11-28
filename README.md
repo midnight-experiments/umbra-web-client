@@ -34,6 +34,11 @@ UMBRA_SERVER=http://127.0.0.1:10570 npm run dev      # the page: http://127.0.0.
   the calls, whether synced data is kept in the browser, and the following of new heights. It is kept in the
   browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
   typed again. **Remove key** and **Forget synced data** are here.
+- **A bar at the foot, Receive and Send**, while a wallet is open. **Receive** shows the wallet's addresses, one for
+  each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
+  button. **Send** asks for the token, a shielded address and an amount, checks them, and says what a send of that
+  amount would use of what the wallet synced (the coins, the change, their paths, the Dust for the fee). It sends
+  nothing: this proof of concept builds no transaction ("What a spend would need", below).
 - **One column with a phone's proportions**, on any screen: in a desktop's window the wallet stands as a framed app
   (412 points wide) in the middle of the page; on a phone it fills the screen.
 - **Each tab has its colour**: the Wallet on the brand's blue, the Details on white, the Config on black. A tab change
@@ -174,7 +179,7 @@ node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --measure --
 syncs as a wallet with a start date; `--scanner cpu` or `webgpu` picks the browser's scan.
 
 **The comparison (2026-11-27).** At the reference's height 3,607,611 the wallet's reading equals the reference in all
-27 checks: each of the 16 shielded coins (commitment, position, token, value, nullifier, spent or not), the height each
+30 checks: the three addresses derived from the mnemonic (shielded, unshielded, Dust), each of the 16 shielded coins (commitment, position, token, value, nullifier, spent or not), the height each
 of the 6 spent coins was spent at, the balance of each of the 5 tokens, both Dust chains (generation index, the Night's
 value and spent time, the current coin's position, commitment, sequence, initial value, creation time and nonce), each
 chain's value and the Dust balance at the reference's block time (50,000 DUST), and the Dust parameters. The same held
