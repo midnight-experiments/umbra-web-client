@@ -47,6 +47,11 @@ One sync reads both modules, each at its own height, the way the documents recom
 - **Five PIR calls a sync, always**: one to each name above, also when the wallet has nothing to read, so their number
   and time say nothing of what it found. A candidate that does not settle is read again only inside the next syncs'
   calls, then dropped.
+- **Short calls are a choice on the page** (and `--short` on the command line): a call holds only the rows the wallet
+  reads, and no call is sent to a name it reads nothing of. An idle sync then costs 0.22 MB up in 2 calls (the two
+  Dust chains' groups) against 8.04 MB in 5, and a wallet with no coin sends no call at all. The server then sees how
+  many rows the wallet reads in each table at each sync, and so when it received a coin or a first coin and how many
+  Dust chains it holds; never which rows.
 - **Where a coin was spent** (the nullifier table) is read only on demand (**Read where coins were spent**): that call
   shows the server the wallet holds a spent coin.
 - **A shielded coin's group, once read full, is kept**: at every later sync its path is assembled against the new
@@ -72,6 +77,7 @@ spends, 173,700 Dust leaves. Headless Chrome on an Apple M4 Max, the server on t
 | Second, 15 s later | 2.09 s | 11 | 5 | 8.04 MB | 1.49 MB |
 | After a reload of the page | 2.09 s | 8 | 5 | 8.04 MB | 1.46 MB |
 | First, with short calls (Node) | 6.54 s | 24 | 5 | 1.07 MB | 5.10 MB |
+| Second, with short calls (Node) | 0.35 s | 8 | 2 | 0.22 MB | 0.06 MB |
 | Where 6 coins were spent, on demand | 0.27 s | 3 | 1 | 1.29 MB | 0.20 MB |
 
 The first sync, phase by phase:
