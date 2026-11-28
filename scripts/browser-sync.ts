@@ -134,6 +134,9 @@ try {
       await page.setViewport({ width, height, deviceScaleFactor: 2 });
       for (const tab of ["wallet", "details", "config"] as const) {
         await page.evaluate((t) => (window as unknown as { __wallet: { show(tab: string, open: boolean): void } }).__wallet.show(t, true), tab);
+        // The pointer is moved off the page's controls, and the layout given a moment, before the picture.
+        await page.mouse.move(2, height - 2);
+        await new Promise((resolve) => setTimeout(resolve, 400));
         const file = `${stem}-${name}-${tab}.png` as `${string}.png`;
         await page.screenshot({ path: file, fullPage: true });
         process.stdout.write(`written ${file}\n`);

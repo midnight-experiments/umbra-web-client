@@ -17,6 +17,7 @@
     "compare": "node --import tsx scripts/compare-reference.ts"
   },
   "dependencies": {
+    "@fontsource/outfit": "^5.3.0",
     "@midnightntwrk/ledger-v9": "1.0.1",
     "@midnightntwrk/wallet-sdk-hd": "4.0.0",
     "@scure/base": "^2.4.0",

@@ -1,0 +1,17 @@
+:root{
+/* Scale */
+--text-display-1:clamp(56px,8vw,96px);--text-display-2:clamp(40px,5.5vw,64px);--text-h2:clamp(32px,4vw,48px);--text-h3:28px;--text-h4:22px;--text-lead:20px;--text-body:17px;--text-small:15px;--text-caption:13px;--text-overline:12px;
+/* Weights — Outfit */
+--weight-light:300;--weight-regular:400;--weight-medium:500;--weight-semibold:600;
+/* Leading + tracking */
+--leading-display:1.05;--leading-heading:1.15;--leading-body:1.55;
+--tracking-display:-0.02em;--tracking-heading:-0.01em;--tracking-overline:0.14em;
+}
+/* Base element styles */
+body{font-family:var(--font-sans);font-weight:var(--weight-regular);color:var(--text-primary);background:var(--surface-page);-webkit-font-smoothing:antialiased;margin:0}
+h1,h2,h3,h4{font-weight:var(--weight-medium);letter-spacing:var(--tracking-heading);line-height:var(--leading-heading);margin:0}
+p{line-height:var(--leading-body);margin:0}
+a{color:var(--text-link);text-decoration:none;transition:color 150ms ease}
+a:hover{color:var(--accent-hover)}
+code,pre{font-family:var(--font-mono)}
+::selection{background:var(--blue);color:var(--white)}

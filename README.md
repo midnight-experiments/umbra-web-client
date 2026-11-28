@@ -35,6 +35,12 @@ UMBRA_SERVER=http://127.0.0.1:10570 npm run dev      # the page: http://127.0.0.
   browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
   typed again. **Remove key** and **Forget synced data** are here.
 - The layout follows the screen: on a phone the tabs fill the width and each table row becomes a card.
+- The page is styled with the Midnight design system (`vendor/midnight-design-system/`): its colour, type, spacing
+  and effect tokens, and its components' looks (pill buttons with white as the primary, underline tabs, bordered
+  cards, accordion rows, badges, switches, fields, the logo mark) written as CSS in `src/ui/style.css`, since the
+  page has no React. It is dark by default, as the system is; **Appearance** in Config switches to the system's light
+  context. Outfit is served from the page's own origin (`@fontsource/outfit`) rather than from Google Fonts, so the
+  page asks no third party for anything.
 
 ## What a sync does
 
@@ -213,6 +219,7 @@ Nothing here builds or proves a transaction, and the base repository does not ei
 | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads) |
 | `vendor/umbradb/` | UmbraDB's client-side library, the IPIR+SP client's WebAssembly and the vectors, copied unchanged from `ea2d629b` by `scripts/vendor-umbradb.sh` (Apache-2.0) |
 | `vendor/pss-kernel/` | The scan kernel of the earlier proof of concept, with its digest |
+| `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |
 | `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `vendor-umbradb.sh`; `test.sh` is the base's round trip |
 | `test/` | The documents' vectors against this client: the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths |
 | `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the upstream IPIR+SP client, unchanged but for the page's name |
