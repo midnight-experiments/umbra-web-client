@@ -40,18 +40,27 @@ One sync reads both modules, each at its own height, the way the documents recom
 | Public files, by range with `If-Match` | `commitments`, `nullifiers`, the group roots `paths`, from the counts held (or the date map's pointer after a step back of 0 to 30 days) | The first-coins map, its change log (a returning wallet), `spends` from the chunk held with its index, the group roots of both trees |
 | On the device | The scan of the new commitment entries (WebGPU, or the CPU's threads): every match is a candidate | The map against the Dust public key: every match is a candidate; the walk of each chain through the spend entries, every matching entry a branch |
 | Masks | Every block served of `commitments` and `paths`; a returning wallet only the blocks that changed | The same for `paths`, `first-coins`, `generation-paths` |
-| PIR calls, full (padded) | `commitments`: the candidates' records, each settled by decrypting the coin and recomputing its commitment. `paths`: the groups of the coins it holds no full record of | `first-coins`: the candidates' records. `paths`: the group of every coin the walk reached. `generation-paths`: the groups of the chains' Night records |
+| PIR calls, padded | `commitments`: the candidates' records, each settled by decrypting the coin and recomputing its commitment. `paths`: the groups of the coins it holds no full record of | `first-coins`: the candidates' records. `paths`: the group of every coin the walk reached. `generation-paths`: the groups of the chains' Night records |
 | Checks | The files against the manifest's `etag`; each coin's path to the manifest's root | The files' `etag`s; each chain's last coin's slot and path; each Night record's leaf and path |
 | With no request | Spends, from the nullifier file's 7 bytes | Where a chain goes, from the spend file's 4 bytes |
 
-- **Five PIR calls a sync, always**: one to each name above, also when the wallet has nothing to read, so their number
-  and time say nothing of what it found. A candidate that does not settle is read again only inside the next syncs'
+- **Five PIR calls a sync**: one to each name above, also when the wallet has nothing to read, so their number and
+  time say nothing of what it found. A candidate that does not settle is read again only inside the next syncs'
   calls, then dropped.
-- **Short calls are a choice on the page** (and `--short` on the command line): a call holds only the rows the wallet
-  reads, and no call is sent to a name it reads nothing of. An idle sync then costs 0.22 MB up in 2 calls (the two
-  Dust chains' groups) against 8.04 MB in 5, and a wallet with no coin sends no call at all. The server then sees how
-  many rows the wallet reads in each table at each sync, and so when it received a coin or a first coin and how many
-  Dust chains it holds; never which rows.
+- **How a call is padded is a choice** on the page and `--padding` on the command line. A call's requests to a table
+  are the wallet's rows first, then dummies up to the policy's count; the server sees the count, never which rows.
+  For a table of which the wallet reads n rows (wallet A's idle sync reads 0, 0, 0, 2 and 1):
+
+  | Policy | Requests to a table | Idle sync, up | Idle sync, down | What the server learns |
+  |---|---|---|---|---|
+  | `full` | Always 32 | 8.04 MB | 1.46 MB | Nothing from sizes |
+  | `pad8` | 8 when n ≤ 8, else 32 | 2.01 MB | 0.37 MB | Only whether n is 8 or fewer |
+  | `pad4` | 4, 16 or 32 | 1.01 MB | 0.21 MB | Only which of the three |
+  | `pow2` (the default) | The next power of two, at least 1 | 0.34 MB | 0.06 MB | n to within a power of two; it cannot tell 0 from 1 |
+  | `none` | n, and no call for 0 | 0.22 MB | 0.06 MB | The exact counts, and which tables had nothing |
+
+  Under every policy but `none` the five calls are sent at every sync. The documents recommend `full` at a sync; a
+  wallet's first sync shows more under the others (wallet A's reads 6, 5, 1, 6 and 1 rows: 1.45 MB up under `pow2`).
 - **Where a coin was spent** (the nullifier table) is read only on demand (**Read where coins were spent**): that call
   shows the server the wallet holds a spent coin.
 - **A shielded coin's group, once read full, is kept**: at every later sync its path is assembled against the new
@@ -70,14 +79,16 @@ Wallet A on Preprod (16 shielded coins of 5 tokens, 6 of them spent; 2 Dust chai
 local server at heights near 3,607,700: 75,592 shielded outputs, 60,000 nullifiers, 3,820 first coins, 169,879 Dust
 spends, 173,700 Dust leaves. Headless Chrome on an Apple M4 Max, the server on the same machine, 2026-11-27.
 
+The first four rows and the phase table are with `full` calls.
+
 | Sync | Time | Requests | PIR calls | Up | Down |
 |---|---|---|---|---|---|
 | First, scan on WebGPU | 2.45 s | 24 | 5 | 8.04 MB | 6.38 MB |
 | First, scan on 8 CPU threads | 9.40 s | 24 | 5 | 8.04 MB | 6.38 MB |
 | Second, 15 s later | 2.09 s | 11 | 5 | 8.04 MB | 1.49 MB |
 | After a reload of the page | 2.09 s | 8 | 5 | 8.04 MB | 1.46 MB |
-| First, with short calls (Node) | 6.54 s | 24 | 5 | 1.07 MB | 5.10 MB |
-| Second, with short calls (Node) | 0.35 s | 8 | 2 | 0.22 MB | 0.06 MB |
+| First, padded to a power of two (Node) | 6.55 s | 24 | 5 | 1.45 MB | 5.24 MB |
+| Second, padded to a power of two (Node) | 0.45 s | 8 | 5 | 0.34 MB | 0.06 MB |
 | Where 6 coins were spent, on demand | 0.27 s | 3 | 1 | 1.29 MB | 0.20 MB |
 
 The first sync, phase by phase:
@@ -123,7 +134,7 @@ The first sync, phase by phase:
 ## Test it
 
 ```sh
-npm test                 # the documents' vectors against this client's code (8 tests)
+npm test                 # the documents' vectors against this client's code, and the padding rules (10 tests)
 npm run typecheck
 ```
 
@@ -141,7 +152,7 @@ node --import tsx scripts/compare-reference.ts --wallet results/wallet.json --re
 node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --measure --out results/browser.json
 ```
 
-`--env NAME` names the variable (default `PSS_MNEMONIC_A`); `--short` sends short calls; `--start-date YYYY-MM-DD`
+`--env NAME` names the variable (default `PSS_MNEMONIC_A`); `--padding full|pad8|pad4|pow2|none` sets how calls are padded; `--start-date YYYY-MM-DD`
 syncs as a wallet with a start date; `--scanner cpu` or `webgpu` picks the browser's scan.
 
 **The comparison (2026-11-27).** At the reference's height 3,607,611 the wallet's reading equals the reference in all
@@ -149,7 +160,7 @@ syncs as a wallet with a start date; `--scanner cpu` or `webgpu` picks the brows
 of the 6 spent coins was spent at, the balance of each of the 5 tokens, both Dust chains (generation index, the Night's
 value and spent time, the current coin's position, commitment, sequence, initial value, creation time and nonce), each
 chain's value and the Dust balance at the reference's block time (50,000 DUST), and the Dust parameters. The same held
-with short calls and for a wallet started from a date. The readings are compared at one height by tree position: the
+under each of the five paddings and for a wallet started from a date. The readings are compared at one height by tree position: the
 wallet's coins at positions below the Zswap tree's size at the reference's height, spent when the spend's height is at
 or below it.
 

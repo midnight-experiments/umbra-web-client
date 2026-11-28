@@ -2,9 +2,10 @@
 
 import type { WalletKeys } from "../keys.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { type CallChoice, type DateMap, dateMapDay, degrade, type Manifest, type TreeHash } from "../lib/umbradb.js";
+import { type DateMap, dateMapDay, degrade, type Manifest, type TreeHash } from "../lib/umbradb.js";
 import { type ModuleClient, MovedOn, Refusal } from "../net/http.js";
 import type { Meter } from "../net/meter.js";
+import type { Padding } from "../pir/reader.js";
 import type { Platform } from "../platform/types.js";
 
 export interface SyncOptions {
@@ -14,8 +15,11 @@ export interface SyncOptions {
   readonly startDate?: number;
   /** The step back in days drawn for this first sync, one for every file of both modules. */
   readonly stepBackDays: number;
-  /** How the wallet calls a name at a sync. The documents recommend `full`. */
-  readonly call: CallChoice;
+  /**
+   * How the wallet pads each call of a sync (`Padding` in `../pir/reader.ts`). The documents recommend `full` at a
+   * sync; the others send fewer dummies and show the server more of how many rows the wallet reads.
+   */
+  readonly padding: Padding;
   /**
    * The most calls a sync sends to `commitments` and to `first-coins` for its candidates' records. A second call to a
    * name at one height shows the server that the wallet reads more rows of one table than a call holds; candidates
@@ -27,7 +31,7 @@ export interface SyncOptions {
   readonly readShieldedPaths: boolean;
 }
 
-export const DEFAULT_OPTIONS: SyncOptions = { stepBackDays: 0, call: "full", maxCalls: 1, readShieldedPaths: true };
+export const DEFAULT_OPTIONS: SyncOptions = { stepBackDays: 0, padding: "pow2", maxCalls: 1, readShieldedPaths: true };
 
 export interface SyncContext {
   readonly platform: Platform;

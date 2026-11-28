@@ -40,7 +40,7 @@ import {
   type TreeId,
   UpperMemo,
 } from "../lib/umbradb.js";
-import { downloadMasks, type MaskStore, readRecords } from "../pir/reader.js";
+import { describeCalls, downloadMasks, type MaskStore, readRecords } from "../pir/reader.js";
 import type { Storage } from "../storage/storage.js";
 import { appended, checkGenesis, kernelTreeHash, Restart, startPointer, type SyncContext, withCurrentManifest, withRestarts } from "./common.js";
 import { settleOutput } from "./shielded-crypto.js";
@@ -319,7 +319,7 @@ async function syncOnce(ctx: SyncContext, wallet: ShieldedWallet): Promise<Shiel
       "commitments",
       pending.map((c) => c.position),
       READ_RECORD_BYTES,
-      { call: options.call, maxCalls: options.maxCalls },
+      { padding: options.padding, maxCalls: options.maxCalls },
     );
     const left: ShieldedCandidate[] = [];
     for (const candidate of pending) {
@@ -351,7 +351,7 @@ async function syncOnce(ctx: SyncContext, wallet: ShieldedWallet): Promise<Shiel
     wallet.state.coins.push(...newCoins);
     wallet.state.coins.sort((a, b) => a.position - b.position);
     note(
-      `${read.calls} ${options.call} call${read.calls === 1 ? "" : "s"}, ${read.rows} of its rows the wallet's: ${settled} coin${settled === 1 ? "" : "s"} settled, ${left.length} left for the next sync`,
+      `${describeCalls(read)}, ${read.rows} of its rows the wallet's: ${settled} coin${settled === 1 ? "" : "s"} settled, ${left.length} left for the next sync`,
     );
   });
 
@@ -383,7 +383,7 @@ async function syncOnce(ctx: SyncContext, wallet: ShieldedWallet): Promise<Shiel
       const expectedRoot = fromHex(m.names.paths!.root!, 32);
       const unspent = wallet.state.coins.filter((c) => !isSpent(c) && c.position < size);
       let read = 0;
-      let calls = 0;
+      let sent = { calls: 0, requests: 0 };
       if (options.readShieldedPaths) {
         // The groups the wallet holds no full record of, as many as one call carries; the rest wait for the next read.
         const room = requestsPerTable(m.profile, m.names.paths!.tables!);
@@ -398,8 +398,8 @@ async function syncOnce(ctx: SyncContext, wallet: ShieldedWallet): Promise<Shiel
           taken.set(place.place.table, rows);
           wanted.push(place.group);
         }
-        const result = await readRecords(platform, client, m, wallet.masks, "paths", wanted, GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: 1 });
-        calls = result.calls;
+        const result = await readRecords(platform, client, m, wallet.masks, "paths", wanted, GROUP_SIZE * NODE_BYTES, { padding: options.padding, maxCalls: 1 });
+        sent = result;
         for (const [group, record] of result.records) {
           const open = groupsOf(m, "paths").openGroup === group;
           // Kept only once a coin's path through it leads to the manifest's root (below).
@@ -430,7 +430,7 @@ async function syncOnce(ctx: SyncContext, wallet: ShieldedWallet): Promise<Shiel
         }
       }
       note(
-        `${calls} ${options.call} call${calls === 1 ? "" : "s"} reading ${read} group${read === 1 ? "" : "s"}; ${assembled} path${assembled === 1 ? "" : "s"} lead to the root of height ${m.height}` +
+        `${describeCalls(sent)} reading ${read} group${read === 1 ? "" : "s"}; ${assembled} path${assembled === 1 ? "" : "s"} lead to the root of height ${m.height}` +
           (failed > 0 ? `; ${failed} failed their check` : ""),
       );
     });
@@ -479,8 +479,8 @@ export interface SpendPlacesResult {
 
 /**
  * Reads where the wallet's spent coins were spent: the masks of every block served of the nullifier table at the
- * latest height, then the records at every position a coin's nullifier matched, in one call (short for one coin, full
- * for several, as the documents recommend). A call to this table shows the server that the wallet holds a coin the
+ * latest height, then the records at every position a coin's nullifier matched, in one call (its rows alone for one
+ * coin, the sync's padding for several). A call to this table shows the server that the wallet holds a coin the
  * file shows spent, so it is made only when asked for.
  */
 export async function readSpendPlaces(ctx: SyncContext, wallet: ShieldedWallet): Promise<SpendPlacesResult> {
@@ -500,13 +500,14 @@ export async function readSpendPlaces(ctx: SyncContext, wallet: ShieldedWallet):
   let unread = 0;
   await meter.phase("history · read spends", async (note) => {
     const positions = [...new Set(coins.flatMap((c) => c.spentEntries))].filter((p) => p < m.names.nullifiers!.entries!);
-    const call = coins.length <= 1 ? "short" : "full";
-    if (positions.length === 0 && call === "short") {
+    // One coin's record: its rows alone, as the documents recommend for one record; several coins': the sync's padding.
+    const padding = coins.length <= 1 ? "none" : ctx.options.padding;
+    if (positions.length === 0) {
       note("nothing to read");
       return;
     }
     // The table's cells hold 34 bytes a record, the last one zero: reading 34 lets `settleNullifier` tell cells that are no record.
-    const read = await readRecords(platform, client, m, masks, "nullifiers", positions, 34, { call, maxCalls: ctx.options.maxCalls });
+    const read = await readRecords(platform, client, m, masks, "nullifiers", positions, 34, { padding, maxCalls: ctx.options.maxCalls });
     for (const coin of coins) {
       const records = coin.spentEntries.flatMap((position) => {
         const record = read.records.get(position);
@@ -531,7 +532,7 @@ export async function readSpendPlaces(ctx: SyncContext, wallet: ShieldedWallet):
       }
     }
     note(
-      `${read.calls} ${call} call${read.calls === 1 ? "" : "s"} for ${positions.length} position${positions.length === 1 ? "" : "s"}: ${settled} placed, ${notSpent} not spent after all, ${unread} left as the file shows them`,
+      `${describeCalls(read)} for ${positions.length} position${positions.length === 1 ? "" : "s"}: ${settled} placed, ${notSpent} not spent after all, ${unread} left as the file shows them`,
     );
   });
   await wallet.save();

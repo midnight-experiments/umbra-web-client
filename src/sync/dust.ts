@@ -49,7 +49,7 @@ import {
   UpperMemo,
   withSpentTime,
 } from "../lib/umbradb.js";
-import { downloadMasks, type MaskStore, readRecords } from "../pir/reader.js";
+import { describeCalls, downloadMasks, type MaskStore, readRecords } from "../pir/reader.js";
 import type { Ledger } from "../platform/types.js";
 import type { Storage } from "../storage/storage.js";
 import { appended, checkGenesis, kernelTreeHash, Restart, startPointer, type SyncContext, withCurrentManifest, withRestarts } from "./common.js";
@@ -440,11 +440,11 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
       "first-coins",
       wallet.state.candidates.map((c) => c.index),
       FIRST_COIN_RECORD_BYTES,
-      { call: options.call, maxCalls: options.maxCalls },
+      { padding: options.padding, maxCalls: options.maxCalls },
     );
     // Records read by PIR at this height are current: the change log counts from this manifest on.
     if (wallet.state.changesHeld === undefined) wallet.state.changesHeld = m.names["first-coins-changes"]!.entries!;
-    note(`${read.calls} ${options.call} call${read.calls === 1 ? "" : "s"}, ${read.rows} of its rows the wallet's`);
+    note(`${describeCalls(read)}, ${read.rows} of its rows the wallet's`);
     return read.records;
   });
 
@@ -502,7 +502,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
       }
     }
     // One call a sync, whatever the chains did: what does not fit waits for the next sync.
-    const read = await readRecords(platform, client, m, wallet.masks, "paths", [...groups], GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: 1 });
+    const read = await readRecords(platform, client, m, wallet.masks, "paths", [...groups], GROUP_SIZE * NODE_BYTES, { padding: options.padding, maxCalls: 1 });
     for (const coin of inCall) {
       const record = read.records.get(Math.floor(coin.coin.mtIndex / GROUP_SIZE));
       if (record !== undefined) coin.record = record;
@@ -567,7 +567,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
     wallet.state.candidates = wallet.state.candidates.filter((c) => !settledIndexes.has(c.index) && c.tries < 3);
     wallet.state.chains.sort((a, b) => a.index - b.index);
     note(
-      `${read.calls} ${options.call} call${read.calls === 1 ? "" : "s"} reading ${groups.size} group${groups.size === 1 ? "" : "s"} for ${inCall.length} coin${inCall.length === 1 ? "" : "s"}: ` +
+      `${describeCalls(read)} reading ${groups.size} group${groups.size === 1 ? "" : "s"} for ${inCall.length} coin${inCall.length === 1 ? "" : "s"}: ` +
         `${newChains} new chain${newChains === 1 ? "" : "s"}, ${moved} moved` +
         (failedPaths > 0 ? `; ${failedPaths} path${failedPaths === 1 ? "" : "s"} failed their check` : ""),
     );
@@ -588,7 +588,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
       taken.set(place.place.table, rows);
       groups.add(place.group);
     }
-    const read = await readRecords(platform, client, m, wallet.masks, "generation-paths", [...groups], GROUP_SIZE * NODE_BYTES, { call: options.call, maxCalls: 1 });
+    const read = await readRecords(platform, client, m, wallet.masks, "generation-paths", [...groups], GROUP_SIZE * NODE_BYTES, { padding: options.padding, maxCalls: 1 });
     const roots = { size, closedRoots: wallet.generationRoots, openRoot: fromHex(m.names["generation-paths"]!.openRoot!, 32) };
     const expectedRoot = fromHex(m.names["generation-paths"]!.root!, 32);
     let checked = 0;
@@ -609,7 +609,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
         ctx.log(`dust generation path of index ${chain.index}: ${(error as Error).message}`);
       }
     }
-    note(`${read.calls} ${options.call} call${read.calls === 1 ? "" : "s"} reading ${groups.size} group${groups.size === 1 ? "" : "s"}: ${checked} path${checked === 1 ? "" : "s"} lead to the root of height ${m.height}` + (failed > 0 ? `; ${failed} failed their check` : ""));
+    note(`${describeCalls(read)} reading ${groups.size} group${groups.size === 1 ? "" : "s"}: ${checked} path${checked === 1 ? "" : "s"} lead to the root of height ${m.height}` + (failed > 0 ? `; ${failed} failed their check` : ""));
   });
 
   wallet.state.manifest = m;

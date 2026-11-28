@@ -2,7 +2,8 @@
  * A sync without a browser, for tests and measurements:
  *
  *   node --env-file=<file with the mnemonic> --import tsx scripts/headless-sync.ts [--server URL] [--env NAME]
- *        [--syncs N] [--history] [--out FILE] [--genesis HEX|any] [--start-date YYYY-MM-DD] [--short] [--calls N]
+ *        [--syncs N] [--history] [--out FILE] [--genesis HEX|any] [--start-date YYYY-MM-DD] [--calls N]
+ *        [--padding full|pad8|pad4|pow2|none] (pow2 by default; --short is none)
  *
  * The mnemonic is read from the environment variable `--env` names (PSS_MNEMONIC_A by default) and handed to the
  * wallet in memory: it is never printed or written. The wallet's storage is in memory, so each run starts from
@@ -15,6 +16,7 @@ import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { PhaseCost } from "../src/net/meter.js";
+import { PADDINGS, type Padding } from "../src/pir/reader.js";
 import { nodePlatform } from "../src/platform/node.js";
 import { PREPROD_GENESIS, type SyncReport, Wallet } from "../src/wallet.js";
 
@@ -29,6 +31,7 @@ const { values } = parseArgs({
     genesis: { type: "string", default: PREPROD_GENESIS },
     "start-date": { type: "string" },
     short: { type: "boolean", default: false },
+    padding: { type: "string" },
     calls: { type: "string", default: "4" },
     "no-dust": { type: "boolean", default: false },
     follow: { type: "string", default: "0" },
@@ -36,6 +39,10 @@ const { values } = parseArgs({
   },
 });
 
+if (values.padding !== undefined && !PADDINGS.includes(values.padding as Padding)) {
+  process.stderr.write(`--padding is one of ${PADDINGS.join(", ")}\n`);
+  process.exit(2);
+}
 const secret = process.env[values.env];
 if (secret === undefined || secret.trim() === "") {
   process.stderr.write(`the environment variable ${values.env} holds no mnemonic\n`);
@@ -61,7 +68,7 @@ const startDate = values["start-date"] === undefined ? undefined : Math.floor(Da
 const wallet = await Wallet.open(platform, values.server, secret, {
   ...(values.genesis === "any" ? {} : { expectedGenesis: values.genesis }),
   ...(startDate === undefined ? {} : { startDate }),
-  call: values.short ? "short" : "full",
+  ...(values.padding !== undefined ? { padding: values.padding as Padding } : values.short ? { padding: "none" as Padding } : {}),
   maxCalls: Number(values.calls),
   dust: !values["no-dust"],
 });

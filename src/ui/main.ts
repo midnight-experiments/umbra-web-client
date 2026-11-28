@@ -5,6 +5,7 @@
  */
 
 import type { PhaseCost } from "../net/meter.js";
+import type { Padding } from "../pir/reader.js";
 import type { ChainView, CoinView, SyncReport } from "../wallet.js";
 import type { Reply, Request, State } from "../worker.js";
 
@@ -29,7 +30,7 @@ const ui = {
   phases: [] as readonly PhaseCost[],
   error: "" as string,
   following: false,
-  form: { server: `${location.origin}/umbra`, startDate: "", persist: true, genesis: PREPROD_GENESIS, every: "10", scanner: "auto" as "auto" | "cpu" | "webgpu", call: "full" as "full" | "short" },
+  form: { server: `${location.origin}/umbra`, startDate: "", persist: true, genesis: PREPROD_GENESIS, every: "10", scanner: "auto" as "auto" | "cpu" | "webgpu", padding: "pow2" as Padding },
 };
 
 let workerReady: () => void = () => undefined;
@@ -142,9 +143,20 @@ function addKeyCard(): string {
     <label for="scanner">Scan of the commitments file</label>
     <select id="scanner"><option value="auto" ${f.scanner === "auto" ? "selected" : ""}>WebGPU where the browser has it, the CPU's threads otherwise</option>
       <option value="webgpu" ${f.scanner === "webgpu" ? "selected" : ""}>WebGPU only</option><option value="cpu" ${f.scanner === "cpu" ? "selected" : ""}>The CPU's threads only</option></select>
-    <label for="call">PIR calls</label>
-    <select id="call"><option value="full" ${f.call === "full" ? "selected" : ""}>Full: 32 requests a call, padded with dummies, sent at every sync (the server sees only that a sync happened)</option>
-      <option value="short" ${f.call === "short" ? "selected" : ""}>Short: only the rows this wallet reads, and no call when it reads none (less data; the server sees how many rows, and when there are any)</option></select>
+    <label for="padding">Padding of the PIR calls: the requests sent to a table of which the wallet reads n rows</label>
+    <select id="padding">
+      ${(
+        [
+          ["full", "Full: always 32. The server learns nothing from sizes"],
+          ["pad8", "8 when n is 8 or fewer, 32 otherwise. The server learns only whether n is 8 or fewer"],
+          ["pad4", "4, 16 or 32. The server learns only which of the three"],
+          ["pow2", "The next power of two, at least 1. The server learns n to within a power of two, and cannot tell 0 from 1"],
+          ["none", "No padding, and no call with nothing to read. The server learns the exact counts and which tables had nothing"],
+        ] as const
+      )
+        .map(([value, text]) => `<option value="${value}" ${f.padding === value ? "selected" : ""}>${esc(text)}</option>`)
+        .join("")}
+    </select>
     <label class="row"><input id="persist" type="checkbox" style="width:auto" ${f.persist ? "checked" : ""} /> Keep what is synced in this browser (never the key), so the next sync reads only what is new</label>
     <div class="row" style="margin-top:12px"><button id="add" class="primary" type="button" ${ui.busy ? "disabled" : ""}>Add key and sync</button>
     <span class="dim small">${esc(ui.busy)}</span></div>
@@ -224,11 +236,7 @@ function walletTab(): string {
   </section>
   ${last === undefined ? "" : `<section class="card"><h2>What the server received</h2>
     <p class="small">${last.totals.requests} requests in the last sync: ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down, of which ${last.totals.calls} PIR call${last.totals.calls === 1 ? "" : "s"}.</p>
-    <p class="small dim">The files and masks are the same for every wallet, read by ranges that follow from the manifests alone. ${
-      last.phases.some((p) => (p.note ?? "").includes("short call"))
-        ? "Each call carries encrypted requests the server cannot read. The calls were short: the server saw how many rows this wallet read in each table, and that a table with no call had none to read."
-        : "Each call carries encrypted requests the server cannot read, padded with dummies to the size of every other full call, and is sent whatever this wallet found."
-    }</p></section>`}`;
+    <p class="small dim">The files and masks are the same for every wallet, read by ranges that follow from the manifests alone. Each call carries encrypted requests the server cannot read. The wallet's own are padded with dummies by the policy chosen when the key was added (${esc(ui.form.padding)}): the server sees how many requests each table got, never which rows.</p></section>`}`;
 }
 
 function detailsTab(): string {
@@ -277,8 +285,8 @@ function render(): void {
   }
   const chosen = document.getElementById("scanner") as HTMLSelectElement | null;
   if (chosen !== null) ui.form.scanner = chosen.value as "auto" | "cpu" | "webgpu";
-  const calls = document.getElementById("call") as HTMLSelectElement | null;
-  if (calls !== null) ui.form.call = calls.value as "full" | "short";
+  const pad = document.getElementById("padding") as HTMLSelectElement | null;
+  if (pad !== null) ui.form.padding = pad.value as Padding;
   const persist = field("persist");
   if (persist !== null) ui.form.persist = persist.checked;
   app.innerHTML = ui.tab === "wallet" ? walletTab() : detailsTab();
@@ -316,8 +324,8 @@ async function addKey(): Promise<void> {
   const startDate = field("start").value;
   const genesis = field("genesis").value.trim();
   const scanner = (document.getElementById("scanner") as HTMLSelectElement).value as "auto" | "cpu" | "webgpu";
-  const callChoice = (document.getElementById("call") as HTMLSelectElement).value as "full" | "short";
-  ui.form = { ...ui.form, server, startDate, genesis, persist: field("persist").checked, scanner, call: callChoice };
+  const padding = (document.getElementById("padding") as HTMLSelectElement).value as Padding;
+  ui.form = { ...ui.form, server, startDate, genesis, persist: field("persist").checked, scanner, padding };
   // The field is emptied as soon as the worker has the words.
   field("secret").value = "";
   await run("Deriving the keys…", {
@@ -329,7 +337,7 @@ async function addKey(): Promise<void> {
     options: {
       ...(genesis === "" ? {} : { expectedGenesis: genesis }),
       ...(startDate === "" ? {} : { startDate: Math.floor(Date.parse(`${startDate}T00:00:00Z`) / 1000) }),
-      call: callChoice,
+      padding,
       maxCalls: 4,
     },
   });
