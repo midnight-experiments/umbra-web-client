@@ -141,7 +141,7 @@ export async function prepareTransfer(
       const ttl = new Date(Date.now() + INTENT_TTL_MS);
       return { from, goodUntil, parameters, ...payFeeWithDust(ledger, keys, { network: settings.network, base, local, from, ttl, parameters }) };
     },
-    (p) => `${p.fee} specks from chain ${p.from.chain.index}, dated ${p.from.ctime.toISOString()} (height ${p.from.height}); settled in ${p.rounds} round${p.rounds === 1 ? "" : "s"}`,
+    (p) => `${(Number(p.fee / 10n ** 9n) / 1e6).toFixed(6)} DUST from chain ${p.from.chain.index}, dated ${p.from.ctime.toISOString().slice(11, 19)} UTC (height ${p.from.height})`,
   );
 
   // The node's own root after the block the paths lead to: a second view of the chain.
