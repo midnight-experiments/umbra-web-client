@@ -12,6 +12,9 @@ import type { Platform, SocketLike } from "./platform/types.js";
 import { appended, DEFAULT_OPTIONS, drawStepBack, type SyncContext, type SyncOptions } from "./sync/common.js";
 import { chainValue, dustParameters, type DustSummary, DustWallet, syncDust } from "./sync/dust.js";
 import { isSpent, readSpendPlaces, type ShieldedSummary, ShieldedWallet, syncShielded } from "./sync/shielded.js";
+import { feeChains } from "./send/dust.js";
+import { NodeRefusal } from "./send/node.js";
+import { type PreparedTransfer, prepareTransfer, submitPrepared, type TransferRequest, type TransferReview, type TransferSettings, type TransferStep } from "./send/transfer.js";
 
 /** Preprod's genesis block hash (`reaching-a-server.md`, "The genesis check"). */
 export const PREPROD_GENESIS = "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b";
@@ -21,7 +24,33 @@ export interface WalletOptions extends Partial<SyncOptions> {
   readonly network?: string;
   /** Whether to sync Dust (a wallet opened from a mnemonic does by default). */
   readonly dust?: boolean;
+  /** The proof server a transfer is proved at: the user's own, since it is given the coins' secrets. */
+  readonly prover?: string;
+  /** The node a transfer is submitted to, a WebSocket URL. */
+  readonly node?: string;
 }
+
+/** A transfer this wallet sent, in public values: kept with the wallet's data. */
+export interface SentTransfer {
+  readonly hash: string;
+  readonly at: string;
+  readonly type: string;
+  readonly amount: string;
+  readonly to: string;
+  /** Specks. */
+  readonly fee: string;
+  /** Until when the chain takes it: after that, coins it did not spend are free again. */
+  readonly goodUntil: string;
+  status: "submitted" | "in block" | "finalized" | "refused" | "unknown";
+  inBlock?: { readonly hash: string; readonly height: number };
+  finalized?: { readonly hash: string; readonly height: number };
+  toInBlockMs?: number;
+  toFinalizedMs?: number;
+  error?: string;
+}
+
+/** How old the last sync may be for a transfer to be prepared from it without syncing again. */
+const SYNC_FRESH_MS = 3 * 60 * 1000;
 
 /** What one sync did and cost. */
 export interface SyncReport {
@@ -60,6 +89,8 @@ export interface CoinView {
   readonly foundAt: number;
   /** The height of the root its path was last assembled against; absent while its group is unread. */
   readonly pathHeight?: number;
+  /** The hash of a transfer this wallet sent that spends it, until a sync sees the spend. */
+  readonly sentIn?: string;
   readonly groupReadFull: boolean;
 }
 
@@ -84,6 +115,7 @@ export interface ChainView {
   readonly value: string;
   readonly commitmentPathHeight?: number;
   readonly generationPathHeight?: number;
+  readonly sentIn?: string;
 }
 
 export interface TableView {
@@ -122,6 +154,15 @@ export interface WalletView {
     readonly pending: number;
   } | null;
   readonly parameters: Record<string, unknown> | null;
+  /** Sending: where it proves and submits, the transfer prepared and waiting for its confirmation, and those sent. */
+  readonly send: {
+    readonly prover: string | null;
+    readonly node: string | null;
+    readonly prepared: TransferReview | null;
+    readonly sent: readonly SentTransfer[];
+    /** Whether a Dust coin can pay a fee now, from the last sync's paths. */
+    readonly feeReady: boolean;
+  };
   /** The tables the wallet calls, as the last manifests give them, with the sizes of a request and an answer. */
   readonly tables: readonly TableView[];
   /** What the wallet holds of each module, in bytes. */
@@ -137,6 +178,13 @@ export class Wallet {
   parameters: Record<string, unknown> | null = null;
   readonly options: SyncOptions;
   readonly network: string;
+  readonly prover: string | undefined;
+  readonly node: string | undefined;
+  /** The transfer prepared and not submitted yet: held in memory only. */
+  prepared: PreparedTransfer | undefined;
+  transfers: SentTransfer[] = [];
+  #syncedAt: number | undefined;
+  #prefix: string;
   #syncing: Promise<SyncReport> | undefined;
   #follow: Follow | undefined;
 
@@ -148,9 +196,12 @@ export class Wallet {
     prefix: string,
   ) {
     this.network = options.network ?? "preprod";
+    this.prover = options.prover;
+    this.node = options.node;
+    this.#prefix = prefix;
     this.options = {
       ...DEFAULT_OPTIONS,
-      ...Object.fromEntries(Object.entries(options).filter(([k, v]) => v !== undefined && k !== "network" && k !== "dust")),
+      ...Object.fromEntries(Object.entries(options).filter(([k, v]) => v !== undefined && !["network", "dust", "prover", "node"].includes(k))),
       // One step back for every file of both modules, drawn afresh for a first sync and never stored.
       stepBackDays: options.stepBackDays ?? (options.startDate === undefined ? 0 : drawStepBack()),
     };
@@ -173,6 +224,7 @@ export class Wallet {
     const wallet = new Wallet(platform, base, keys, options, prefix);
     await wallet.shielded.load();
     await wallet.dust?.load();
+    wallet.transfers = (await platform.storage.get<SentTransfer[]>(`${prefix}/transfers`)) ?? [];
     return wallet;
   }
 
@@ -226,6 +278,8 @@ export class Wallet {
           note(`not read: ${(e as Error).message}`);
         }
       });
+      this.#syncedAt = Date.now();
+      await this.#settleSent();
       this.#follow?.synced();
     } catch (e) {
       error = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
@@ -291,6 +345,104 @@ export class Wallet {
 
   scanMeasurements: ScanMeasurement[] = [];
 
+  #transferSettings(): TransferSettings {
+    if (this.prover === undefined) throw new Error("no proof server is set");
+    return { network: this.network, prover: this.prover, ...(this.node === undefined ? {} : { node: this.node }) };
+  }
+
+  /**
+   * Prepares a transfer: the coins and their paths, the fee, the proofs and the check. Nothing reaches the chain. A
+   * wallet whose last sync is older than a few minutes syncs first, as it does when it opens: the fee is priced with
+   * that sync's ledger parameters and dated at its Dust height.
+   */
+  async prepareSend(request: TransferRequest, onStep?: (steps: readonly TransferStep[], current: string) => void): Promise<TransferReview> {
+    const settings = this.#transferSettings();
+    this.prepared = undefined;
+    if (this.#syncing !== undefined) await this.#syncing;
+    if (this.#syncedAt === undefined || Date.now() - this.#syncedAt > SYNC_FRESH_MS || typeof this.parameters?.parameters !== "string") {
+      onStep?.([], "Sync");
+      const report = await this.sync();
+      if (report.error !== undefined) throw new Error(`the sync before the transfer failed: ${report.error}`);
+    }
+    if (typeof this.parameters?.parameters !== "string") throw new Error("the server gave no ledger parameters: the fee cannot be priced");
+    this.prepared = await prepareTransfer(this.platform, this.keys, this.shielded, this.dust, settings, request, this.parameters.parameters, onStep);
+    return this.prepared.review;
+  }
+
+  /** Drops the prepared transfer: nothing was sent. */
+  cancelSend(): void {
+    this.prepared = undefined;
+  }
+
+  /**
+   * Submits the prepared transfer to the node and follows it to finality. The coins and the Dust coin it spends are
+   * marked from the moment the node takes it, so the wallet does not offer them again before a sync sees them spent.
+   */
+  async submitSend(onStatus?: (status: string) => void): Promise<SentTransfer> {
+    const prepared = this.prepared;
+    if (prepared === undefined) throw new Error("no transfer is prepared");
+    const settings = this.#transferSettings();
+    this.prepared = undefined;
+    const r = prepared.review;
+    const record: SentTransfer = { hash: r.hash, at: new Date().toISOString(), type: r.type, amount: r.amount, to: r.to, fee: r.fee, goodUntil: r.goodUntil, status: "unknown" };
+    let taken = false;
+    const mark = (hash: string | undefined) => {
+      for (const coin of this.shielded.state.coins) if (prepared.positions.includes(coin.position)) hash === undefined ? delete coin.sentIn : (coin.sentIn = hash);
+      for (const chain of this.dust?.state.chains ?? []) if (chain.index === prepared.chainIndex) hash === undefined ? delete chain.sentIn : (chain.sentIn = hash);
+    };
+    try {
+      const sent = await submitPrepared(this.platform, settings, prepared, (status) => {
+        if (!taken) {
+          taken = true;
+          record.status = "submitted";
+          mark(r.hash);
+        }
+        onStatus?.(status);
+      });
+      record.status = sent.finalized !== null ? "finalized" : sent.inBlock !== null ? "in block" : "submitted";
+      if (sent.inBlock !== null) record.inBlock = sent.inBlock;
+      if (sent.finalized !== null) record.finalized = sent.finalized;
+      if (sent.toInBlockMs !== null) record.toInBlockMs = sent.toInBlockMs;
+      if (sent.toFinalizedMs !== null) record.toFinalizedMs = sent.toFinalizedMs;
+    } catch (e) {
+      record.error = e instanceof Error ? e.message : String(e);
+      // The node's own refusal, or its report that it dropped the transaction: nothing was spent.
+      if (e instanceof NodeRefusal || /reports the transaction as (invalid|dropped|usurped)/.test(record.error)) {
+        record.status = "refused";
+        mark(undefined);
+      }
+    }
+    this.transfers.push(record);
+    await this.platform.storage.set(`${this.#prefix}/transfers`, this.transfers);
+    await this.shielded.save();
+    await this.dust?.save();
+    return record;
+  }
+
+  /** After a sync: a sent transfer whose coins are spent is settled; one the chain can no longer take frees its coins. */
+  async #settleSent(): Promise<void> {
+    const now = Date.now();
+    let changed = false;
+    for (const record of this.transfers) {
+      const coins = this.shielded.state.coins.filter((c) => c.sentIn === record.hash);
+      const chains = (this.dust?.state.chains ?? []).filter((c) => c.sentIn === record.hash);
+      if (coins.length === 0 && chains.length === 0) continue;
+      const expired = now > Date.parse(record.goodUntil);
+      for (const coin of coins) {
+        if (isSpent(coin) || expired) {
+          delete coin.sentIn;
+          changed = true;
+        }
+      }
+      if (expired) for (const chain of chains) delete chain.sentIn;
+      if (expired) changed = true;
+    }
+    if (changed) {
+      await this.shielded.save();
+      await this.dust?.save();
+    }
+  }
+
   /** The wallet as the page shows it; `now` is the time the Dust is valued at. */
   view(now: Date = new Date()): WalletView {
     const s = this.shielded;
@@ -305,6 +457,7 @@ export class Wallet {
       ...(typeof c.spend === "object" ? { spentHeight: c.spend.height, spentTransaction: c.spend.transactionIndex } : {}),
       foundAt: c.foundAt,
       ...(c.pathHeight === undefined ? {} : { pathHeight: c.pathHeight }),
+      ...(c.sentIn === undefined ? {} : { sentIn: c.sentIn }),
       groupReadFull: s.groups.get(Math.floor(c.position / 256))?.full === true,
     }));
     let dust: WalletView["dust"] = null;
@@ -336,6 +489,7 @@ export class Wallet {
           value: value.toString(),
           ...(chain.commitmentPathHeight === undefined ? {} : { commitmentPathHeight: chain.commitmentPathHeight }),
           ...(chain.generationPathHeight === undefined ? {} : { generationPathHeight: chain.generationPathHeight }),
+          ...(chain.sentIn === undefined ? {} : { sentIn: chain.sentIn }),
         };
       });
       dust = {
@@ -364,6 +518,13 @@ export class Wallet {
       },
       dust,
       parameters: this.parameters,
+      send: {
+        prover: this.prover ?? null,
+        node: this.node ?? null,
+        prepared: this.prepared?.review ?? null,
+        sent: this.transfers,
+        feeReady: this.dust !== undefined && feeChains(this.platform.ledger, this.keys, this.dust).length > 0,
+      },
       tables: this.#tables(),
       held: this.#held(),
       padding: this.options.padding,
@@ -438,6 +599,9 @@ export class Wallet {
   /** Drops everything this wallet stored for this server. */
   async forget(): Promise<void> {
     this.stopFollowing();
+    this.prepared = undefined;
+    this.transfers = [];
+    await this.platform.storage.delete(`${this.#prefix}/transfers`);
     await this.shielded.reset();
     await this.dust?.reset();
   }

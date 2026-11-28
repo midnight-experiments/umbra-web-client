@@ -69,6 +69,8 @@ export interface ShieldedCoin {
   spend?: { readonly height: number; readonly transactionIndex: number; readonly entry: number } | "none";
   /** The height of the manifest whose root its path was last assembled against. */
   pathHeight?: number;
+  /** The hash of a transaction this wallet sent that spends it, until a sync sees the spend. */
+  sentIn?: string;
 }
 
 /** A coin's group as read by PIR: its 8,192-byte record, and whether the group was full at the read. */

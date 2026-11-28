@@ -87,6 +87,12 @@ export interface DustChain {
   commitmentPathHeight?: number;
   /** The height whose `generation-paths` root the generation record's path led to. */
   generationPathHeight?: number;
+  /** The last coin's 32 siblings at `commitmentPathHeight`: what a fee paid with it takes. */
+  commitmentPath?: Uint8Array[];
+  /** The Night record's 32 siblings at `generationPathHeight`. */
+  generationPath?: Uint8Array[];
+  /** The hash of a transaction this wallet sent whose fee `last` paid, until a sync walks past it. */
+  sentIn?: string;
 }
 
 interface DustState {
@@ -535,19 +541,29 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
       const status: DustChain["status"] = unread.length === 0 ? "checked" : unread.some((c) => c.coin.mtIndex >= leaves) ? "not-checkable" : "waiting";
       // The path of the chain's last coin, which a fee takes: it must lead to the manifest's root.
       let pathHeight: number | undefined;
+      let siblings: Uint8Array[] | undefined;
       try {
-        merklePath(hash, roots, at.coin.mtIndex, at.record!, { expectedRoot, memo: wallet.memo, tree: wallet.tree });
+        siblings = merklePath(hash, roots, at.coin.mtIndex, at.record!, { expectedRoot, memo: wallet.memo, tree: wallet.tree }).siblings.map((s) => Uint8Array.from(s));
         pathHeight = m.height;
       } catch (error) {
         failedPaths++;
         ctx.log(`dust commitment path of position ${at.coin.mtIndex}: ${(error as Error).message}`);
       }
       if (w.chain !== undefined) {
-        if (at.depth > 0) moved++;
+        if (at.depth > 0) {
+          moved++;
+          delete w.chain.sentIn;
+          // The path held is the coin's before: a fee waits for this coin's own.
+          delete w.chain.commitmentPath;
+          delete w.chain.commitmentPathHeight;
+        }
         w.chain.last = at.coin;
         w.chain.steps += at.depth;
         w.chain.status = status;
-        if (pathHeight !== undefined) w.chain.commitmentPathHeight = pathHeight;
+        if (pathHeight !== undefined) {
+          w.chain.commitmentPathHeight = pathHeight;
+          w.chain.commitmentPath = siblings!;
+        }
       } else if (pathHeight !== undefined) {
         // A candidate is the wallet's once its first coin's commitment is the tree's, on a path to the manifest's root.
         const start = root.coin;
@@ -559,6 +575,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
           steps: at.depth,
           status,
           commitmentPathHeight: pathHeight,
+          commitmentPath: siblings!,
         });
         newChains++;
       } else if (w.candidate !== undefined) w.candidate.tries++;
@@ -601,7 +618,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
         const leaf = generationValue(ledger as unknown as LedgerHashFunctions, { value: parts.nightValue, owner, nonce: parts.initialNonce, dtime: parts.spentTime ?? undefined });
         const slot = chain.index % GROUP_SIZE;
         if (!equalBytes(record.subarray(slot * NODE_BYTES, (slot + 1) * NODE_BYTES), leaf)) throw new Error("the group's slot does not hold the leaf of the wallet's Night record");
-        merklePath(hash, roots, chain.index, record, { expectedRoot, tree: wallet.generationTree });
+        chain.generationPath = merklePath(hash, roots, chain.index, record, { expectedRoot, tree: wallet.generationTree }).siblings.map((s) => Uint8Array.from(s));
         chain.generationPathHeight = m.height;
         checked++;
       } catch (error) {

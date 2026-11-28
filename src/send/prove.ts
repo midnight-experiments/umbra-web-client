@@ -1,0 +1,72 @@
+/**
+ * The proofs of a transfer, made by a proof server of the chain's ledger release (`midnightntwrk/proof-server:9.0.0`
+ * for ledger 9), and the check a wallet makes before it submits.
+ *
+ * - **Proving**: the ledger package walks the transaction and hands each proof's input to the provider, which posts it
+ *   to the server's `/prove` (`createProvingPayload`), as the wallet SDK's HTTP prover does. The server holds the
+ *   circuits' keys. A spend's proof input holds the coin secret key and the Dust secret key, so the server must be the
+ *   user's own: the page's default is one on this machine, reached through the dev server.
+ * - **Binding**: the proven transaction is bound, after which nothing in it can change.
+ * - **The check** (as the SDK's `validateTransaction`): well-formed against a blank ledger state holding the ledger
+ *   parameters in force, with balancing, signatures and limits enforced. A blank state holds no roots, so the roots
+ *   the inputs state are checked only by the chain.
+ */
+
+import type { FinalizedTransaction, LedgerParameters, ProvingProvider, UnprovenTransaction } from "@midnightntwrk/ledger-v9";
+
+import type { Ledger } from "../platform/types.js";
+
+/** One request a prover answered, for the page's costs. */
+export interface ProofCall {
+  readonly circuit: string;
+  readonly up: number;
+  readonly down: number;
+  readonly ms: number;
+}
+
+async function post(fetcher: typeof fetch, url: string, body: Uint8Array, what: string): Promise<Uint8Array> {
+  let response: Response;
+  try {
+    response = await fetcher(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: body as Uint8Array<ArrayBuffer> });
+  } catch (cause) {
+    throw new Error(`the proof server at ${url} is unreachable`, { cause });
+  }
+  if (response.status !== 200) throw new Error(`the proof server refused to ${what} (${response.status}): ${(await response.text()).slice(0, 300)}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+/** A provider that proves at the proof server at `base` (its `/prove` and `/check`). */
+export function proofServer(ledger: Ledger, fetcher: typeof fetch, base: string, now: () => number, calls: ProofCall[] = []): ProvingProvider {
+  const at = (path: string) => `${base.replace(/\/+$/, "")}/${path}`;
+  return {
+    async check(serializedPreimage, _keyLocation) {
+      return ledger.parseCheckResult(await post(fetcher, at("check"), ledger.createCheckPayload(serializedPreimage), "check a proof's input"));
+    },
+    async prove(serializedPreimage, keyLocation, overwriteBindingInput) {
+      const started = now();
+      const payload = ledger.createProvingPayload(serializedPreimage, overwriteBindingInput);
+      const proof = await post(fetcher, at("prove"), payload, `prove ${keyLocation}`);
+      calls.push({ circuit: keyLocation, up: payload.length, down: proof.length, ms: now() - started });
+      return proof;
+    },
+    // The server holds its own keys and finds a circuit by the input's key location.
+    lookupKey: () => Promise.resolve(undefined),
+  };
+}
+
+/** Proves `transaction` with `provider` and binds it. */
+export async function proveAndBind(ledger: Ledger, provider: ProvingProvider, transaction: UnprovenTransaction): Promise<FinalizedTransaction> {
+  const proven = await transaction.prove(provider, ledger.CostModel.initialCostModel());
+  return proven.bind();
+}
+
+/** The wallet SDK's own check of a finished transaction; throws the ledger's refusal. */
+export function checkWellFormed(ledger: Ledger, transaction: FinalizedTransaction, network: string, parameters: LedgerParameters, now: Date): void {
+  const state = ledger.LedgerState.blank(network);
+  state.parameters = parameters;
+  const strictness = new ledger.WellFormedStrictness();
+  strictness.enforceBalancing = true;
+  strictness.verifySignatures = true;
+  strictness.enforceLimits = true;
+  transaction.wellFormed(state, strictness, now);
+}
