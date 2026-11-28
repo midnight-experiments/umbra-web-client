@@ -26,6 +26,7 @@ const { values } = parseArgs({
     out: { type: "string" },
     screenshot: { type: "string" },
     wait: { type: "string", default: "20" },
+    history: { type: "boolean", default: false },
     measure: { type: "boolean", default: false },
     chrome: { type: "string", default: process.env.BROWSER ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
   },
@@ -104,6 +105,13 @@ try {
   if (reopened !== "ok") throw new Error(`the sync after a reload failed: ${reopened}`);
   await report("after a reload");
 
+  if (values.history) {
+    // Where the spent coins were spent: the page's own button.
+    await page.evaluate(() => (window as unknown as { __wallet: { show(tab: string, open: boolean): void } }).__wallet.show("wallet", false));
+    await page.click('[data-action="history"]');
+    await page.waitForFunction(() => (window as unknown as { __wallet: Hook }).__wallet.state()?.reports.at(-1)?.phases.some((p) => p.phase.startsWith("history")) === true && document.title.startsWith("synced"), { timeout: 60_000 });
+    await report("where coins were spent");
+  }
   if (values.measure) {
     const measured = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.measureScan());
     if (measured !== "ok") throw new Error(`the scan measurement failed: ${measured}`);
@@ -117,10 +125,20 @@ try {
     process.stdout.write(`written ${values.out}\n`);
   }
   if (values.screenshot !== undefined) {
+    // Pictures of the three tabs at a desktop's width and a phone's, the token rows open. The addresses' card is
+    // hidden first: nothing of the wallet's keys, public ones included, is in a picture.
     mkdirSync(dirname(values.screenshot), { recursive: true });
-    // The top of the Wallet tab: the balances, the last sync and the coins. The addresses' card is below the cut.
-    await page.screenshot({ path: values.screenshot as `${string}.png`, clip: { x: 0, y: 0, width: 1200, height: 1150 } });
-    process.stdout.write(`written ${values.screenshot}\n`);
+    await page.addStyleTag({ content: ".addresses { display: none !important; }" });
+    const stem = values.screenshot.replace(/\.png$/, "");
+    for (const [name, width, height] of [["desktop", 1200, 900], ["phone", 390, 844]] as const) {
+      await page.setViewport({ width, height, deviceScaleFactor: 2 });
+      for (const tab of ["wallet", "details", "config"] as const) {
+        await page.evaluate((t) => (window as unknown as { __wallet: { show(tab: string, open: boolean): void } }).__wallet.show(t, true), tab);
+        const file = `${stem}-${name}-${tab}.png` as `${string}.png`;
+        await page.screenshot({ path: file, fullPage: true });
+        process.stdout.write(`written ${file}\n`);
+      }
+    }
   }
 } catch (error) {
   failed = true;

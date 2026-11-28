@@ -2,17 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
     <title>Umbra private sync wallet</title>
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
   <body>
     <header>
       <h1>Private sync wallet</h1>
-      <nav>
-        <button id="tab-wallet" class="tab active" type="button">Wallet</button>
-        <button id="tab-details" class="tab" type="button">Details</button>
+      <nav aria-label="Sections">
+        <button id="tab-wallet" class="tab active" type="button" data-action="tab" data-tab="wallet">Wallet</button>
+        <button id="tab-details" class="tab" type="button" data-action="tab" data-tab="details">Details</button>
+        <button id="tab-config" class="tab" type="button" data-action="tab" data-tab="config">Config</button>
       </nav>
     </header>
     <main id="app"></main>

@@ -5,7 +5,7 @@
 
 import { addressesOf, clearKeys, keysFromSecret, type WalletKeys } from "./keys.js";
 import { fromHex, sha256Hex, toHex } from "./lib/bytes.js";
-import { COMMITMENT_ENTRY_BYTES, decodeSpendChunks, FIRST_COIN_CHANGE_BYTES, firstCoinChangesOf, firstCoinMatches, firstCoinRecordParts, nullifierMatches, withSpentTime } from "./lib/umbradb.js";
+import { answerBytes, COMMITMENT_ENTRY_BYTES, decodeSpendChunks, FIRST_COIN_CHANGE_BYTES, firstCoinChangesOf, firstCoinMatches, firstCoinRecordParts, nullifierMatches, requestBytes, servesTable, withSpentTime } from "./lib/umbradb.js";
 import { ModuleClient } from "./net/http.js";
 import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
@@ -86,6 +86,18 @@ export interface ChainView {
   readonly generationPathHeight?: number;
 }
 
+export interface TableView {
+  readonly module: string;
+  readonly name: string;
+  /** Its records: the entries, or the tree's leaves for a group table. */
+  readonly records: number | null;
+  readonly tables: number;
+  readonly rows: number;
+  readonly cols: number;
+  readonly requestBytes: number;
+  readonly answerBytes: number;
+}
+
 export interface WalletView {
   readonly walletId: string;
   readonly server: string;
@@ -110,6 +122,11 @@ export interface WalletView {
     readonly pending: number;
   } | null;
   readonly parameters: Record<string, unknown> | null;
+  /** The tables the wallet calls, as the last manifests give them, with the sizes of a request and an answer. */
+  readonly tables: readonly TableView[];
+  /** What the wallet holds of each module, in bytes. */
+  readonly held: readonly { readonly what: string; readonly bytes: number }[];
+  readonly padding: string;
   readonly following: { readonly connected: boolean; readonly shieldedHeight: number | null; readonly dustHeight: number | null; readonly frames: number; readonly gaps: number } | null;
 }
 
@@ -143,7 +160,14 @@ export class Wallet {
 
   /** Opens the wallet of a mnemonic (or a Zswap seed in hex) against a server, with what an earlier session stored. */
   static async open(platform: Platform, server: string, secret: string, options: WalletOptions = {}): Promise<Wallet> {
-    const keys = await keysFromSecret(platform.ledger, platform.kernel, secret);
+    return Wallet.withKeys(platform, server, await keysFromSecret(platform.ledger, platform.kernel, secret), options);
+  }
+
+  /**
+   * The wallet of keys already derived, against a server: how an open wallet moves to another server or other options
+   * without its mnemonic being typed again. The keys are shared with the wallet they came from, which is not closed.
+   */
+  static async withKeys(platform: Platform, server: string, keys: WalletKeys, options: WalletOptions = {}): Promise<Wallet> {
     const base = server.replace(/\/+$/, "");
     const prefix = `wallet/${keys.walletId}/${(await sha256Hex(new TextEncoder().encode(base))).slice(0, 12)}`;
     const wallet = new Wallet(platform, base, keys, options, prefix);
@@ -340,8 +364,54 @@ export class Wallet {
       },
       dust,
       parameters: this.parameters,
+      tables: this.#tables(),
+      held: this.#held(),
+      padding: this.options.padding,
       following: this.#follow?.status() ?? null,
     };
+  }
+
+  #tables(): TableView[] {
+    const out: TableView[] = [];
+    for (const manifest of [this.shielded.state.manifest, this.dust?.state.manifest]) {
+      if (manifest === null || manifest === undefined) continue;
+      for (const [name, entry] of Object.entries(manifest.names)) {
+        if (!servesTable(manifest, name)) continue;
+        out.push({
+          module: manifest.module,
+          name,
+          records: entry.entries ?? entry.leaves ?? (name === "paths" ? (manifest.names.commitments?.entries ?? null) : name === "generation-paths" ? (manifest.names["first-coins"]?.entries ?? null) : null),
+          tables: entry.tables!,
+          rows: entry.rows!,
+          cols: entry.cols!,
+          requestBytes: requestBytes(manifest.profile, entry.rows!),
+          answerBytes: answerBytes(manifest.profile, entry.cols!),
+        });
+      }
+    }
+    return out;
+  }
+
+  #held(): { what: string; bytes: number }[] {
+    const s = this.shielded;
+    const masks = (store: Map<string, Uint8Array>): number => [...store.values()].reduce((n, b) => n + b.length, 0);
+    const out = [
+      { what: "shielded: commitments file", bytes: s.commitments.length },
+      { what: "shielded: nullifier file", bytes: s.nullifiers.length },
+      { what: "shielded: group roots", bytes: s.roots.length },
+      { what: "shielded: masks", bytes: masks(s.masks) },
+      { what: "shielded: group records read", bytes: [...s.groups.values()].reduce((n, g) => n + g.record.length, 0) },
+    ];
+    const d = this.dust;
+    if (d !== undefined) {
+      out.push(
+        { what: "dust: first-coins map", bytes: d.map.length },
+        { what: "dust: spend entries", bytes: d.spends.prefixes.byteLength + d.spends.declaredTimes.byteLength + d.spends.positions.byteLength + d.spends.fees.length * 16 },
+        { what: "dust: group roots of both trees", bytes: d.roots.length + d.generationRoots.length },
+        { what: "dust: masks", bytes: masks(d.masks) },
+      );
+    }
+    return out;
   }
 
   /**

@@ -11,6 +11,8 @@ import { type ScanMeasurement, type SyncReport, Wallet, type WalletOptions, type
 
 export type Request =
   | { readonly method: "open"; readonly server: string; readonly secret: string; readonly options: WalletOptions; readonly persist: boolean; readonly scanner?: "auto" | "cpu" | "webgpu" }
+  /** Moves the open wallet to another server or other options, with the keys it holds: no mnemonic is typed again. */
+  | { readonly method: "configure"; readonly server: string; readonly options: WalletOptions; readonly persist: boolean; readonly scanner?: "auto" | "cpu" | "webgpu" }
   /** The ports of the page's scan workers, sent once before the first `open`. */
   | { readonly method: "scan-ports"; readonly ports: readonly MessagePort[] }
   | { readonly method: "sync" }
@@ -61,6 +63,17 @@ async function handle(request: Request): Promise<State | undefined> {
       persisted = request.persist;
       scannerChoice = scanner;
       wallet = await Wallet.open(platform, request.server, request.secret, request.options);
+      return state();
+    }
+    case "configure": {
+      if (wallet === undefined) throw new Error("no wallet is open");
+      const scanner = request.scanner ?? "auto";
+      const keys = wallet.keys;
+      wallet.stopFollowing();
+      if (platform === undefined || persisted !== request.persist || scannerChoice !== scanner) platform = await browserPlatform({ persist: request.persist, scanPorts, scanner });
+      persisted = request.persist;
+      scannerChoice = scanner;
+      wallet = await Wallet.withKeys(platform, request.server, keys, request.options);
       return state();
     }
     case "sync":

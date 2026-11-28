@@ -1,12 +1,23 @@
 /**
- * The page: a Wallet tab (add a key, the balances, the coins, the Dust, the addresses, the last sync) and a Details
- * tab (every phase of every sync with its requests, calls, bytes and time, and the requests the server received).
- * The wallet itself runs in a Web Worker (`../worker.ts`); the page holds no key.
+ * The page, in three tabs:
+ *
+ * - **Wallet**: at first only a mnemonic to open, or a new wallet; then the Dust total, one row a shielded token (its
+ *   coins on a click), and the wallet's addresses.
+ * - **Details**: the last sync phase by phase (requests, PIR calls, bytes, time), every request the server received,
+ *   the tables' and the held data's sizes, a measurement of the scan, the ledger parameters, the earlier syncs.
+ * - **Config**: the server, the network and its genesis, the start date, the padding of the calls, the scan, what is
+ *   kept in the browser, the following of new heights.
+ *
+ * The wallet itself runs in a Web Worker (`../worker.ts`). The page holds no key: a mnemonic typed here goes to the
+ * worker and its field is emptied; a new wallet's words are shown once, until dismissed.
  */
+
+import { generateMnemonic } from "@scure/bip39";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 import type { PhaseCost } from "../net/meter.js";
 import type { Padding } from "../pir/reader.js";
-import type { ChainView, CoinView, SyncReport } from "../wallet.js";
+import type { ChainView, CoinView, SyncReport, WalletOptions } from "../wallet.js";
 import type { Reply, Request, State } from "../worker.js";
 
 /** The shielded test tokens of Preprod the page names; any other token type is shown by its first bytes, in base units. */
@@ -15,22 +26,80 @@ const TOKENS: Record<string, { symbol: string; decimals: number }> = {
   a5c902be8fff1a0c3f10a926b24c3eaa8a93215535915b5af47d2c6a59febab5: { symbol: "twUSDC", decimals: 6 },
   ccfdc19774aea0e419bc53a6e65e0d13792e858dde64c7383ca4586aebb96975: { symbol: "pssUSD", decimals: 6 },
 };
-const PREPROD_GENESIS = "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b";
+
+/** The networks the page knows: the address prefix, and the genesis a manifest must name (empty: the server's is taken). */
+const NETWORKS: Record<string, { label: string; genesis: string }> = {
+  preprod: { label: "Preprod", genesis: "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b" },
+  preview: { label: "Preview", genesis: "" },
+  mainnet: { label: "Mainnet", genesis: "" },
+  undeployed: { label: "Undeployed (local)", genesis: "" },
+};
+
+type ScannerChoice = "auto" | "cpu" | "webgpu";
+
+/** What the Config tab holds. Nothing of it is secret; it is kept in the browser's local storage. */
+interface Config {
+  server: string;
+  network: string;
+  genesis: string;
+  startDate: string;
+  padding: Padding;
+  scanner: ScannerChoice;
+  persist: boolean;
+  follow: boolean;
+  every: number;
+}
+
+const CONFIG_KEY = "umbra-wallet-config";
+const defaultConfig = (): Config => ({
+  server: `${location.origin}/umbra`,
+  network: "preprod",
+  genesis: NETWORKS.preprod!.genesis,
+  startDate: "",
+  padding: "pow2",
+  scanner: "auto",
+  persist: true,
+  follow: false,
+  every: 10,
+});
+
+function loadConfig(): Config {
+  try {
+    const stored = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? "{}") as Partial<Config>;
+    return { ...defaultConfig(), ...stored };
+  } catch {
+    return defaultConfig();
+  }
+}
+
+function saveConfig(): void {
+  try {
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(ui.config));
+  } catch {
+    // A browser that refuses local storage keeps the configuration for this session only.
+  }
+}
 
 const worker = new Worker(new URL("../worker.ts", import.meta.url), { type: "module" });
-/** When the last sync ended, for the sync made on coming back to the page. */
-let lastSync = 0;
 let nextId = 1;
 const waiting = new Map<number, { resolve: (state: State | undefined) => void; reject: (error: Error) => void }>();
+/** When the last sync ended, for the sync made on coming back to the page. */
+let lastSync = 0;
+
+type Tab = "wallet" | "details" | "config";
 
 const ui = {
-  tab: "wallet" as "wallet" | "details",
+  tab: "wallet" as Tab,
   state: undefined as State | undefined,
-  busy: "" as string,
+  busy: "",
   phases: [] as readonly PhaseCost[],
-  error: "" as string,
-  following: false,
-  form: { server: `${location.origin}/umbra`, startDate: "", persist: true, genesis: PREPROD_GENESIS, every: "10", scanner: "auto" as "auto" | "cpu" | "webgpu", padding: "pow2" as Padding },
+  error: "",
+  config: loadConfig(),
+  /** The rows of the Wallet tab that are open: `dust`, or a token type. */
+  open: new Set<string>(),
+  /** A new wallet's words, shown until dismissed. */
+  newWords: "",
+  notice: "",
 };
 
 let workerReady: () => void = () => undefined;
@@ -78,11 +147,11 @@ async function call(request: Request, transfer: Transferable[] = []): Promise<St
   void call({ method: "scan-ports", ports }, ports);
 }
 
-async function run(what: string, request: Request): Promise<void> {
+async function run(what: string, request: Request): Promise<boolean> {
   ui.busy = what;
   ui.error = "";
   ui.phases = [];
-  render();
+  render(true);
   try {
     const state = await call(request);
     ui.state = state;
@@ -93,12 +162,34 @@ async function run(what: string, request: Request): Promise<void> {
     ui.error = (error as Error).message;
   } finally {
     ui.busy = "";
-    render();
+    render(true);
   }
+  return ui.error === "";
 }
 
-const esc = (text: unknown): string =>
-  String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+/** The wallet's options as the Config tab holds them. */
+function walletOptions(config: Config): WalletOptions {
+  return {
+    network: config.network,
+    ...(config.genesis.trim() === "" ? {} : { expectedGenesis: config.genesis.trim() }),
+    ...(config.startDate === "" ? {} : { startDate: Math.floor(Date.parse(`${config.startDate}T00:00:00Z`) / 1000) }),
+    padding: config.padding,
+    maxCalls: 4,
+  };
+}
+
+async function openWallet(secret: string): Promise<void> {
+  const c = ui.config;
+  const opened = await run("Deriving the keys…", { method: "open", server: c.server.trim(), secret, persist: c.persist, scanner: c.scanner, options: walletOptions(c) });
+  if (!opened || ui.state === undefined) return;
+  await run("Syncing…", { method: "sync" });
+  if (c.follow) await run("", { method: "follow", everyHeights: c.every });
+}
+
+// ── formatting ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+const esc = (text: unknown): string => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const int = (n: number): string => n.toLocaleString("en-US");
 
 function units(value: string, decimals: number): string {
   if (decimals === 0) return BigInt(value).toLocaleString("en-US");
@@ -111,255 +202,493 @@ function units(value: string, decimals: number): string {
 const tokenOf = (type: string): { symbol: string; decimals: number } => TOKENS[type] ?? { symbol: `${type.slice(0, 8)}…`, decimals: 0 };
 const bytes = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} kB` : `${n} B`);
 const ms = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(2)} s` : `${n.toFixed(0)} ms`);
+const plural = (n: number, one: string, many = `${one}s`): string => `${int(n)} ${n === 1 ? one : many}`;
 
-function phasesTable(phases: readonly PhaseCost[], totals?: SyncReport["totals"]): string {
-  const row = (name: string, p: Omit<PhaseCost, "phase" | "note">, note: string, cls = ""): string =>
-    `<tr class="${cls}"><td>${esc(name)}</td><td class="num">${p.requests}</td><td class="num">${p.calls}</td><td class="num">${bytes(p.bytesUp)}</td>` +
-    `<td class="num">${bytes(p.bytesDown)}</td><td class="num">${ms(p.ms)}</td><td class="num">${ms(p.networkMs)}</td><td class="note small dim">${esc(note)}</td></tr>`;
-  return (
-    `<table><thead><tr><th>Phase</th><th class="num">Requests</th><th class="num">PIR calls</th><th class="num">Up</th><th class="num">Down</th>` +
-    `<th class="num">Time</th><th class="num">of it network</th><th>What it did</th></tr></thead><tbody>` +
-    phases.map((p) => row(p.phase, p, p.note ?? "")).join("") +
-    (totals === undefined ? "" : row("Total", totals, "", "total")) +
-    `</tbody></table>`
-  );
+/** A table whose rows become cards on a narrow screen: each cell carries its column's name. */
+function table(headers: readonly (readonly [string, boolean?])[], rows: readonly (readonly string[])[], rowClasses: readonly string[] = []): string {
+  const head = headers.map(([h, num]) => `<th${num ? ' class="num"' : ""}>${esc(h)}</th>`).join("");
+  const body = rows
+    .map(
+      (cells, r) =>
+        `<tr class="${rowClasses[r] ?? ""}">${cells
+          // A cell that says nothing (0, 0 B, 0 ms) is left out of a row's card on a narrow screen.
+          .map((cell, i) => `<td class="${headers[i]?.[1] ? "num" : ""}${i > 0 && /^0( B| ms)?$/.test(cell) ? " zero" : ""}" data-label="${esc(headers[i]?.[0] ?? "")}">${cell}</td>`)
+          .join("")}</tr>`,
+    )
+    .join("");
+  return `<div class="table-wrap"><table class="stack"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
-function addKeyCard(): string {
-  const f = ui.form;
-  return `<section class="card">
-    <h2>No wallet open</h2>
-    <p class="dim small">Add your key and the page finds your shielded coins and your Dust. It downloads the same public files as every other wallet,
-    scans them here, and reads its own records by private information retrieval: the server sees which tables are read and when, never which records.
-    The mnemonic stays in this tab's memory and is never stored or sent.</p>
-    <label for="server">Server (base URL)</label>
-    <input id="server" value="${esc(f.server)}" spellcheck="false" />
-    <label for="secret">Mnemonic (12 to 24 words), or a 32-byte Zswap seed in hex</label>
-    <textarea id="secret" class="secret" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-    <div class="grid2">
-      <div><label for="start">Wallet's start date (optional; empty reads every file from its start)</label><input id="start" type="date" value="${esc(f.startDate)}" /></div>
-      <div><label for="genesis">Genesis expected (Preprod's by default; empty takes the server's)</label><input id="genesis" class="mono" value="${esc(f.genesis)}" spellcheck="false" /></div>
+function phasesTable(phases: readonly PhaseCost[], totals?: SyncReport["totals"]): string {
+  const row = (name: string, p: Omit<PhaseCost, "phase" | "note">, note: string): string[] => [
+    esc(name),
+    String(p.requests),
+    String(p.calls),
+    bytes(p.bytesUp),
+    bytes(p.bytesDown),
+    ms(p.ms),
+    ms(p.networkMs),
+    `<span class="small dim">${esc(note)}</span>`,
+  ];
+  const rows = phases.map((p) => row(p.phase, p, p.note ?? ""));
+  const classes = phases.map(() => "");
+  if (totals !== undefined) {
+    rows.push(row("Total", totals, ""));
+    classes.push("total");
+  }
+  return table([["Phase"], ["Requests", true], ["PIR calls", true], ["Up", true], ["Down", true], ["Time", true], ["Network", true], ["What it did"]], rows, classes);
+}
+
+// ── the Wallet tab ───────────────────────────────────────────────────────────────────────────────────────────────
+
+function welcome(): string {
+  const c = ui.config;
+  return `<section class="card narrow">
+    <h2>Open your wallet</h2>
+    <p class="dim small">Type your wallet's words. The page finds your shielded tokens and your Dust without telling the server which records are yours. The words stay in this tab's memory: they are never stored or sent.</p>
+    <label for="secret">Mnemonic (12 to 24 words)</label>
+    <textarea id="secret" class="secret" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" ${ui.busy ? "disabled" : ""}></textarea>
+    <div class="actions">
+      <button class="primary" type="button" data-action="open" ${ui.busy ? "disabled" : ""}>Open wallet</button>
+      <button type="button" data-action="new" ${ui.busy ? "disabled" : ""}>New wallet</button>
     </div>
-    <label for="scanner">Scan of the commitments file</label>
-    <select id="scanner"><option value="auto" ${f.scanner === "auto" ? "selected" : ""}>WebGPU where the browser has it, the CPU's threads otherwise</option>
-      <option value="webgpu" ${f.scanner === "webgpu" ? "selected" : ""}>WebGPU only</option><option value="cpu" ${f.scanner === "cpu" ? "selected" : ""}>The CPU's threads only</option></select>
-    <label for="padding">Padding of the PIR calls: the requests sent to a table of which the wallet reads n rows</label>
-    <select id="padding">
-      ${(
-        [
-          ["full", "Full: always 32. The server learns nothing from sizes"],
-          ["pad8", "8 when n is 8 or fewer, 32 otherwise. The server learns only whether n is 8 or fewer"],
-          ["pad4", "4, 16 or 32. The server learns only which of the three"],
-          ["pow2", "The next power of two, at least 1. The server learns n to within a power of two, and cannot tell 0 from 1"],
-          ["none", "No padding, and no call with nothing to read. The server learns the exact counts and which tables had nothing"],
-        ] as const
-      )
-        .map(([value, text]) => `<option value="${value}" ${f.padding === value ? "selected" : ""}>${esc(text)}</option>`)
-        .join("")}
-    </select>
-    <label class="row"><input id="persist" type="checkbox" style="width:auto" ${f.persist ? "checked" : ""} /> Keep what is synced in this browser (never the key), so the next sync reads only what is new</label>
-    <div class="row" style="margin-top:12px"><button id="add" class="primary" type="button" ${ui.busy ? "disabled" : ""}>Add key and sync</button>
-    <span class="dim small">${esc(ui.busy)}</span></div>
+    <p class="dim small">No wallet yet? <strong>New wallet</strong> makes 24 random words here and shows them once.</p>
+    ${ui.busy ? `<p class="small">${esc(ui.busy)}</p>` : ""}
     ${ui.error ? `<p class="bad">${esc(ui.error)}</p>` : ""}
+    <p class="dim small">Server ${esc(c.server)} on ${esc(NETWORKS[c.network]?.label ?? c.network)}. Change it in <a href="#" data-action="tab" data-tab="config">Config</a>.</p>
   </section>`;
 }
 
-function coinRow(c: CoinView): string {
-  const t = tokenOf(c.type);
-  const where = c.spent ? (c.spentHeight === undefined ? "spent" : `spent at ${c.spentHeight.toLocaleString("en-US")}, tx ${c.spentTransaction}`) : "unspent";
-  const path = c.spent ? "" : c.pathHeight === undefined ? "group not read yet" : `to the root of ${c.pathHeight.toLocaleString("en-US")}${c.groupReadFull ? " (group full: no call again)" : " (group still filling)"}`;
-  return `<tr class="${c.spent ? "spent" : ""}"><td class="num">${c.position.toLocaleString("en-US")}</td><td class="amount num">${units(c.value, t.decimals)}</td><td>${esc(t.symbol)}</td>
-    <td>${where}</td><td class="small">${esc(path)}</td><td class="mono">${esc(c.commitment.slice(0, 16))}…</td></tr>`;
+function coinRows(coins: readonly CoinView[], decimals: number): string {
+  return table(
+    [["Position", true], ["Amount", true], ["State"], ["Path"], ["Commitment"]],
+    coins.map((c) => [
+      int(c.position),
+      `<span class="amount">${units(c.value, decimals)}</span>`,
+      c.spent ? (c.spentHeight === undefined ? "spent" : `spent at ${int(c.spentHeight)}`) : "unspent",
+      c.spent ? "–" : c.pathHeight === undefined ? "group not read yet" : `to the root of ${int(c.pathHeight)}${c.groupReadFull ? "" : " (group still filling)"}`,
+      `<span class="mono">${esc(c.commitment.slice(0, 16))}…</span>`,
+    ]),
+    coins.map((c) => (c.spent ? "spent" : "")),
+  );
 }
 
-function chainRow(c: ChainView): string {
-  return `<tr><td class="num">${c.index.toLocaleString("en-US")}</td><td class="num">${units(c.nightValue, 6)}</td><td>${c.nightSpentTime === null ? "unspent" : `spent ${new Date(Number(c.nightSpentTime) * 1000).toISOString().slice(0, 19)}Z`}</td>
-    <td class="num">${c.firstPosition.toLocaleString("en-US")}</td><td class="num">${c.position.toLocaleString("en-US")}</td><td class="num">${c.steps}</td><td>${esc(c.status)}</td>
-    <td class="num">${units(c.value, 15)}</td><td class="small">${c.commitmentPathHeight ?? "–"} / ${c.generationPathHeight ?? "–"}</td></tr>`;
+function chainRows(chains: readonly ChainView[]): string {
+  return table(
+    [["First coin", true], ["Night", true], ["Night state"], ["Coin now at", true], ["Fees paid", true], ["Check"], ["Worth, DUST", true]],
+    chains.map((c) => [
+      int(c.index),
+      units(c.nightValue, 6),
+      c.nightSpentTime === null ? "unspent" : `spent ${new Date(Number(c.nightSpentTime) * 1000).toISOString().slice(0, 10)}`,
+      int(c.position),
+      String(c.steps),
+      esc(c.status),
+      units(c.value, 15),
+    ]),
+  );
+}
+
+function syncStrip(s: State): string {
+  const v = s.view;
+  // The last sync proper: a read of where coins were spent is a report too, and not a sync.
+  const last = s.reports.findLast((r) => r.shielded !== undefined);
+  const running = ui.busy !== "";
+  const phase = ui.phases.at(-1);
+  const status = running
+    ? `${esc(ui.busy)}${phase === undefined ? "" : ` <span class="dim">${esc(phase.phase)}${phase.note ? ` · ${esc(phase.note.slice(0, 60))}` : ""}</span>`}`
+    : v.shielded.height === null
+      ? "Not synced yet"
+      : `Synced to height ${int(v.shielded.height)}${last === undefined ? "" : ` <span class="dim">· last sync ${ms(last.totals.ms)}, ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down</span>`}`;
+  const follow = v.following;
+  return `<section class="card strip">
+    <div class="strip-text"><div>${status}</div>
+      ${follow === null ? "" : `<div class="small ${follow.connected ? "good" : "dim"}">Following new heights: ${follow.connected ? `connected, files at ${follow.shieldedHeight === null ? "–" : int(follow.shieldedHeight)}` : "not connected"}</div>`}
+      ${ui.error ? `<div class="bad small">${esc(ui.error)}</div>` : ""}
+      ${ui.notice ? `<div class="good small">${esc(ui.notice)}</div>` : ""}
+    </div>
+    <div class="actions"><button class="primary" type="button" data-action="sync" ${running ? "disabled" : ""}>Sync now</button>
+    <button type="button" data-action="tab" data-tab="details">Details</button></div>
+  </section>`;
 }
 
 function walletTab(): string {
   const s = ui.state;
-  if (s === undefined) return addKeyCard();
+  if (s === undefined) return welcome();
   const v = s.view;
-  const last = s.reports.at(-1);
-  const balances = v.shielded.balances.length === 0
-    ? `<div><div class="big">0</div><div class="dim small">No unspent coins${v.shielded.height === null ? " yet" : ""}.</div></div>`
-    : v.shielded.balances
-        .map((b) => {
-          const t = tokenOf(b.type);
-          const n = v.shielded.coins.filter((c) => !c.spent && c.type === b.type).length;
-          return `<div><div class="big">${units(b.value, t.decimals)} <span class="small">${esc(t.symbol)}</span></div><div class="dim small">${n} coin${n === 1 ? "" : "s"}</div></div>`;
-        })
-        .join("");
-  const running = ui.busy !== "";
-  const live = running && ui.phases.length > 0 ? ui.phases : (last?.phases ?? []);
-  const follow = v.following;
-  return `
+  const pending = v.shielded.pending + (v.dust?.pending ?? 0);
+
+  const words =
+    ui.newWords === ""
+      ? ""
+      : `<section class="card warn">
+        <h2>Your new wallet's 24 words</h2>
+        <p class="small">Write them down now. They are kept nowhere: without them this wallet cannot be opened again.</p>
+        <div class="words mono">${esc(ui.newWords)}</div>
+        <div class="actions"><button type="button" data-action="copy" data-copy="${esc(ui.newWords)}">Copy</button>
+        <button class="primary" type="button" data-action="hide-words">I saved them</button></div>
+      </section>`;
+
+  const dust =
+    v.dust === null
+      ? ""
+      : `<section class="card">
+        <button class="row-button" type="button" data-action="toggle" data-key="dust" aria-expanded="${ui.open.has("dust")}">
+          <span class="row-main"><span class="label">Dust</span><span class="big">${units(v.dust.balance, 15)} <span class="unit">DUST</span></span></span>
+          <span class="row-side small dim">${plural(v.dust.chains.length, "chain")}<span class="chevron">${ui.open.has("dust") ? "▾" : "▸"}</span></span>
+        </button>
+        ${
+          ui.open.has("dust")
+            ? `<div class="detail">${v.dust.chains.length === 0 ? `<p class="dim small">No Dust chain found. Dust comes from Night registered for it.</p>` : chainRows(v.dust.chains)}
+          <p class="dim small">Valued at ${esc(v.dust.at.slice(11, 19))} UTC; synced to height ${v.dust.height === null ? "–" : int(v.dust.height)}, era from ${v.dust.eraFirstHeight === null ? "–" : int(v.dust.eraFirstHeight)}.</p></div>`
+            : ""
+        }
+      </section>`;
+
+  // One row a token: its unspent balance, and its coins on a click.
+  const types = [...new Set(v.shielded.coins.map((c) => c.type))];
+  const unreadSpends = v.shielded.coins.some((c) => c.spent && c.spentHeight === undefined);
+  const tokens = types
+    .map((type) => {
+      const t = tokenOf(type);
+      const coins = v.shielded.coins.filter((c) => c.type === type);
+      const unspent = coins.filter((c) => !c.spent);
+      const balance = unspent.reduce((sum, c) => sum + BigInt(c.value), 0n).toString();
+      const open = ui.open.has(type);
+      return `<div class="token">
+        <button class="row-button" type="button" data-action="toggle" data-key="${esc(type)}" aria-expanded="${open}">
+          <span class="row-main"><span class="symbol">${esc(t.symbol)}</span><span class="amount-big">${units(balance, t.decimals)}</span></span>
+          <span class="row-side small dim">${plural(unspent.length, "coin")}${coins.length > unspent.length ? `, ${int(coins.length - unspent.length)} spent` : ""}<span class="chevron">${open ? "▾" : "▸"}</span></span>
+        </button>
+        ${open ? `<div class="detail">${coinRows(coins, t.decimals)}<p class="dim small mono break">Token type ${esc(type)}</p></div>` : ""}
+      </div>`;
+    })
+    .join("");
+
+  return `${words}${syncStrip(s)}${dust}
   <section class="card">
-    <div class="row" style="justify-content:space-between">
-      <div><h2>Shielded balance</h2><div class="balances">${balances}</div></div>
-      ${v.dust === null ? "" : `<div><h2>Dust</h2><div class="big">${units(v.dust.balance, 15)} <span class="small">DUST</span></div><div class="dim small">${v.dust.chains.length} chain${v.dust.chains.length === 1 ? "" : "s"}, valued at ${esc(v.dust.at.slice(11, 19))} UTC</div></div>`}
-    </div>
-    <p class="small dim">Shielded synced to height ${v.shielded.height?.toLocaleString("en-US") ?? "–"} (${esc(v.shielded.blockTime ?? "–")})${
-      v.dust === null ? "" : `; Dust to height ${v.dust.height?.toLocaleString("en-US") ?? "–"}, era from ${v.dust.eraFirstHeight?.toLocaleString("en-US") ?? "–"}`
-    }. ${v.shielded.pending + (v.dust?.pending ?? 0)} candidate${v.shielded.pending + (v.dust?.pending ?? 0) === 1 ? "" : "s"} waiting for the next sync's call.</p>
-    <div class="row">
-      <button id="sync" class="primary" type="button" ${running ? "disabled" : ""}>Sync now</button>
-      <button id="history" type="button" ${running || !v.shielded.coins.some((c) => c.spent && c.spentHeight === undefined) ? "disabled" : ""} title="Reads the nullifier table: shows the server that this wallet holds a spent coin">Read where coins were spent</button>
-      <button id="follow" type="button" ${running ? "disabled" : ""}>${ui.following ? "Stop following" : "Follow new heights"}</button>
-      <label class="row small" style="margin:0">sync every <input id="every" value="${esc(ui.form.every)}" style="width:52px" /> heights</label>
-      <button id="remove" class="danger" type="button" ${running ? "disabled" : ""}>Remove key</button>
-      <button id="forget" class="danger" type="button" ${running ? "disabled" : ""}>Forget synced data</button>
-      <span class="dim small">${esc(ui.busy)}</span>
-    </div>
-    ${follow === null ? "" : `<p class="small ${follow.connected ? "good" : "dim"}">Topics ${follow.connected ? "connected" : "not connected"}: files at shielded ${follow.shieldedHeight ?? "–"}, Dust ${follow.dustHeight ?? "–"}; ${follow.frames} frames, ${follow.gaps} gaps.</p>`}
-    ${ui.error ? `<p class="bad">${esc(ui.error)}</p>` : ""}
+    <h2>Shielded tokens</h2>
+    ${types.length === 0 ? `<p class="dim small">No shielded coin found${v.shielded.height === null ? " yet" : ""}.</p>` : `<div class="tokens">${tokens}</div>`}
+    ${pending > 0 ? `<p class="dim small">${plural(pending, "candidate")} waiting for the next sync's call.</p>` : ""}
+    ${unreadSpends ? `<div class="actions"><button type="button" data-action="history" ${ui.busy ? "disabled" : ""} title="Reads the nullifier table: it shows the server that this wallet holds a spent coin">Read where coins were spent</button></div>` : ""}
   </section>
-  <section class="card">
-    <h2>${running ? "Syncing…" : last === undefined ? "Not synced" : `Last sync: ${esc(last.kind)}, ${ms(last.totals.ms)}`}</h2>
-    ${live.length === 0 ? `<p class="dim small">Nothing yet.</p>` : phasesTable(live, running ? undefined : last?.totals)}
-  </section>
-  <section class="card">
-    <h2>Coins</h2>
-    ${v.shielded.coins.length === 0 ? `<p class="dim small">None found.</p>` : `<table><thead><tr><th class="num">Position</th><th class="num">Amount</th><th>Token</th><th>State</th><th>Path</th><th>Commitment</th></tr></thead><tbody>${v.shielded.coins.map(coinRow).join("")}</tbody></table>`}
-  </section>
-  ${v.dust === null ? "" : `<section class="card">
-    <h2>Dust chains</h2>
-    ${v.dust.chains.length === 0 ? `<p class="dim small">None found.</p>` : `<table><thead><tr><th class="num">First coin</th><th class="num">Night</th><th>Night</th><th class="num">First position</th><th class="num">Now at</th><th class="num">Spends</th><th>Check</th><th class="num">Worth, DUST</th><th>Paths (commitment / generation)</th></tr></thead><tbody>${v.dust.chains.map(chainRow).join("")}</tbody></table>`}
-  </section>`}
-  <section class="card">
-    <h2>Addresses</h2>
-    <label>Shielded</label><div class="row"><div class="mono break" style="flex:1">${esc(v.addresses.shielded)}</div><button type="button" class="copy" data-copy="${esc(v.addresses.shielded)}">Copy</button></div>
-    ${v.addresses.dust === null ? "" : `<label>Dust</label><div class="row"><div class="mono break" style="flex:1">${esc(v.addresses.dust)}</div><button type="button" class="copy" data-copy="${esc(v.addresses.dust)}">Copy</button></div>`}
-    <p class="small dim">Server ${esc(v.server)}; genesis ${esc(v.genesis ?? "–")}; scan on ${esc(s.scanner)}.</p>
-  </section>
-  ${last === undefined ? "" : `<section class="card"><h2>What the server received</h2>
-    <p class="small">${last.totals.requests} requests in the last sync: ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down, of which ${last.totals.calls} PIR call${last.totals.calls === 1 ? "" : "s"}.</p>
-    <p class="small dim">The files and masks are the same for every wallet, read by ranges that follow from the manifests alone. Each call carries encrypted requests the server cannot read. The wallet's own are padded with dummies by the policy chosen when the key was added (${esc(ui.form.padding)}): the server sees how many requests each table got, never which rows.</p></section>`}`;
+  <section class="card addresses">
+    <h2>Your addresses</h2>
+    <label>Shielded</label>
+    <div class="address"><div class="mono break">${esc(v.addresses.shielded)}</div><button type="button" data-action="copy" data-copy="${esc(v.addresses.shielded)}">Copy</button></div>
+    ${v.addresses.dust === null ? "" : `<label>Dust</label><div class="address"><div class="mono break">${esc(v.addresses.dust)}</div><button type="button" data-action="copy" data-copy="${esc(v.addresses.dust)}">Copy</button></div>`}
+  </section>`;
+}
+
+// ── the Details tab ──────────────────────────────────────────────────────────────────────────────────────────────
+
+function reportSummary(r: SyncReport): string {
+  return (
+    `Scan on ${esc(r.scanner)}.` +
+    (r.shielded === undefined ? "" : ` Shielded height ${int(r.shielded.height)}: ${int(r.shielded.entries)} outputs, ${int(r.shielded.newEntries)} new; ${plural(r.shielded.settled, "coin")} settled.`) +
+    (r.dust === undefined
+      ? ""
+      : ` Dust height ${int(r.dust.height)}: ${int(r.dust.firstCoins)} first coins, ${int(r.dust.spends)} spends, ${int(r.dust.leaves)} leaves; ${plural(r.dust.newChains, "new chain")}, ${int(r.dust.moved)} moved.`)
+  );
+}
+
+function requestsTable(r: SyncReport): string {
+  return table(
+    [["Phase"], ["Request"], ["Status", true], ["Up", true], ["Down", true], ["Time", true]],
+    r.requests.map((q) => [`<span class="small">${esc(q.phase)}</span>`, `<span class="mono break">${esc(q.method)} /${esc(q.path)}</span>`, String(q.status), bytes(q.bytesUp), bytes(q.bytesDown), ms(q.ms)]),
+  );
 }
 
 function detailsTab(): string {
   const s = ui.state;
-  if (s === undefined || s.reports.length === 0) return `<section class="card"><p class="dim">No sync yet.</p></section>`;
-  const p = s.view.parameters;
-  return (
-    [...s.reports]
-      .reverse()
-      .map(
-        (r, i) => `<section class="card">
-      <h2>${esc(r.kind)} sync, ${esc(r.startedAt)}${r.error === undefined ? "" : ` <span class="bad">failed: ${esc(r.error)}</span>`}</h2>
-      <p class="small dim">Scan on ${esc(r.scanner)}.${r.shielded === undefined ? "" : ` Shielded height ${r.shielded.height}: ${r.shielded.entries.toLocaleString("en-US")} outputs, ${r.shielded.newEntries.toLocaleString("en-US")} new; ${r.shielded.settled} coins settled.`}${
-        r.dust === undefined ? "" : ` Dust height ${r.dust.height}: ${r.dust.firstCoins.toLocaleString("en-US")} first coins, ${r.dust.spends.toLocaleString("en-US")} spends, ${r.dust.leaves.toLocaleString("en-US")} leaves; ${r.dust.newChains} new chains, ${r.dust.moved} moved.`
-      }</p>
-      ${phasesTable(r.phases, r.totals)}
-      ${r.log.length === 0 ? "" : `<p class="small">${r.log.map(esc).join("<br>")}</p>`}
-      <details ${i === 0 ? "" : ""}><summary class="small">The ${r.requests.length} requests the server received</summary>
-      <table><thead><tr><th>Phase</th><th>Request</th><th class="num">Status</th><th class="num">Up</th><th class="num">Down</th><th class="num">Time</th></tr></thead><tbody>${r.requests
-        .map((q) => `<tr><td class="small">${esc(q.phase)}</td><td class="mono">${esc(q.method)} /${esc(q.path)}</td><td class="num">${q.status}</td><td class="num">${bytes(q.bytesUp)}</td><td class="num">${bytes(q.bytesDown)}</td><td class="num">${ms(q.ms)}</td></tr>`)
-        .join("")}</tbody></table></details>
-    </section>`,
-      )
-      .join("") +
-    `<section class="card"><h2>The scan on this device</h2>
-      <p class="small dim">Times the test of the commitments file held, repeated to 75,000, 250,000 and 1,000,000 entries, with this wallet's key. Nothing is sent. The CPU's threads are timed up to 100,000 entries.</p>
-      <div class="row"><button id="measure" type="button" ${ui.busy ? "disabled" : ""}>Measure the scan</button><span class="dim small">${esc(ui.busy)}</span></div>
-      ${s.scanMeasurements.length === 0 ? "" : `<table><thead><tr><th>Scanner</th><th class="num">Entries</th><th class="num">Time</th><th class="num">Per entry</th><th class="num">Matches</th></tr></thead><tbody>${s.scanMeasurements
-        .map((m) => `<tr><td>${esc(m.scanner)}</td><td class="num">${m.entries.toLocaleString("en-US")}</td><td class="num">${ms(m.ms)}</td><td class="num">${m.microsecondsPerEntry.toFixed(2)} µs</td><td class="num">${m.matches}</td></tr>`)
-        .join("")}</tbody></table>`}
-    </section>` +
-    (p === null
+  if (s === undefined) return `<section class="card"><p class="dim">Open a wallet first: the details of each sync show here.</p></section>`;
+  const v = s.view;
+  const running = ui.busy !== "";
+  const last = s.reports.at(-1);
+  const live = running && ui.phases.length > 0;
+  const p = v.parameters;
+
+  const lastCard = `<section class="card">
+    <h2>${live ? "Syncing…" : last === undefined ? "No sync yet" : `Last sync: ${esc(last.kind)}, ${ms(last.totals.ms)}`}${last?.error !== undefined && !live ? ` <span class="bad">failed: ${esc(last.error)}</span>` : ""}</h2>
+    ${last === undefined || live ? "" : `<p class="small dim">${esc(last.startedAt)}. ${reportSummary(last)}</p>`}
+    ${live ? phasesTable(ui.phases) : last === undefined ? "" : phasesTable(last.phases, last.totals)}
+    ${last === undefined || live || last.log.length === 0 ? "" : `<p class="small">${last.log.map(esc).join("<br>")}</p>`}
+    ${
+      last === undefined || live
+        ? ""
+        : `<details><summary>The ${plural(last.requests.length, "request")} the server received</summary>${requestsTable(last)}</details>
+      <p class="small dim">${plural(last.totals.requests, "request")}: ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down, of which ${plural(last.totals.calls, "PIR call")}. The files and masks are the same for every wallet, read by ranges that follow from the manifests alone. Each call carries encrypted requests the server cannot read, the wallet's own padded with dummies (${esc(v.padding)}): the server sees how many requests each table got, never which rows.</p>`
+    }
+  </section>`;
+
+  const sizes = `<section class="card">
+    <h2>Sizes</h2>
+    ${
+      v.tables.length === 0
+        ? `<p class="dim small">Known after the first sync.</p>`
+        : table(
+            [["Module"], ["Table"], ["Records", true], ["Rows × columns", true], ["One request", true], ["One answer", true], ["A full call, up", true]],
+            v.tables.map((t) => [
+              esc(t.module),
+              esc(t.name),
+              t.records === null ? "–" : int(t.records),
+              `${t.tables > 1 ? `${t.tables} × ` : ""}${int(t.rows)} × ${int(t.cols)}`,
+              bytes(t.requestBytes),
+              bytes(t.answerBytes),
+              bytes(t.requestBytes * Math.ceil(32 / t.tables) * t.tables),
+            ]),
+          )
+    }
+    <h3>Held in this ${ui.config.persist ? "browser" : "session"}</h3>
+    ${table([["What"], ["Size", true]], [...v.held.map((h) => [esc(h.what), bytes(h.bytes)]), ["Total", bytes(v.held.reduce((n, h) => n + h.bytes, 0))]], [...v.held.map(() => ""), "total"])}
+  </section>`;
+
+  const scan = `<section class="card">
+    <h2>The scan on this device</h2>
+    <p class="small dim">Times the test of the commitments file held, repeated to 75,000, 250,000 and 1,000,000 entries, with this wallet's key. Nothing is sent. The CPU's threads are timed up to 100,000 entries. Last scan: ${esc(s.scanner)}.</p>
+    <div class="actions"><button type="button" data-action="measure" ${running ? "disabled" : ""}>Measure the scan</button></div>
+    ${
+      s.scanMeasurements.length === 0
+        ? ""
+        : table(
+            [["Scanner"], ["Entries", true], ["Time", true], ["Per entry", true], ["Matches", true]],
+            s.scanMeasurements.map((m) => [esc(m.scanner), int(m.entries), ms(m.ms), `${m.microsecondsPerEntry.toFixed(2)} µs`, String(m.matches)]),
+          )
+    }
+  </section>`;
+
+  const parameters =
+    p === null
       ? ""
-      : `<section class="card"><h2>Ledger parameters of the last sync</h2><p class="small mono">height ${esc(p.height)}; shieldedRootTtl ${esc(p.shieldedRootTtl)} s; globalTtl ${esc(p.globalTtl)} s; dust ${esc(JSON.stringify(p.dust))}; feePrices ${esc(JSON.stringify(p.feePrices))}</p></section>`)
-  );
+      : `<section class="card"><h2>Ledger parameters of the last sync</h2>
+      ${table(
+        [["Parameter"], ["Value"]],
+        [
+          ["Height", esc(p.height)],
+          ["A shielded path's root stays accepted", `${esc(p.shieldedRootTtl)} s`],
+          ["globalTtl", `${esc(p.globalTtl)} s`],
+          ["Dust", `<span class="mono break">${esc(JSON.stringify(p.dust))}</span>`],
+          ["Fee prices", `<span class="mono break">${esc(JSON.stringify(p.feePrices))}</span>`],
+        ],
+      )}</section>`;
+
+  const earlier =
+    s.reports.length < 2
+      ? ""
+      : `<section class="card"><h2>Earlier syncs</h2>${[...s.reports]
+          .slice(0, -1)
+          .reverse()
+          .map(
+            (r) => `<details><summary>${esc(r.kind)}, ${esc(r.startedAt.slice(11, 19))} UTC: ${ms(r.totals.ms)}, ${plural(r.totals.calls, "call")}, ${bytes(r.totals.bytesUp)} up, ${bytes(r.totals.bytesDown)} down${r.error === undefined ? "" : ` <span class="bad">failed</span>`}</summary>
+          <p class="small dim">${reportSummary(r)}${r.error === undefined ? "" : ` <span class="bad">${esc(r.error)}</span>`}</p>${phasesTable(r.phases, r.totals)}</details>`,
+          )
+          .join("")}</section>`;
+
+  return lastCard + sizes + scan + parameters + earlier;
 }
 
-function render(): void {
+// ── the Config tab ───────────────────────────────────────────────────────────────────────────────────────────────
+
+const PADDING_TEXT: readonly (readonly [Padding, string])[] = [
+  ["full", "Always 32 requests. The server learns nothing from sizes"],
+  ["pad8", "8 when 8 or fewer rows are read, 32 otherwise"],
+  ["pad4", "4, 16 or 32"],
+  ["pow2", "The next power of two, at least 1. The server cannot tell 0 rows from 1"],
+  ["none", "No padding, and no call with nothing to read. The server learns the exact counts"],
+];
+
+function configTab(): string {
+  const c = ui.config;
+  const open = ui.state !== undefined;
+  const option = (value: string, text: string, chosen: string): string => `<option value="${esc(value)}" ${value === chosen ? "selected" : ""}>${esc(text)}</option>`;
+  return `<section class="card" id="config-form">
+    <h2>Server and network</h2>
+    <div class="fields">
+      <div class="field wide"><label for="c-server">Server (base URL)</label><input id="c-server" data-config="server" value="${esc(c.server)}" spellcheck="false" />
+        <p class="dim small">A page cannot call an UmbraDB server on another origin (the server sends no CORS headers): <span class="mono break">${esc(location.origin)}/umbra</span> is this page's own proxy to the server.</p></div>
+      <div class="field"><label for="c-network">Network</label><select id="c-network" data-config="network">${Object.entries(NETWORKS)
+        .map(([k, n]) => option(k, n.label, c.network))
+        .join("")}</select></div>
+      <div class="field wide"><label for="c-genesis">Genesis expected (empty takes the server's)</label><input id="c-genesis" class="mono" data-config="genesis" value="${esc(c.genesis)}" spellcheck="false" /></div>
+    </div>
+    <h2>Sync</h2>
+    <div class="fields">
+      <div class="field"><label for="c-start">Wallet's start date (empty reads every file from its start)</label><input id="c-start" type="date" data-config="startDate" value="${esc(c.startDate)}" /></div>
+      <div class="field"><label for="c-scanner">Scan of the commitments file</label><select id="c-scanner" data-config="scanner">
+        ${option("auto", "WebGPU, or the CPU's threads without it", c.scanner)}${option("webgpu", "WebGPU only", c.scanner)}${option("cpu", "The CPU's threads only", c.scanner)}</select></div>
+      <div class="field wide"><label for="c-padding">Padding of the PIR calls</label><select id="c-padding" data-config="padding">${PADDING_TEXT.map(([value, text]) => option(value, text, c.padding)).join("")}</select>
+        <p class="dim small">A call's requests to a table are the wallet's rows, then dummies up to this count. The server sees the count, never which rows. Fewer dummies upload less and show more of how many rows the wallet reads.</p></div>
+      <div class="field wide check"><label><input type="checkbox" data-config="persist" ${c.persist ? "checked" : ""} /> Keep what is synced in this browser (never the key), so the next sync reads only what is new</label></div>
+      <div class="field wide check"><label><input type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /> Follow new heights, with a sync every <input class="inline" type="number" min="1" max="1000" data-config="every" value="${c.every}" /> heights</label></div>
+    </div>
+    <div class="actions">
+      <button class="primary" type="button" data-action="apply" ${ui.busy ? "disabled" : ""}>${open ? "Save and sync" : "Save"}</button>
+      <button type="button" data-action="defaults" ${ui.busy ? "disabled" : ""}>Defaults</button>
+      <span class="small ${ui.error ? "bad" : "good"}">${esc(ui.busy || ui.error || ui.notice)}</span>
+    </div>
+  </section>
+  ${
+    open
+      ? `<section class="card">
+    <h2>This wallet</h2>
+    <p class="dim small">Wallet ${esc(ui.state!.view.walletId)} on ${esc(ui.state!.view.server)}; genesis <span class="mono break">${esc(ui.state!.view.genesis ?? "not read yet")}</span>.</p>
+    <div class="actions">
+      <button class="danger" type="button" data-action="remove" ${ui.busy ? "disabled" : ""}>Remove key</button>
+      <button class="danger" type="button" data-action="forget" ${ui.busy ? "disabled" : ""}>Forget synced data</button>
+    </div>
+    <p class="dim small"><strong>Remove key</strong> closes the wallet and forgets its keys; what was synced stays in this browser for the next time the words are typed. <strong>Forget synced data</strong> drops that too: the next sync reads everything again.</p>
+  </section>`
+      : ""
+  }`;
+}
+
+// ── rendering and actions ────────────────────────────────────────────────────────────────────────────────────────
+
+/** Draws the current tab. The Config tab's form is left as it is while it is on screen, unless `force` is set. */
+function render(force = false): void {
   const app = document.getElementById("app")!;
-  // The form's fields keep what was typed across renders.
-  const field = (id: string): HTMLInputElement | null => document.getElementById(id) as HTMLInputElement | null;
-  const secret = field("secret")?.value;
-  for (const [id, key] of [["server", "server"], ["start", "startDate"], ["genesis", "genesis"], ["every", "every"]] as const) {
-    const el = field(id);
-    if (el !== null) ui.form[key] = el.value;
-  }
-  const chosen = document.getElementById("scanner") as HTMLSelectElement | null;
-  if (chosen !== null) ui.form.scanner = chosen.value as "auto" | "cpu" | "webgpu";
-  const pad = document.getElementById("padding") as HTMLSelectElement | null;
-  if (pad !== null) ui.form.padding = pad.value as Padding;
-  const persist = field("persist");
-  if (persist !== null) ui.form.persist = persist.checked;
-  app.innerHTML = ui.tab === "wallet" ? walletTab() : detailsTab();
-  if (secret !== undefined && field("secret") !== null) field("secret")!.value = secret;
-  document.getElementById("tab-wallet")!.classList.toggle("active", ui.tab === "wallet");
-  document.getElementById("tab-details")!.classList.toggle("active", ui.tab === "details");
+  for (const tab of ["wallet", "details", "config"] as const) document.getElementById(`tab-${tab}`)!.classList.toggle("active", ui.tab === tab);
   document.title = ui.busy ? `${ui.busy} · wallet` : ui.error ? "error · wallet" : ui.state?.synced ? "synced · wallet" : "Umbra private sync wallet";
+  if (ui.tab === "config" && !force && document.getElementById("config-form") !== null) return;
+  // The words typed and an open list of requests survive a redraw.
+  const secret = (document.getElementById("secret") as HTMLTextAreaElement | null)?.value;
+  const openDetails = [...app.querySelectorAll("details")].map((d) => d.open);
+  const scroll = window.scrollY;
+  app.innerHTML = ui.tab === "wallet" ? walletTab() : ui.tab === "details" ? detailsTab() : configTab();
+  const field = document.getElementById("secret") as HTMLTextAreaElement | null;
+  if (secret !== undefined && field !== null) field.value = secret;
+  [...app.querySelectorAll("details")].forEach((d, i) => {
+    if (openDetails[i] === true) d.open = true;
+  });
+  window.scrollTo(0, scroll);
+}
 
-  document.getElementById("add")?.addEventListener("click", () => void addKey());
-  document.getElementById("sync")?.addEventListener("click", () => void run("Syncing…", { method: "sync" }));
-  document.getElementById("history")?.addEventListener("click", () => void run("Reading where coins were spent…", { method: "history" }));
-  document.getElementById("follow")?.addEventListener("click", () => {
-    ui.following = !ui.following;
-    const every = Math.max(1, Number(field("every")?.value ?? ui.form.every) || 10);
-    void run("", ui.following ? { method: "follow", everyHeights: every } : { method: "unfollow" });
-  });
-  document.getElementById("remove")?.addEventListener("click", () => {
-    ui.following = false;
-    void call({ method: "close" }).then(() => {
-      ui.state = undefined;
-      render();
-    });
-  });
-  document.getElementById("forget")?.addEventListener("click", () => void run("Forgetting…", { method: "forget" }));
-  document.getElementById("measure")?.addEventListener("click", () => void run("Measuring the scan…", { method: "measure-scan" }));
-  for (const button of document.querySelectorAll<HTMLButtonElement>("button.copy")) {
-    button.addEventListener("click", () => void navigator.clipboard?.writeText(button.dataset.copy ?? ""));
+function readConfigForm(): void {
+  for (const el of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-config]")) {
+    const key = el.dataset.config as keyof Config;
+    if (el instanceof HTMLInputElement && el.type === "checkbox") (ui.config[key] as boolean) = el.checked;
+    else if (key === "every") ui.config.every = Math.max(1, Math.round(Number(el.value)) || 10);
+    else (ui.config[key] as string) = el.value;
   }
 }
 
-async function addKey(): Promise<void> {
-  const field = (id: string): HTMLInputElement => document.getElementById(id) as HTMLInputElement;
-  const secret = field("secret").value;
-  const server = field("server").value.trim();
-  const startDate = field("start").value;
-  const genesis = field("genesis").value.trim();
-  const scanner = (document.getElementById("scanner") as HTMLSelectElement).value as "auto" | "cpu" | "webgpu";
-  const padding = (document.getElementById("padding") as HTMLSelectElement).value as Padding;
-  ui.form = { ...ui.form, server, startDate, genesis, persist: field("persist").checked, scanner, padding };
-  // The field is emptied as soon as the worker has the words.
-  field("secret").value = "";
-  await run("Deriving the keys…", {
-    method: "open",
-    server,
-    secret,
-    persist: ui.form.persist,
-    scanner,
-    options: {
-      ...(genesis === "" ? {} : { expectedGenesis: genesis }),
-      ...(startDate === "" ? {} : { startDate: Math.floor(Date.parse(`${startDate}T00:00:00Z`) / 1000) }),
-      padding,
-      maxCalls: 4,
-    },
-  });
-  if (ui.state !== undefined && ui.error === "") await run("Syncing…", { method: "sync" });
+async function applyConfig(): Promise<void> {
+  readConfigForm();
+  saveConfig();
+  ui.notice = "";
+  if (ui.state === undefined) {
+    ui.notice = "Saved.";
+    render(true);
+    return;
+  }
+  const c = ui.config;
+  const moved = await run("Applying the configuration…", { method: "configure", server: c.server.trim(), persist: c.persist, scanner: c.scanner, options: walletOptions(c) });
+  if (!moved) return;
+  if (!(await run("Syncing…", { method: "sync" }))) return;
+  await run("", c.follow ? { method: "follow", everyHeights: c.every } : { method: "unfollow" });
+  ui.notice = "Saved and synced.";
+  render(true);
 }
 
-document.getElementById("tab-wallet")!.addEventListener("click", () => {
-  ui.tab = "wallet";
-  render();
+async function act(action: string, target: HTMLElement): Promise<void> {
+  ui.notice = "";
+  switch (action) {
+    case "tab":
+      // What is typed in Config is kept when leaving the tab, and applied only by its Save button.
+      if (ui.tab === "config") readConfigForm();
+      ui.tab = target.dataset.tab as Tab;
+      render(true);
+      window.scrollTo(0, 0);
+      return;
+    case "open": {
+      const field = document.getElementById("secret") as HTMLTextAreaElement;
+      const secret = field.value;
+      // The field is emptied as soon as the worker is handed the words.
+      field.value = "";
+      if (secret.trim() === "") {
+        ui.error = "Type your wallet's words, or make a new wallet.";
+        render(true);
+        return;
+      }
+      await openWallet(secret);
+      return;
+    }
+    case "new": {
+      const words = generateMnemonic(wordlist, 256);
+      ui.newWords = words;
+      await openWallet(words);
+      if (ui.state === undefined) ui.newWords = "";
+      render(true);
+      return;
+    }
+    case "hide-words":
+      ui.newWords = "";
+      render(true);
+      return;
+    case "toggle": {
+      const key = target.dataset.key ?? "";
+      if (ui.open.has(key)) ui.open.delete(key);
+      else ui.open.add(key);
+      render(true);
+      return;
+    }
+    case "copy":
+      await navigator.clipboard?.writeText(target.dataset.copy ?? "");
+      target.textContent = "Copied";
+      return;
+    case "sync":
+      await run("Syncing…", { method: "sync" });
+      return;
+    case "history":
+      await run("Reading where coins were spent…", { method: "history" });
+      return;
+    case "measure":
+      await run("Measuring the scan…", { method: "measure-scan" });
+      return;
+    case "apply":
+      await applyConfig();
+      return;
+    case "defaults":
+      ui.config = defaultConfig();
+      saveConfig();
+      ui.notice = "Defaults restored; an open wallet takes them at Save and sync.";
+      render(true);
+      return;
+    case "remove":
+      await call({ method: "close" });
+      ui.state = undefined;
+      ui.newWords = "";
+      ui.open.clear();
+      ui.tab = "wallet";
+      render(true);
+      return;
+    case "forget":
+      if (await run("Forgetting…", { method: "forget" })) ui.notice = "Synced data dropped: the next sync reads everything again.";
+      render(true);
+      return;
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
+  if (target === null) return;
+  event.preventDefault();
+  void act(target.dataset.action ?? "", target);
 });
-document.getElementById("tab-details")!.addEventListener("click", () => {
-  ui.tab = "details";
-  render();
+
+// A network picked in Config brings its genesis with it.
+document.addEventListener("change", (event) => {
+  const el = event.target as HTMLElement;
+  if (el instanceof HTMLSelectElement && el.dataset.config === "network") {
+    const genesis = document.getElementById("c-genesis") as HTMLInputElement | null;
+    if (genesis !== null) genesis.value = NETWORKS[el.value]?.genesis ?? "";
+  }
 });
 
 // The Dust balance grows with time: the view is asked again while a wallet is open and idle.
 setInterval(() => {
   if (ui.state === undefined || ui.busy !== "" || document.hidden || ui.tab !== "wallet") return;
-  const active = document.activeElement?.tagName;
-  if (active === "INPUT" || active === "TEXTAREA") return;
   void call({ method: "view" }).then((state) => {
-    if (state !== undefined && ui.busy === "") {
+    if (state !== undefined && ui.busy === "" && ui.tab === "wallet") {
       ui.state = state;
       render();
     }
@@ -368,31 +697,32 @@ setInterval(() => {
 
 // Coming back to the page after a minute or more: a sync, as when the page is opened.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden || ui.state === undefined || ui.busy !== "" || ui.following) return;
+  if (document.hidden || ui.state === undefined || ui.busy !== "" || ui.state.view.following !== null) return;
   if (Date.now() - lastSync < 60_000) return;
   lastSync = Date.now();
   void run("Syncing…", { method: "sync" });
 });
 
-render();
+render(true);
 
 // For automated runs: the page's state, without any key (the worker never returns one).
 (window as unknown as { __wallet: unknown }).__wallet = {
   state: () => ui.state,
-  measureScan: async () => {
-    await run("Measuring the scan…", { method: "measure-scan" });
-    return ui.error === "" ? "ok" : ui.error;
-  },
   busy: () => ui.busy,
   error: () => ui.error,
   /** Opens a wallet from a secret handed in memory by a test and syncs it. */
-  open: async (server: string, secret: string, options: Record<string, unknown> = {}, persist = false, scanner: "auto" | "cpu" | "webgpu" = "auto") => {
-    await run("Deriving the keys…", { method: "open", server, secret, persist, scanner, options: { expectedGenesis: PREPROD_GENESIS, maxCalls: 4, ...options } });
-    if (ui.state !== undefined && ui.error === "") await run("Syncing…", { method: "sync" });
+  open: async (server: string, secret: string, options: Record<string, unknown> = {}, persist = false, scanner: ScannerChoice = "auto") => {
+    ui.config = { ...ui.config, server, persist, scanner, follow: false };
+    const opened = await run("Deriving the keys…", { method: "open", server, secret, persist, scanner, options: { ...walletOptions(ui.config), ...options } });
+    if (opened && ui.state !== undefined) await run("Syncing…", { method: "sync" });
     return ui.error === "" ? "ok" : ui.error;
   },
-  sync: async () => {
-    await run("Syncing…", { method: "sync" });
-    return ui.error === "" ? "ok" : ui.error;
+  sync: async () => ((await run("Syncing…", { method: "sync" })) ? "ok" : ui.error),
+  measureScan: async () => ((await run("Measuring the scan…", { method: "measure-scan" })) ? "ok" : ui.error),
+  /** Shows a tab and, when asked, opens every row of the Wallet tab: for a picture of the page. */
+  show: (tab: Tab, openRows = false) => {
+    ui.tab = tab;
+    ui.open = openRows && ui.state !== undefined ? new Set(["dust", ...ui.state.view.shielded.coins.map((c) => c.type)]) : new Set();
+    render(true);
   },
 };

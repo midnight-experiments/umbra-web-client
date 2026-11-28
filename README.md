@@ -22,13 +22,19 @@ UMBRA_SERVER=http://127.0.0.1:10570 npm run dev      # the page: http://127.0.0.
 
 - The page calls `/umbra/…` on its own origin, and the dev server forwards that to `UMBRA_SERVER` (HTTP and the
   topics' WebSocket). A page cannot call an UmbraDB server on another origin: the server sends no CORS headers.
-- On the page: the server (the proxy by default), the mnemonic (12 to 24 words) or a 32-byte Zswap seed in hex, an
-  optional start date, and **Add key and sync**. The mnemonic goes to the wallet's Web Worker in memory and is never
-  stored or sent; the field is emptied at once.
-- **Wallet** tab: the balance of each token, the Dust balance, the heights synced to, the last sync's phases, the
-  coins (spent ones struck through, with the height once read), the Dust chains, the addresses, what the server
-  received. **Details** tab: every sync's phases with requests, PIR calls, bytes and time, each request sent, a
-  measurement of the scan, and the ledger parameters of the last sync.
+- **Wallet** tab. At first it asks only for the mnemonic (12 to 24 words; a 32-byte Zswap seed in hex is taken too),
+  or makes a **New wallet**: 24 random words, shown once to write down. The words go to the wallet's Web Worker in
+  memory and are never stored or sent; the field is emptied at once. Then: the Dust total, one row a shielded token
+  with its unspent balance (a click opens its coins: position, amount, spent or not and where, the path), and the
+  wallet's addresses with a copy button. **Sync now** syncs again.
+- **Details** tab. The last sync phase by phase (requests, PIR calls, bytes up and down, time), every request the
+  server received, the sizes (each table's records and shape, one request and one answer, what the browser holds), a
+  measurement of the scan, the ledger parameters, and the earlier syncs.
+- **Config** tab. The server, the network and the genesis expected, the wallet's start date, the scan, the padding of
+  the calls, whether synced data is kept in the browser, and the following of new heights. It is kept in the
+  browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
+  typed again. **Remove key** and **Forget synced data** are here.
+- The layout follows the screen: on a phone the tabs fill the width and each table row becomes a card.
 
 ## What a sync does
 
@@ -198,7 +204,7 @@ Nothing here builds or proves a transaction, and the base repository does not ei
 
 | Path | What |
 |---|---|
-| `index.html`, `src/ui/` | The page: Wallet and Details tabs |
+| `index.html`, `src/ui/` | The page: Wallet, Details and Config tabs |
 | `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker: keys, both modules' sync, costs, the topics |
 | `src/sync/` | `shielded.ts`, `dust.ts`, the coin's decryption, the loops around a moving server |
 | `src/pir/` | The masks file and its setup identifier; a call to a name and the decoding of its rows |
