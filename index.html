@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#0A0A0A" />
+    <meta name="theme-color" content="#0000FE" />
     <title>Umbra private sync wallet</title>
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
   <body>
-    <header>
-      <div class="header-inner">
+    <div id="frame" class="app theme-blue">
+      <header>
         <div class="brand">
           <svg viewBox="0 0 343.02 343.02" role="img" aria-label="Midnight">
             <path d="m171.51,0C76.79,0,0,76.79,0,171.51s76.79,171.51,171.51,171.51,171.51-76.79,171.51-171.51S266.23,0,171.51,0Zm0,311.39c-77.13,0-139.88-62.75-139.88-139.88S94.37,31.62,171.51,31.62s139.88,62.75,139.88,139.88-62.75,139.88-139.88,139.88Z" />
@@ -27,9 +27,9 @@
           <button id="tab-details" class="tab" type="button" role="tab" data-action="tab" data-tab="details">Details</button>
           <button id="tab-config" class="tab" type="button" role="tab" data-action="tab" data-tab="config">Config</button>
         </nav>
-      </div>
-    </header>
-    <main id="app"></main>
+      </header>
+      <main id="app"></main>
+    </div>
     <script type="module" src="/src/ui/main.ts"></script>
   </body>
 </html>

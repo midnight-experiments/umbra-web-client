@@ -34,13 +34,19 @@ UMBRA_SERVER=http://127.0.0.1:10570 npm run dev      # the page: http://127.0.0.
   the calls, whether synced data is kept in the browser, and the following of new heights. It is kept in the
   browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
   typed again. **Remove key** and **Forget synced data** are here.
-- The layout follows the screen: on a phone the tabs fill the width and each table row becomes a card.
+- **One column with a phone's proportions**, on any screen: in a desktop's window the wallet stands as a framed app
+  (412 points wide) in the middle of the page; on a phone it fills the screen.
+- **Each tab has its colour**: the Wallet on the brand's blue, the Details on white, the Config on black. A tab change
+  is animated: the screen in view fades out to one side, the frame's colours cross over, and the next screen settles
+  in from the other side, in half a second (not at all for a reader who asked for reduced motion).
+- **Details shows its tables collapsed**: one line a phase with its ordinal and its time, one line a table with its
+  records; a tap opens a row's other figures.
 - The page is styled with the Midnight design system (`vendor/midnight-design-system/`): its colour, type, spacing
-  and effect tokens, and its components' looks (pill buttons with white as the primary, underline tabs, bordered
-  cards, accordion rows, badges, switches, fields, the logo mark) written as CSS in `src/ui/style.css`, since the
-  page has no React. It is dark by default, as the system is; **Appearance** in Config switches to the system's light
-  context. Outfit is served from the page's own origin (`@fontsource/outfit`) rather than from Google Fonts, so the
-  page asks no third party for anything.
+  and effect tokens, and its components' looks (pill buttons, underline tabs, bordered cards, accordion rows, badges,
+  switches, fields, the logo mark) written as CSS in `src/ui/style.css`, since the page has no React. The white and
+  black screens are the system's light and dark contexts; the blue one is set here from the system's blue, with white
+  on top of it. Outfit is served from the page's own origin (`@fontsource/outfit`) rather than from Google Fonts, so
+  the page asks no third party for anything.
 
 ## What a sync does
 

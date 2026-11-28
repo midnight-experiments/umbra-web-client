@@ -125,23 +125,42 @@ try {
     process.stdout.write(`written ${values.out}\n`);
   }
   if (values.screenshot !== undefined) {
-    // Pictures of the three tabs at a desktop's width and a phone's, the token rows open. The addresses' card is
-    // hidden first: nothing of the wallet's keys, public ones included, is in a picture.
+    // Pictures of the three tabs in a desktop's window and on a phone's screen. The addresses' card is hidden first:
+    // nothing of the wallet's keys, public ones included, is in a picture.
     mkdirSync(dirname(values.screenshot), { recursive: true });
     await page.addStyleTag({ content: ".addresses { display: none !important; }" });
     const stem = values.screenshot.replace(/\.png$/, "");
-    for (const [name, width, height] of [["desktop", 1200, 900], ["phone", 390, 844]] as const) {
+    type Show = { __wallet: { show(tab: string, open: boolean): void } };
+    for (const [name, width, height] of [["desktop", 1280, 960], ["phone", 390, 844]] as const) {
       await page.setViewport({ width, height, deviceScaleFactor: 2 });
-      for (const tab of ["wallet", "details", "config"] as const) {
-        await page.evaluate((t) => (window as unknown as { __wallet: { show(tab: string, open: boolean): void } }).__wallet.show(t, true), tab);
-        // The pointer is moved off the page's controls, and the layout given a moment, before the picture.
+      for (const [tab, open] of [["wallet", false], ["wallet", true], ["details", false], ["details", true], ["config", false]] as const) {
+        await page.evaluate((t, o) => (window as unknown as Show).__wallet.show(t, o), tab, open);
+        // The pointer is moved off the page's controls, and the colours given time to cross over, before the picture.
         await page.mouse.move(2, height - 2);
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        const file = `${stem}-${name}-${tab}.png` as `${string}.png`;
-        await page.screenshot({ path: file, fullPage: true });
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        const file = `${stem}-${name}-${tab}${open ? "-open" : ""}.png` as `${string}.png`;
+        await page.screenshot({ path: file });
         process.stdout.write(`written ${file}\n`);
       }
     }
+    // The tab change itself: the screen leaves, the colours cross over, the next screen settles, in under a second.
+    await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    // Given as text, so that nothing the script's own compiler adds to a function reaches the page.
+    const steps = (await page.evaluate(`(async () => {
+      const frame = document.getElementById("frame");
+      const app = document.getElementById("app");
+      const out = [];
+      let last = 0;
+      document.getElementById("tab-details").click();
+      for (const at of [0, 100, 250, 500, 900]) {
+        await new Promise((resolve) => setTimeout(resolve, at - last));
+        last = at;
+        out.push(at + " ms: " + (app.className || "settled") + " " + getComputedStyle(frame).backgroundColor);
+      }
+      return out;
+    })()`)) as string[];
+    process.stdout.write(`tab change, Wallet to Details: ${steps.join("; ")}\n`);
   }
 } catch (error) {
   failed = true;

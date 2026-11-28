@@ -53,8 +53,6 @@ interface Config {
   persist: boolean;
   follow: boolean;
   every: number;
-  /** The design system's context: dark, the brand's default, or its light one. */
-  theme: "dark" | "light";
 }
 
 const CONFIG_KEY = "umbra-wallet-config";
@@ -68,7 +66,6 @@ const defaultConfig = (): Config => ({
   persist: true,
   follow: false,
   every: 10,
-  theme: "dark",
 });
 
 function loadConfig(): Config {
@@ -95,6 +92,9 @@ const waiting = new Map<number, { resolve: (state: State | undefined) => void; r
 let lastSync = 0;
 
 type Tab = "wallet" | "details" | "config";
+const TABS: readonly Tab[] = ["wallet", "details", "config"];
+/** The browser's own bar takes the screen's colour on a phone. */
+const THEME_COLOR: Record<Tab, string> = { wallet: "#0000FE", details: "#FFFFFF", config: "#0A0A0A" };
 
 const ui = {
   tab: "wallet" as Tab,
@@ -231,32 +231,78 @@ function table(headers: readonly (readonly [string, boolean?])[], rows: readonly
   return `<div class="table-wrap"><table class="stack"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
-function phasesTable(phases: readonly PhaseCost[], totals?: SyncReport["totals"]): string {
+/**
+ * A table shown collapsed: one line a row (its name and its main figure), and the row's other figures on a tap. `key`
+ * names the row among the rows that are open.
+ */
+interface FoldedRow {
+  readonly key: string;
+  /** The row's name, as HTML. */
+  readonly title: string;
+  /** Its main figure, at the line's end. */
+  readonly value: string;
+  /** Its other figures: a name and a value each. One that says nothing (0, 0 B, 0 ms) is left out. */
+  readonly cells: readonly (readonly [string, string])[];
+  readonly note?: string;
+}
+
+function foldedTable(rows: readonly FoldedRow[], total?: { readonly title: string; readonly value: string; readonly note: string }): string {
+  const lines = rows
+    .map((row) => {
+      const open = ui.open.has(row.key);
+      const cells = row.cells.filter(([, value]) => !/^0( B| ms)?$/.test(value));
+      return `<div class="fold">
+        <button class="row-button" type="button" data-action="toggle" data-key="${esc(row.key)}" aria-expanded="${open}">
+          <span class="fold-title">${row.title}</span><span class="fold-value">${row.value}</span>${PLUS}
+        </button>
+        ${
+          open
+            ? `<div class="detail"><dl class="pairs">${cells.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>${row.note ? `<p class="small dim">${esc(row.note)}</p>` : ""}</div>`
+            : ""
+        }
+      </div>`;
+    })
+    .join("");
+  const sum = total === undefined ? "" : `<div class="fold total"><div class="fold-line"><span class="fold-title">${esc(total.title)}</span><span class="fold-value">${total.value}</span></div><p class="small dim">${esc(total.note)}</p></div>`;
+  return `<div class="folds">${lines}${sum}</div>`;
+}
+
+/** Lines of a name and a value. */
+function pairs(rows: readonly (readonly [string, string])[], totalLast = false): string {
+  return `<dl class="pairs">${rows.map(([label, value], i) => `<div class="${totalLast && i === rows.length - 1 ? "total" : ""}"><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+}
+
+/** A sync's phases, collapsed: each line a phase with its ordinal and its time; its requests, bytes and note on a tap. */
+function phasesTable(phases: readonly PhaseCost[], totals: SyncReport["totals"] | undefined, key: string): string {
   // The phases are a sequence: each carries its ordinal, zero-padded, as the design system numbers its lists.
-  const row = (ordinal: string, name: string, p: Omit<PhaseCost, "phase" | "note">, note: string): string[] => [
-    `<span class="dim">${ordinal}</span> ${esc(name)}`,
-    String(p.requests),
-    String(p.calls),
-    bytes(p.bytesUp),
-    bytes(p.bytesDown),
-    ms(p.ms),
-    ms(p.networkMs),
-    `<span class="small dim">${esc(note)}</span>`,
-  ];
-  const rows = phases.map((p, i) => row(String(i + 1).padStart(2, "0"), p.phase, p, p.note ?? ""));
-  const classes = phases.map(() => "");
-  if (totals !== undefined) {
-    rows.push(row("", "Total", totals, ""));
-    classes.push("total");
-  }
-  return table([["Phase"], ["Requests", true], ["PIR calls", true], ["Up", true], ["Down", true], ["Time", true], ["Network", true], ["What it did"]], rows, classes);
+  const rows = phases.map(
+    (p, i): FoldedRow => ({
+      key: `${key}:${i}`,
+      title: `<span class="ordinal">${String(i + 1).padStart(2, "0")}</span>${esc(p.phase)}`,
+      value: ms(p.ms),
+      cells: [
+        ["Requests", String(p.requests)],
+        ["PIR calls", String(p.calls)],
+        ["Up", bytes(p.bytesUp)],
+        ["Down", bytes(p.bytesDown)],
+        ["Of the time, network", ms(p.networkMs)],
+      ],
+      ...(p.note ? { note: p.note } : {}),
+    }),
+  );
+  return foldedTable(
+    rows,
+    totals === undefined
+      ? undefined
+      : { title: "Total", value: ms(totals.ms), note: `${plural(totals.requests, "request")}, ${plural(totals.calls, "PIR call")}, ${bytes(totals.bytesUp)} up, ${bytes(totals.bytesDown)} down; ${ms(totals.networkMs)} of the time on the network` },
+  );
 }
 
 // ── the Wallet tab ───────────────────────────────────────────────────────────────────────────────────────────────
 
 function welcome(): string {
   const c = ui.config;
-  return `<section class="card narrow">
+  return `<section class="card">
     <h2>Open your wallet</h2>
     <p class="dim small">Type your wallet's words. The page finds your shielded tokens and your Dust without telling the server which records are yours. The words stay in this tab's memory: they are never stored or sent.</p>
     <label for="secret">Mnemonic (12 to 24 words)</label>
@@ -344,10 +390,10 @@ function walletTab(): string {
   const dust =
     v.dust === null
       ? ""
-      : `<section class="card">
+      : `<section class="hero">
         <button class="row-button" type="button" data-action="toggle" data-key="dust" aria-expanded="${ui.open.has("dust")}">
           <span class="row-main"><span class="overline">Dust</span><span class="big">${units(v.dust.balance, 15)} <span class="unit">DUST</span></span></span>
-          <span class="row-side small dim">${plural(v.dust.chains.length, "chain")}${PLUS}</span>
+          <span class="row-side small">${plural(v.dust.chains.length, "chain")}${PLUS}</span>
         </button>
         ${
           ui.open.has("dust")
@@ -369,15 +415,15 @@ function walletTab(): string {
       const open = ui.open.has(type);
       return `<div class="token">
         <button class="row-button" type="button" data-action="toggle" data-key="${esc(type)}" aria-expanded="${open}">
-          <span class="row-main"><span class="symbol">${esc(t.symbol)}</span><span class="amount-big">${units(balance, t.decimals)}</span></span>
-          <span class="row-side small dim">${plural(unspent.length, "coin")}${coins.length > unspent.length ? `, ${int(coins.length - unspent.length)} spent` : ""}${PLUS}</span>
+          <span class="row-main"><span class="symbol">${esc(t.symbol)}</span><span class="small dim">${plural(unspent.length, "coin")}${coins.length > unspent.length ? `, ${int(coins.length - unspent.length)} spent` : ""}</span></span>
+          <span class="amount-big">${units(balance, t.decimals)}</span>${PLUS}
         </button>
         ${open ? `<div class="detail">${coinRows(coins, t.decimals)}<p class="dim small mono break">Token type ${esc(type)}</p></div>` : ""}
       </div>`;
     })
     .join("");
 
-  return `${words}${syncStrip(s)}${dust}
+  return `${words}${dust}${syncStrip(s)}
   <section class="card">
     <h2>Shielded tokens</h2>
     ${types.length === 0 ? `<p class="dim small">No shielded coin found${v.shielded.height === null ? " yet" : ""}.</p>` : `<div class="tokens">${tokens}</div>`}
@@ -426,7 +472,7 @@ function detailsTab(): string {
   const lastCard = `<section class="card">
     <h2>${live ? "Syncing…" : last === undefined ? "No sync yet" : `Last ${esc(reportKind(last))}, ${ms(last.totals.ms)}`}${last?.error !== undefined && !live ? ` <span class="bad">failed: ${esc(last.error)}</span>` : ""}</h2>
     ${last === undefined || live ? "" : `<p class="small dim">${esc(last.startedAt)}. ${reportSummary(last)}</p>`}
-    ${live ? phasesTable(ui.phases) : last === undefined ? "" : phasesTable(last.phases, last.totals)}
+    ${live ? phasesTable(ui.phases, undefined, "phase:live") : last === undefined ? "" : phasesTable(last.phases, last.totals, `phase:${s.reports.length - 1}`)}
     ${last === undefined || live || last.log.length === 0 ? "" : `<p class="small">${last.log.map(esc).join("<br>")}</p>`}
     ${
       last === undefined || live
@@ -441,21 +487,24 @@ function detailsTab(): string {
     ${
       v.tables.length === 0
         ? `<p class="dim small">Known after the first sync.</p>`
-        : table(
-            [["Module"], ["Table"], ["Records", true], ["Rows × columns", true], ["One request", true], ["One answer", true], ["A full call, up", true]],
-            v.tables.map((t) => [
-              esc(t.module),
-              esc(t.name),
-              t.records === null ? "–" : int(t.records),
-              `${t.tables > 1 ? `${t.tables} × ` : ""}${int(t.rows)} × ${int(t.cols)}`,
-              bytes(t.requestBytes),
-              bytes(t.answerBytes),
-              bytes(t.requestBytes * Math.ceil(32 / t.tables) * t.tables),
-            ]),
+        : foldedTable(
+            v.tables.map(
+              (t): FoldedRow => ({
+                key: `size:${t.module}/${t.name}`,
+                title: `<span class="ordinal">${esc(t.module.replace("mod-", ""))}</span>${esc(t.name)}`,
+                value: t.records === null ? "–" : `${int(t.records)} records`,
+                cells: [
+                  ["Rows × columns", `${t.tables > 1 ? `${t.tables} × ` : ""}${int(t.rows)} × ${int(t.cols)}`],
+                  ["One request", bytes(t.requestBytes)],
+                  ["One answer", bytes(t.answerBytes)],
+                  ["A full call of 32, up", bytes(t.requestBytes * Math.ceil(32 / t.tables) * t.tables)],
+                ],
+              }),
+            ),
           )
     }
     <h3>Held in this ${ui.config.persist ? "browser" : "session"}</h3>
-    ${table([["What"], ["Size", true]], [...v.held.map((h) => [esc(h.what), bytes(h.bytes)]), ["Total", bytes(v.held.reduce((n, h) => n + h.bytes, 0))]], [...v.held.map(() => ""), "total"])}
+    ${pairs([...v.held.map((h): [string, string] => [esc(h.what), bytes(h.bytes)]), ["Total", bytes(v.held.reduce((n, h) => n + h.bytes, 0))]], true)}
   </section>`;
 
   const scan = `<section class="card">
@@ -495,7 +544,7 @@ function detailsTab(): string {
           .reverse()
           .map(
             (r) => `<details><summary>${esc(reportKind(r))}, ${esc(r.startedAt.slice(11, 19))} UTC: ${ms(r.totals.ms)}, ${plural(r.totals.calls, "call")}, ${bytes(r.totals.bytesUp)} up, ${bytes(r.totals.bytesDown)} down${r.error === undefined ? "" : ` <span class="bad">failed</span>`}</summary>
-          <p class="small dim">${reportSummary(r)}${r.error === undefined ? "" : ` <span class="bad">${esc(r.error)}</span>`}</p>${phasesTable(r.phases, r.totals)}</details>`,
+          <p class="small dim">${reportSummary(r)}${r.error === undefined ? "" : ` <span class="bad">${esc(r.error)}</span>`}</p>${phasesTable(r.phases, r.totals, `phase:${s.reports.indexOf(r)}`)}</details>`,
           )
           .join("")}</section>`;
 
@@ -535,7 +584,6 @@ function configTab(): string {
         <p class="hint">A call's requests to a table are the wallet's rows, then dummies up to this count. The server sees the count, never which rows. Fewer dummies upload less and show more of how many rows the wallet reads.</p></div>
       <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="persist" ${c.persist ? "checked" : ""} /><span>Keep what is synced in this browser (never the key), so the next sync reads only what is new</span></label></div>
       <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /><span>Follow new heights, with a sync every <input class="inline" type="number" min="1" max="1000" data-config="every" value="${c.every}" /> heights</span></label></div>
-      <div class="field"><label for="c-theme">Appearance</label><select id="c-theme" data-config="theme">${option("dark", "Dark", c.theme)}${option("light", "Light", c.theme)}</select></div>
     </div>
     <div class="actions">
       <button class="primary" type="button" data-action="apply" ${ui.busy ? "disabled" : ""}>${open ? "Save and sync" : "Save"}</button>
@@ -564,7 +612,11 @@ function configTab(): string {
 function render(force = false): void {
   const app = document.getElementById("app")!;
   for (const tab of ["wallet", "details", "config"] as const) document.getElementById(`tab-${tab}`)!.classList.toggle("active", ui.tab === tab);
-  document.documentElement.classList.toggle("theme-light", ui.config.theme === "light");
+  // Each tab has its context of the design system: the Wallet on blue, the Details on white, the Config on black.
+  const frame = document.getElementById("frame")!;
+  frame.classList.toggle("theme-blue", ui.tab === "wallet");
+  frame.classList.toggle("theme-light", ui.tab === "details");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[ui.tab]);
   const network = document.getElementById("network");
   if (network !== null) network.textContent = NETWORKS[ui.state?.view.network ?? ui.config.network]?.label ?? ui.config.network;
   document.title = ui.busy ? `${ui.busy} · wallet` : ui.error ? "error · wallet" : ui.state?.synced ? "synced · wallet" : "Umbra private sync wallet";
@@ -572,14 +624,64 @@ function render(force = false): void {
   // The words typed and an open list of requests survive a redraw.
   const secret = (document.getElementById("secret") as HTMLTextAreaElement | null)?.value;
   const openDetails = [...app.querySelectorAll("details")].map((d) => d.open);
-  const scroll = window.scrollY;
+  const scroll = app.scrollTop;
   app.innerHTML = ui.tab === "wallet" ? walletTab() : ui.tab === "details" ? detailsTab() : configTab();
   const field = document.getElementById("secret") as HTMLTextAreaElement | null;
   if (secret !== undefined && field !== null) field.value = secret;
   [...app.querySelectorAll("details")].forEach((d, i) => {
     if (openDetails[i] === true) d.open = true;
   });
-  window.scrollTo(0, scroll);
+  app.scrollTop = scroll;
+}
+
+let switching = 0;
+
+/**
+ * Shows another tab: the screen in view fades out toward the side the next one is not on, the frame's colours cross
+ * over to the next tab's context, and the next screen settles in from its side. Without motion when the reader asked
+ * for less of it, or when `animate` is false.
+ */
+function switchTab(tab: Tab, animate = true): void {
+  if (tab === ui.tab && switching === 0) return;
+  const app = document.getElementById("app")!;
+  const frame = document.getElementById("frame")!;
+  const toward = TABS.indexOf(tab) >= TABS.indexOf(ui.tab) ? 1 : -1;
+  // What is typed in Config is kept when leaving the tab, and applied only by its Save button.
+  if (ui.tab === "config") readConfigForm();
+  const show = (): void => {
+    ui.tab = tab;
+    app.classList.remove("leaving");
+    render(true);
+    app.scrollTop = 0;
+  };
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!animate || reduced) {
+    switching = 0;
+    app.classList.remove("leaving", "entering");
+    show();
+    return;
+  }
+  const mine = ++switching;
+  frame.style.setProperty("--toward", String(toward));
+  // The colours start crossing over at once: the tab's context is the frame's class, set here ahead of the screen.
+  frame.classList.toggle("theme-blue", tab === "wallet");
+  frame.classList.toggle("theme-light", tab === "details");
+  for (const t of TABS) document.getElementById(`tab-${t}`)!.classList.toggle("active", t === tab);
+  app.classList.remove("entering");
+  app.classList.add("leaving");
+  setTimeout(() => {
+    if (mine !== switching) return;
+    show();
+    app.classList.add("entering");
+    const settle = (): void => {
+      if (mine !== switching) return;
+      app.classList.remove("entering");
+      switching = 0;
+    };
+    app.addEventListener("animationend", settle, { once: true });
+    // A page that draws no frame (a tab in the background) ends no animation: the class is taken off all the same.
+    setTimeout(settle, 600);
+  }, 150);
 }
 
 function readConfigForm(): void {
@@ -613,11 +715,7 @@ async function act(action: string, target: HTMLElement): Promise<void> {
   ui.notice = "";
   switch (action) {
     case "tab":
-      // What is typed in Config is kept when leaving the tab, and applied only by its Save button.
-      if (ui.tab === "config") readConfigForm();
-      ui.tab = target.dataset.tab as Tab;
-      render(true);
-      window.scrollTo(0, 0);
+      switchTab(target.dataset.tab as Tab);
       return;
     case "open": {
       const field = document.getElementById("secret") as HTMLTextAreaElement;
@@ -678,7 +776,7 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       ui.state = undefined;
       ui.newWords = "";
       ui.open.clear();
-      ui.tab = "wallet";
+      switchTab("wallet");
       render(true);
       return;
     case "forget":
@@ -695,14 +793,10 @@ document.addEventListener("click", (event) => {
   void act(target.dataset.action ?? "", target);
 });
 
-// A network picked in Config brings its genesis with it; the appearance changes at once.
+// A network picked in Config brings its genesis with it.
 document.addEventListener("change", (event) => {
   const el = event.target as HTMLElement;
-  if (el instanceof HTMLSelectElement && el.dataset.config === "theme") {
-    ui.config.theme = el.value === "light" ? "light" : "dark";
-    saveConfig();
-    document.documentElement.classList.toggle("theme-light", ui.config.theme === "light");
-  }
+
   if (el instanceof HTMLSelectElement && el.dataset.config === "network") {
     const genesis = document.getElementById("c-genesis") as HTMLInputElement | null;
     if (genesis !== null) genesis.value = NETWORKS[el.value]?.genesis ?? "";
@@ -746,8 +840,9 @@ render(true);
   measureScan: async () => ((await run("Measuring the scan…", { method: "measure-scan" })) ? "ok" : ui.error),
   /** Shows a tab and, when asked, opens every row of the Wallet tab: for a picture of the page. */
   show: (tab: Tab, openRows = false) => {
-    ui.tab = tab;
-    ui.open = openRows && ui.state !== undefined ? new Set(["dust", ...ui.state.view.shielded.coins.map((c) => c.type)]) : new Set();
+    // Every row of the Wallet tab, and in Details one phase and one table, as examples of an open row.
+    ui.open = openRows && ui.state !== undefined ? new Set(["dust", ...ui.state.view.shielded.coins.map((c) => c.type), `phase:${ui.state.reports.length - 1}:4`, "size:mod-dust/paths"]) : new Set();
+    switchTab(tab, false);
     render(true);
   },
 };

@@ -1,8 +1,12 @@
 /*
  * The page's styles, on the Midnight design system (`vendor/midnight-design-system/`): its colour, type, spacing and
  * effect tokens, and its components' looks (pill buttons, underline tabs, bordered cards, accordion rows, badges,
- * switches, fields) written here as CSS for a page without React. Dark first; `.theme-light` on the root is the
- * system's light context.
+ * switches, fields) written here as CSS for a page without React.
+ *
+ * The wallet is one column with a phone's proportions, on any screen: on a desktop it stands as a framed app in the
+ * middle of a Midnight Black page; on a phone it fills the screen. Each tab has its own context of the system:
+ * the Wallet is on the brand's blue, the Details on white (`.theme-light`), the Config on Midnight Black. The frame's
+ * colours cross-fade when the tab changes, and the content slides in.
  *
  * The system's `tokens/fonts.css` loads Outfit from Google Fonts. A wallet's page asks no third party for anything,
  * so the same family is served from this origin (`@fontsource/outfit`, imported by `main.ts`) and the two font
@@ -17,23 +21,82 @@
   --font-sans: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: dark;
-  /* Steps the components use that the tokens do not name: a hover tint, and status text legible on each context. */
+}
+
+/* ── the three contexts ──────────────────────────────────────────────────────────────────────────────────────── */
+/* Steps the components use that the tokens do not name, for the dark context (Config): tints, status text. */
+.app {
   --tint-hover: rgba(255, 255, 255, 0.06);
   --tint-neutral: rgba(255, 255, 255, 0.08);
+  --panel: var(--surface-raised);
+  --field: var(--surface-raised);
   --success-text: #5fd79a;
   --warning-text: #efbe6e;
   --danger-text: #f27e82;
+  --tone-success: rgba(47, 191, 113, 0.14);
+  --tone-success-line: rgba(47, 191, 113, 0.3);
+  --tone-warning: rgba(232, 163, 61, 0.14);
+  --tone-warning-line: rgba(232, 163, 61, 0.3);
+  --tone-accent: rgba(0, 0, 254, 0.18);
+  --tone-accent-line: rgba(71, 71, 255, 0.35);
+  --tone-danger-line: rgba(229, 72, 77, 0.3);
+  --indicator: var(--blue-bright);
+  --field-focus: var(--blue-bright);
   --focus-field: 0 0 0 3px rgba(71, 71, 255, 0.25);
-  --content-max: 960px;
+  --primary-hover: var(--gray-200);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239A9A9A' stroke-width='1.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
-.theme-light {
+/* Details: the system's light context. */
+.app.theme-light {
   color-scheme: light;
   --tint-hover: rgba(10, 10, 10, 0.05);
   --tint-neutral: rgba(10, 10, 10, 0.06);
   --success-text: #1b7f4b;
   --warning-text: #8a5a10;
   --danger-text: #c0343a;
-  --scrim: rgba(255, 255, 255, 0.78);
+  --scrim: rgba(255, 255, 255, 0.82);
+  --indicator: var(--blue);
+  --field-focus: var(--blue);
+  --primary-hover: var(--gray-700);
+}
+/* Wallet: the brand's blue as the field, white on top of it. Surfaces are white tints; a panel is a deeper blue. */
+.app.theme-blue {
+  --surface-page: var(--blue);
+  --surface-raised: rgba(255, 255, 255, 0.08);
+  --surface-card: rgba(255, 255, 255, 0.1);
+  --surface-overlay: rgba(255, 255, 255, 0.14);
+  --surface-inverse: var(--white);
+  --text-primary: var(--white);
+  --text-secondary: rgba(255, 255, 255, 0.82);
+  --text-muted: rgba(255, 255, 255, 0.62);
+  --text-inverse: var(--blue-deep);
+  --text-link: var(--white);
+  --border-subtle: rgba(255, 255, 255, 0.2);
+  --border-strong: rgba(255, 255, 255, 0.42);
+  --scrim: rgba(0, 0, 254, 0.78);
+  --tint-hover: rgba(255, 255, 255, 0.1);
+  --tint-neutral: rgba(255, 255, 255, 0.14);
+  --panel: rgba(0, 0, 60, 0.28);
+  --field: rgba(0, 0, 60, 0.28);
+  --success-text: #c9f8dc;
+  --warning-text: #ffe3b3;
+  --danger-text: #ffd3d5;
+  --tone-success: rgba(255, 255, 255, 0.14);
+  --tone-success-line: rgba(201, 248, 220, 0.5);
+  --tone-warning: rgba(255, 255, 255, 0.14);
+  --tone-warning-line: rgba(255, 227, 179, 0.5);
+  --tone-accent: rgba(255, 255, 255, 0.16);
+  --tone-accent-line: rgba(255, 255, 255, 0.4);
+  --tone-danger-line: rgba(255, 211, 213, 0.5);
+  --indicator: var(--white);
+  --field-focus: var(--white);
+  --focus-field: 0 0 0 3px rgba(255, 255, 255, 0.28);
+  --focus-ring: 0 0 0 2px var(--blue), 0 0 0 4px var(--white);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23FFFFFF' stroke-width='1.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.app.theme-blue ::selection {
+  background: var(--white);
+  color: var(--blue);
 }
 
 * {
@@ -41,58 +104,82 @@
 }
 html {
   -webkit-text-size-adjust: 100%;
-  background: var(--surface-page);
+  background: var(--midnight-black);
 }
 body {
   font-size: var(--text-small);
   line-height: var(--leading-body);
-  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
 }
 :focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
+/* ── the app: a column of a phone's proportions ──────────────────────────────────────────────────────────────── */
+.app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100vw, 412px);
+  height: min(calc(100dvh - var(--space-12)), 892px);
+  overflow: hidden;
+  background: var(--surface-page);
+  color: var(--text-primary);
+  border: var(--border-w) solid rgba(255, 255, 255, 0.14);
+  border-radius: 36px;
+  box-shadow:
+    var(--shadow-lg),
+    var(--glow-accent);
+  transition:
+    background-color var(--dur-slow) var(--ease-out),
+    color var(--dur-slow) var(--ease-out);
+}
+/* A phone, or a window too low for the frame: the app is the screen. */
+@media (max-width: 520px), (max-height: 620px) {
+  .app {
+    width: 100vw;
+    height: 100dvh;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
 /* ── the header: the mark, the page's name, the tabs ─────────────────────────────────────────────────────────── */
 header {
-  position: sticky;
-  top: 0;
+  flex: none;
   z-index: 2;
-  background: var(--scrim);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-5) 0;
   border-bottom: var(--border-w) solid var(--border-subtle);
-}
-.header-inner {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-6);
-  max-width: var(--content-max);
-  margin: 0 auto;
-  padding: var(--space-3) var(--gutter) 0;
+  transition: border-color var(--dur-slow) var(--ease-out);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding-bottom: var(--space-3);
+  padding-bottom: var(--space-2);
   min-width: 0;
 }
 .brand svg {
-  height: 26px;
-  width: 26px;
+  height: 24px;
+  width: 24px;
   flex: none;
   fill: currentColor;
-  color: var(--text-primary);
 }
 h1 {
-  font-size: var(--text-lead);
+  flex: 1;
+  font-size: 19px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 nav {
-  display: flex;
-  gap: var(--space-1);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
 }
 .tab {
   all: unset;
@@ -100,11 +187,13 @@ nav {
   font-size: var(--text-small);
   font-weight: var(--weight-regular);
   color: var(--text-muted);
-  padding: 10px 14px;
+  padding: 10px 0;
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
-  transition: color var(--dur-fast) ease;
   text-align: center;
+  transition:
+    color var(--dur-med) ease,
+    border-color var(--dur-med) ease;
 }
 .tab:hover {
   color: var(--text-secondary);
@@ -112,36 +201,70 @@ nav {
 .tab.active {
   color: var(--text-primary);
   font-weight: var(--weight-medium);
-  border-bottom-color: var(--blue-bright);
+  border-bottom-color: var(--indicator);
 }
 .tab:focus-visible {
   box-shadow: var(--focus-ring);
   border-radius: var(--radius-xs);
 }
 
-/* ── the page ────────────────────────────────────────────────────────────────────────────────────────────────── */
+/* ── the screen, and its change ──────────────────────────────────────────────────────────────────────────────── */
 main {
-  max-width: var(--content-max);
-  margin: 0 auto;
-  padding: var(--space-6) var(--gutter) var(--space-16);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-4) max(var(--space-10), env(safe-area-inset-bottom));
   display: grid;
-  gap: var(--space-4);
+  align-content: start;
+  gap: var(--space-3);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
+/* A tab change: the screen in view fades and moves a little the way the next one comes from, then the next one
+   settles in from the other side, while the frame's colour crosses over. */
+main.leaving {
+  opacity: 0;
+  transform: translateX(calc(var(--toward, 1) * -16px));
+  transition:
+    opacity var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+main.entering {
+  animation: screen-in var(--dur-med) var(--ease-out) both;
+}
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--toward, 1) * 24px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app,
+  header,
+  .tab {
+    transition: none;
+  }
+  main.leaving {
+    transition: none;
+    transform: none;
+  }
+  main.entering,
+  .detail {
+    animation: none;
+  }
+}
+
 .card {
   background: var(--surface-card);
   border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: var(--space-6);
+  padding: var(--space-5);
   min-width: 0;
 }
-.card.narrow {
-  max-width: 560px;
-  width: 100%;
-  margin: var(--space-10) auto 0;
-}
 .card.warn {
-  background: rgba(232, 163, 61, 0.14);
-  border-color: rgba(232, 163, 61, 0.3);
+  background: var(--tone-warning);
+  border-color: var(--tone-warning-line);
 }
 h2 {
   font-size: var(--text-lead);
@@ -159,6 +282,13 @@ p {
   margin: var(--space-2) 0;
   color: var(--text-secondary);
 }
+.app a {
+  color: var(--text-link);
+}
+.app.theme-blue a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .overline {
   font-size: var(--text-overline);
   text-transform: uppercase;
@@ -166,17 +296,18 @@ p {
   color: var(--text-muted);
 }
 
-/* ── buttons: pills; white is the primary, blue is kept for the focus ring and the selected tab ────────────────── */
+/* ── buttons: pills; the primary is the context's inverse (white on blue and on black, black on white) ───────── */
 button:not(.tab):not(.row-button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
+  flex: 1 1 auto;
   font-family: var(--font-sans);
   font-weight: var(--weight-medium);
   font-size: var(--text-small);
   line-height: 1;
-  padding: 11px 24px;
+  padding: 13px 22px;
   border-radius: var(--radius-pill);
   border: var(--border-w) solid var(--border-strong);
   background: transparent;
@@ -197,25 +328,16 @@ button.primary:not(.tab) {
   border-color: transparent;
 }
 button.primary:not(.tab):hover:not(:disabled) {
-  background: var(--gray-200);
-}
-.theme-light button.primary:not(.tab):hover:not(:disabled) {
-  background: var(--gray-700);
+  background: var(--primary-hover);
 }
 button.small:not(.tab) {
+  flex: none;
   font-size: 14px;
   padding: 8px 18px;
 }
-button.ghost:not(.tab) {
-  border-color: transparent;
-  color: var(--text-secondary);
-}
-button.ghost:not(.tab):hover:not(:disabled) {
-  color: var(--text-primary);
-}
 button.danger:not(.tab) {
   color: var(--danger-text);
-  border-color: rgba(229, 72, 77, 0.3);
+  border-color: var(--tone-danger-line);
 }
 button:disabled {
   opacity: 0.4;
@@ -244,7 +366,7 @@ select {
   font-size: var(--text-small);
   width: 100%;
   color: var(--text-primary);
-  background: var(--surface-raised);
+  background: var(--field);
   border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 11px 14px;
@@ -256,7 +378,7 @@ select {
 input:not([type="checkbox"]):focus,
 textarea:focus,
 select:focus {
-  border-color: var(--blue-bright);
+  border-color: var(--field-focus);
   box-shadow: var(--focus-field);
 }
 select {
@@ -264,7 +386,8 @@ select {
   -webkit-appearance: none;
   padding-right: 38px;
   cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239A9A9A' stroke-width='1.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  text-overflow: ellipsis;
+  background-image: var(--select-arrow);
   background-repeat: no-repeat;
   background-position: right 12px center;
 }
@@ -276,10 +399,10 @@ textarea.secret {
 textarea.secret {
   -webkit-text-security: disc;
   resize: vertical;
-  min-height: 96px;
+  min-height: 104px;
 }
 input.inline {
-  width: 84px;
+  width: 76px;
   padding: 6px 10px;
   margin: 0 var(--space-1);
 }
@@ -331,12 +454,8 @@ input[type="checkbox"].switch:checked::after {
 }
 .fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 var(--space-5);
+  grid-template-columns: minmax(0, 1fr);
   margin-bottom: var(--space-6);
-}
-.field.wide {
-  grid-column: 1 / -1;
 }
 .hint {
   font-size: var(--text-caption);
@@ -388,18 +507,18 @@ input[type="checkbox"].switch:checked::after {
 }
 .badge.success {
   color: var(--success-text);
-  background: rgba(47, 191, 113, 0.14);
-  border-color: rgba(47, 191, 113, 0.3);
+  background: var(--tone-success);
+  border-color: var(--tone-success-line);
 }
 .badge.warning {
   color: var(--warning-text);
-  background: rgba(232, 163, 61, 0.14);
-  border-color: rgba(232, 163, 61, 0.3);
+  background: var(--tone-warning);
+  border-color: var(--tone-warning-line);
 }
 .badge.accent {
   color: var(--text-link);
-  background: rgba(0, 0, 254, 0.18);
-  border-color: rgba(71, 71, 255, 0.35);
+  background: var(--tone-accent);
+  border-color: var(--tone-accent-line);
 }
 .words {
   font-family: var(--font-mono);
@@ -407,7 +526,7 @@ input[type="checkbox"].switch:checked::after {
   line-height: 2;
   word-spacing: 6px;
   color: var(--text-primary);
-  background: var(--surface-page);
+  background: var(--panel);
   border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: var(--space-4);
@@ -415,16 +534,20 @@ input[type="checkbox"].switch:checked::after {
 }
 
 /* ── the Wallet tab ──────────────────────────────────────────────────────────────────────────────────────────── */
+/* The balance: the screen's first thing, on the field itself. */
+.hero {
+  padding: var(--space-5) var(--space-2) var(--space-3);
+}
+.hero .row-button {
+  align-items: flex-end;
+}
 .strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-6);
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
 }
 .strip .actions {
   margin-top: 0;
-  flex-wrap: nowrap;
 }
 .strip-text {
   min-width: 0;
@@ -436,7 +559,7 @@ input[type="checkbox"].switch:checked::after {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
   width: 100%;
   cursor: pointer;
   border-radius: var(--radius-xs);
@@ -454,7 +577,7 @@ input[type="checkbox"].switch:checked::after {
 .row-side {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   white-space: nowrap;
   color: var(--text-muted);
 }
@@ -468,7 +591,7 @@ input[type="checkbox"].switch:checked::after {
   transform: rotate(45deg);
 }
 .big {
-  font-size: var(--text-display-2);
+  font-size: 52px;
   font-weight: var(--weight-medium);
   line-height: var(--leading-display);
   letter-spacing: var(--tracking-display);
@@ -485,24 +608,15 @@ input[type="checkbox"].switch:checked::after {
   border-top: var(--border-w) solid var(--border-subtle);
 }
 .token .row-button {
-  padding: 18px 0;
+  padding: var(--space-4) 0;
 }
 .token .row-main {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 18px;
-  flex-wrap: wrap;
+  gap: 2px;
 }
 .symbol {
-  font-size: 19px;
+  font-size: 17px;
   font-weight: var(--weight-medium);
   letter-spacing: var(--tracking-heading);
-  min-width: 96px;
-  color: var(--text-secondary);
-  transition: color var(--dur-fast) ease;
-}
-.row-button:hover .symbol,
-.row-button[aria-expanded="true"] .symbol {
   color: var(--text-primary);
 }
 .amount-big {
@@ -510,11 +624,12 @@ input[type="checkbox"].switch:checked::after {
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+  text-align: right;
 }
 .detail {
-  margin: var(--space-3) 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface-raised);
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--panel);
   border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius-sm);
   animation: reveal var(--dur-med) var(--ease-out);
@@ -526,63 +641,66 @@ input[type="checkbox"].switch:checked::after {
   }
 }
 .address {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
 }
 .address > div {
-  flex: 1;
   min-width: 0;
   color: var(--text-secondary);
 }
 
-/* ── tables: a grid on a wide screen, one card a row on a narrow one ─────────────────────────────────────────── */
-.table-wrap {
-  overflow-x: auto;
-}
-table {
-  border-collapse: collapse;
+/* ── tables: one card a row, each figure with its column's name ──────────────────────────────────────────────── */
+table.stack {
   width: 100%;
+  border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
-th,
-td {
-  text-align: left;
-  padding: var(--space-2) var(--space-4) var(--space-2) 0;
+table.stack thead {
+  display: none;
+}
+table.stack,
+table.stack tbody,
+table.stack tr,
+table.stack td {
+  display: block;
+  width: 100%;
+}
+table.stack tr {
+  padding: var(--space-2) 0;
   border-bottom: var(--border-w) solid var(--border-subtle);
-  vertical-align: top;
 }
-th {
-  font-size: var(--text-overline);
-  font-weight: var(--weight-regular);
-  text-transform: uppercase;
-  letter-spacing: var(--tracking-overline);
-  color: var(--text-muted);
-  white-space: nowrap;
+table.stack tr:last-child {
+  border-bottom: none;
 }
-td.num,
-th.num {
+table.stack td {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: 2px 0;
   text-align: right;
-  white-space: nowrap;
 }
-td:first-child {
-  white-space: nowrap;
-}
-td.ordinal {
+table.stack td::before {
+  content: attr(data-label);
   color: var(--text-muted);
+  font-size: var(--text-caption);
+  text-align: left;
+  flex: none;
+}
+table.stack td:first-child {
+  font-weight: var(--weight-medium);
+}
+table.stack td.zero,
+table.stack td:empty,
+table.stack td:has(> span:empty:only-child) {
+  display: none;
 }
 tr.spent td {
   color: var(--text-muted);
 }
 tr.spent .amount {
   text-decoration: line-through;
-}
-tr.total td {
-  font-weight: var(--weight-medium);
-  border-bottom: none;
-}
-tbody tr:last-child td {
-  border-bottom: none;
 }
 details {
   margin-top: var(--space-3);
@@ -601,89 +719,74 @@ summary:hover {
   color: var(--text-primary);
 }
 
-@media (max-width: 720px) {
-  .header-inner {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-  }
-  .brand {
-    padding-bottom: var(--space-1);
-  }
-  nav {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-  }
-  main {
-    padding-top: var(--space-4);
-    gap: var(--space-3);
-  }
-  .card {
-    padding: var(--space-5);
-  }
-  .card.narrow {
-    margin-top: var(--space-2);
-  }
-  .fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .strip {
-    flex-direction: column;
-    align-items: stretch;
-    padding: var(--space-4) var(--space-5);
-  }
-  .strip .actions button,
-  .actions button {
-    flex: 1 1 auto;
-  }
-  .address {
-    flex-direction: column;
-  }
-  .symbol {
-    min-width: 0;
-  }
-
-  table.stack thead {
-    display: none;
-  }
-  table.stack,
-  table.stack tbody,
-  table.stack tr,
-  table.stack td {
-    display: block;
-    width: 100%;
-  }
-  table.stack tr {
-    padding: var(--space-2) 0;
-    border-bottom: var(--border-w) solid var(--border-subtle);
-  }
-  table.stack tr:last-child {
-    border-bottom: none;
-  }
-  table.stack td,
-  table.stack td.num {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-4);
-    padding: 2px 0;
-    border: none;
-    text-align: right;
-    white-space: normal;
-  }
-  table.stack td::before {
-    content: attr(data-label);
-    color: var(--text-muted);
-    font-size: var(--text-caption);
-    text-align: left;
-    flex: none;
-  }
-  table.stack td:first-child {
-    font-weight: var(--weight-medium);
-    white-space: normal;
-  }
-  table.stack td.zero,
-  table.stack td:empty,
-  table.stack td:has(> span:empty:only-child) {
-    display: none;
-  }
+/* ── a table shown collapsed: one line a row, its figures on a tap ───────────────────────────────────────────── */
+.folds .fold + .fold {
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+.fold .row-button,
+.fold-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: 10px 0;
+}
+.fold-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  transition: color var(--dur-fast) ease;
+}
+.fold .row-button:hover .fold-title,
+.fold .row-button[aria-expanded="true"] .fold-title {
+  color: var(--text-primary);
+}
+.fold-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fold .plus {
+  align-self: center;
+}
+.ordinal {
+  display: inline-block;
+  min-width: 28px;
+  margin-right: var(--space-2);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fold.total .fold-title,
+.fold.total .fold-value {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+.fold.total p {
+  margin: 0 0 var(--space-2);
+}
+.pairs {
+  margin: 0;
+}
+.pairs > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: 5px 0;
+}
+.pairs > div + div {
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+.pairs dt {
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.pairs dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pairs .total dt,
+.pairs .total dd {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
 }
