@@ -1,0 +1,1175 @@
+{
+  "about": "The test vectors of UmbraDB's private sync: per folder of test/private-sync/vectors/, the item of the specification's list of vectors it serves, the pages that describe it, the files that read it, how it is written, and every file with its length and SHA-256. Written by scripts/private-sync/vectors-bundle.ts.",
+  "items": [
+    {
+      "item": 1,
+      "words": "Manifests with their derived values (the worked examples, the 50-million splits among them)",
+      "folders": [
+        "manifest",
+        "table-layout"
+      ]
+    },
+    {
+      "item": 2,
+      "words": "A date map and the pointers it gives",
+      "folders": [
+        "date-map"
+      ]
+    },
+    {
+      "item": 3,
+      "words": "Spend-file chunks and their entries",
+      "folders": [
+        "dust-spends"
+      ]
+    },
+    {
+      "item": 4,
+      "words": "A change-log range",
+      "folders": [
+        "first-coins"
+      ]
+    },
+    {
+      "item": 5,
+      "words": "Scan inputs and the entries that match",
+      "folders": [
+        "commitments-file"
+      ]
+    },
+    {
+      "item": 6,
+      "words": "A Dust chain's walk",
+      "folders": [
+        "dust-spends"
+      ]
+    },
+    {
+      "item": 7,
+      "words": "A group with its roots and the path it gives",
+      "folders": [
+        "dust-commitment-path",
+        "dust-generation-path",
+        "merkle-path",
+        "shielded-path"
+      ]
+    },
+    {
+      "item": 8,
+      "words": "IPIR+SP answers for a known table and the rows they decode to",
+      "folders": [
+        "answer-at-a-height",
+        "ipir-sp",
+        "ipir-sp-client"
+      ]
+    },
+    {
+      "item": 9,
+      "words": "A known Preprod wallet and its coins",
+      "pending": "No Preprod wallet whose seed may be published is chosen yet, nor funded: a project decision. The sync modules' tests use a generated test chain and a generated Dust world, whose wallets stand in for it."
+    }
+  ],
+  "folders": [
+    {
+      "folder": "answer-at-a-height",
+      "about": "A table followed over two heights, and the answers the server gives at the earlier one with the masks and cells they decode to",
+      "items": [
+        8
+      ],
+      "documents": [
+        "docs/private-sync/ipir-sp/answer-at-a-height.md#the-test-vectors"
+      ],
+      "readers": [
+        "native/ipir-sp/checks/tests/answer_at_a_height_vectors.rs",
+        "native/ipir-sp/checks/src/answer_at_a_height.rs"
+      ],
+      "writers": [
+        {
+          "kind": "rust-example",
+          "by": "cargo run --locked --release -p ipir-sp-checks --example answer_at_a_height_vectors -- ../../test/private-sync/vectors/answer-at-a-height/answers.json (from native/ipir-sp/)"
+        }
+      ],
+      "checked": "Written again, it gives the same bytes; the Rust test fails until the committed file equals them, and decodes each answer from the file alone",
+      "files": [
+        {
+          "path": "answers.json",
+          "bytes": 227657,
+          "sha256": "c08a100db79789d09b657e7885f9a362e6906e1d7dbd3e346153f6607eb5e853"
+        }
+      ]
+    },
+    {
+      "folder": "binary-routes",
+      "about": "HTTP/1.1 exchanges with UmbraDB's listener: a file route read whole, by range and with If-Match, and a query route's body and limit",
+      "items": [],
+      "documents": [
+        "docs/private-sync/common/binary-routes.md#vectors"
+      ],
+      "readers": [
+        "test/private-sync/binary-routes.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/binary-routes.test.ts"
+        }
+      ],
+      "checked": "Each request is sent byte for byte to a listener and its answer compared",
+      "files": [
+        {
+          "path": "file-moved-on.txt",
+          "bytes": 916,
+          "sha256": "742c10d973282d6790e5e17ea59ab9345f2e68104cd2609fbc392b9c2baa2ee5"
+        },
+        {
+          "path": "file-past-end.txt",
+          "bytes": 834,
+          "sha256": "8ab43daa6d123b637d5a8bdd00cd29d97ac43def9bbd4fb088c6e1a04c1b031a"
+        },
+        {
+          "path": "file-range-parameters.txt",
+          "bytes": 912,
+          "sha256": "89cc47e93ad8e8d0f402efacbb7942dc06a87cf691f31e820428515b93f3304e"
+        },
+        {
+          "path": "file-range.txt",
+          "bytes": 906,
+          "sha256": "62de2131e84d47487efca6be9830eb184868eb782610e7f9e0eaf40b265141dc"
+        },
+        {
+          "path": "file-whole.txt",
+          "bytes": 818,
+          "sha256": "c1f68119a196853161f967a09f6826dde080392f94186ed3c29efed039245b05"
+        },
+        {
+          "path": "query-too-large.txt",
+          "bytes": 519,
+          "sha256": "51b20ca49cf367e67c3dd10afe84e01c464f3fcfa238f2ccdb34c85e1c0f96d8"
+        },
+        {
+          "path": "query.txt",
+          "bytes": 739,
+          "sha256": "98d9390ecd094e83742a913a8b9afea49ab423234d2c99f47f352dd6a7bfbd51"
+        }
+      ]
+    },
+    {
+      "folder": "calls",
+      "about": "Calls, their layouts and plans, the masks route and every refusal, as JSON and as HTTP exchanges",
+      "items": [],
+      "documents": [
+        "docs/private-sync/common/calls.md#test-vectors",
+        "docs/private-sync/common/masks.md#test-vectors",
+        "docs/private-sync/common/refusals.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/call-vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/call-vectors.test.ts"
+        }
+      ],
+      "checked": "Its test, run without the variable, gives the set again from the code and compares it with the committed files",
+      "files": [
+        {
+          "path": "bad-call.txt",
+          "bytes": 2474,
+          "sha256": "aa24d9ab473a987d4d4fccc04021f8e2419f397b52c187bbcf8d9a4227009aec"
+        },
+        {
+          "path": "call.txt",
+          "bytes": 3028,
+          "sha256": "b93578fe0aa7dcadcb6262ccca029276fe8d28751d677b7dc32ec92c907d4fde"
+        },
+        {
+          "path": "chain-changed.txt",
+          "bytes": 863,
+          "sha256": "9c8696baf9ecdeab01b55e003a01ebfbe15a4befd0e4f3ed59c7b927ff80b3a6"
+        },
+        {
+          "path": "era-changed.txt",
+          "bytes": 919,
+          "sha256": "dc776eb78a1e3a7f4bd4de810a182833a83f95306e9c060ac3b6c10dfec7b194"
+        },
+        {
+          "path": "height-ahead.txt",
+          "bytes": 2388,
+          "sha256": "f38c647746bcbd049f585d5624f425c69523d38ebb75426a9d16782acbe6bdf1"
+        },
+        {
+          "path": "height-gone.txt",
+          "bytes": 874,
+          "sha256": "6b7843884110992650f8e42c9ecb8fcba7fb0f59992a11265cbf9b2f2e24409d"
+        },
+        {
+          "path": "layouts.json",
+          "bytes": 36463,
+          "sha256": "d72f444ca9c62f9b14ab5371ca44487239586824018db2a216cefa3d2816fc2d"
+        },
+        {
+          "path": "masks-range.txt",
+          "bytes": 762,
+          "sha256": "cedfb11ae25ee7d6ba655cb95833d39f36c611105144e1405b759802f09fdad8"
+        },
+        {
+          "path": "masks.json",
+          "bytes": 5489,
+          "sha256": "73b57f4f5693c79792cdb9b309b342ded1ec4fa33d3b79165251436b94a5f31d"
+        },
+        {
+          "path": "masks.txt",
+          "bytes": 769,
+          "sha256": "56c17ff9e5ebf999c91c4e48882d4173475f71012bb8a04f26955b870bb1e83a"
+        },
+        {
+          "path": "not-found.txt",
+          "bytes": 877,
+          "sha256": "9063064bb5ca5d05a70e39922db5377563552cb3988508878c9ffdfd1f4724bb"
+        },
+        {
+          "path": "not-ready.txt",
+          "bytes": 2413,
+          "sha256": "fc9549370f12da6948ecfc291248ef96222c46750516380a9f5f52c88b5b4d96"
+        },
+        {
+          "path": "plans.json",
+          "bytes": 42500,
+          "sha256": "b5127c3f23acb01ec34b3ff03496808c2b3170f8ffb5ea72c9beb23e91a7adc3"
+        },
+        {
+          "path": "refusals.json",
+          "bytes": 14003,
+          "sha256": "6348356467b6054f2d4edf2df4636acfe124e6e0a729ffebe6167ed586d639de"
+        },
+        {
+          "path": "short-call-tables.txt",
+          "bytes": 1407,
+          "sha256": "dc31658fe2583b6c31eb896541c2ee60e14265e7ccd8ef3c97a5c71aa693609d"
+        },
+        {
+          "path": "short-call.txt",
+          "bytes": 1093,
+          "sha256": "7a7a1d2c85e6329702d81af9f2fe2d8c47d6b1d1c7825fc158eb51428c34d50d"
+        }
+      ]
+    },
+    {
+      "folder": "commitments-file",
+      "about": "Commitments file entries of real Preprod outputs, the file of a recorded tape, the file of a test chain at each height, and its scan by two wallets",
+      "items": [
+        5
+      ],
+      "documents": [
+        "docs/private-sync/shielded/commitments-file.md#test-vectors",
+        "docs/private-sync/shielded/scan.md#test-vector"
+      ],
+      "readers": [
+        "test/private-sync/tables/shielded.test.ts",
+        "test/features/mod-shielded-commitments/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "entries.json from the outputs of output-ciphertext/; preprod-0-10000.json by the read-only query in its source field"
+        },
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/features/mod-shielded-commitments/vectors.test.ts (fixture-chain.json, scan.json)"
+        }
+      ],
+      "checked": "The test chain draws its nonces and points at each build, so its files are not the same bytes when written again: their readers check every entry, etag and match against the code from the inputs the files hold",
+      "files": [
+        {
+          "path": "entries.json",
+          "bytes": 8377,
+          "sha256": "92580d512c5057e65d661aee1f01daa5718f2c85ba16a5ae0c48bafd8283de33"
+        },
+        {
+          "path": "fixture-chain.json",
+          "bytes": 6597,
+          "sha256": "b917a9cf784ada0112eff491880316825508f0b1a1078e01008e1bce6093d21f"
+        },
+        {
+          "path": "preprod-0-10000.json",
+          "bytes": 27393,
+          "sha256": "e456a5b9103ca3ad8e46500368a758eaf1430a90acdcfa68a1e0c75874682cbf"
+        },
+        {
+          "path": "scan.json",
+          "bytes": 5037,
+          "sha256": "d6354dc758e1d055e7cce1ca2b82f3a84be8ef70ba2cd4c627bc83c69b89f64a"
+        }
+      ]
+    },
+    {
+      "folder": "date-map",
+      "about": "Date maps with the blocks they are written from, their bytes, the pointers they decode to and lookups: one worked by hand, one generated, Mainnet's two",
+      "items": [
+        2
+      ],
+      "documents": [
+        "docs/private-sync/common/date-map.md#vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/files/date-map-vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "small.json worked by hand, generated.json generated; the Mainnet files by the query recorded-chain.sql beside them"
+        }
+      ],
+      "checked": "Every map is written again from its blocks and compared byte for byte, and its pointers and lookups computed again",
+      "files": [
+        {
+          "path": "generated.json",
+          "bytes": 3223,
+          "sha256": "9d35294de2523de8117b654d08ec4af257428b02c4fff9897f0aba717590cccb"
+        },
+        {
+          "path": "mainnet-dust.json",
+          "bytes": 3353,
+          "sha256": "e662f811357990eb2d8ed1e34c6384b7e2b4e49e332dc023230fd9db29071b88"
+        },
+        {
+          "path": "mainnet-shielded.json",
+          "bytes": 27861,
+          "sha256": "0023f6c257d829b4ef520944f85e5aa88430f531fd05a40734c9aff14a734315"
+        },
+        {
+          "path": "recorded-chain.sql",
+          "bytes": 4049,
+          "sha256": "c5e4797d3472de4c0229565daa618044d1e694f59072902b47a4e405fe028644"
+        },
+        {
+          "path": "small.json",
+          "bytes": 1038,
+          "sha256": "c9cf7f226a1681ac6ff4a43f23f8da6d5d01d893dc4e3f2db84006e0ffbcf186"
+        }
+      ]
+    },
+    {
+      "folder": "dust-commitment-path",
+      "about": "A Dust chain's commitment groups at two heights with the paths they give, and the one call of a wallet's sync that reads every coin its walk reached",
+      "items": [
+        7
+      ],
+      "documents": [
+        "docs/private-sync/dust/commitment-path.md#vectors"
+      ],
+      "readers": [
+        "test/features/mod-dust-paths/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "script",
+          "by": "npx tsx test/private-sync/vectors/dust-commitment-path/write-vectors.ts"
+        }
+      ],
+      "checked": "Written again by test/private-sync/vectors-writers.test.ts and compared byte for byte; its reader computes every value again from the code and the test chain",
+      "files": [
+        {
+          "path": "check.json",
+          "bytes": 6473,
+          "sha256": "a374eca30368c01253c69e0f06dc5fcca19d3f0afaa4cb7e8fa23b672809e902"
+        },
+        {
+          "path": "groups.json",
+          "bytes": 83788,
+          "sha256": "769ef6535ec24e8ed304801998dae2c75fd37bf69c711cffd52bdf9333a8a07c"
+        },
+        {
+          "path": "write-vectors.ts",
+          "bytes": 10901,
+          "sha256": "7820cdb150bd923d521d8da417bf550cdc519dd024daf6e2efde3b6fca210e1b"
+        }
+      ]
+    },
+    {
+      "folder": "dust-events",
+      "about": "Real Preprod and Mainnet Dust events, their bytes and the values stored for them",
+      "items": [],
+      "documents": [
+        "docs/private-sync/dust/events.md#test-vector"
+      ],
+      "readers": [
+        "test/private-sync/dust-events-vector.test.ts",
+        "test/features/mod-dust-first-coins/records-vector.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "Read-only queries of the Preprod and Mainnet databases, recorded in the file's source field and in test/ledger/fixtures/dust-events/"
+        }
+      ],
+      "checked": "The values are computed again from the events' bytes by each vendored ledger package; the bytes are the chain's, taken from the record",
+      "files": [
+        {
+          "path": "events.json",
+          "bytes": 13638,
+          "sha256": "b00d6aa3d7158490a2147372fbca8e63f3d2809fb0413a52fe96525a62e3bf69"
+        }
+      ]
+    },
+    {
+      "folder": "dust-generation-path",
+      "about": "A generation tree's groups at three heights, a Night spent in a full group and one in the open group, and what a returning wallet reads again",
+      "items": [
+        7
+      ],
+      "documents": [
+        "docs/private-sync/dust/generation-path.md#vectors"
+      ],
+      "readers": [
+        "test/features/mod-dust-generation-paths/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "script",
+          "by": "npx tsx test/private-sync/vectors/dust-generation-path/write-vectors.ts"
+        }
+      ],
+      "checked": "Written again in memory by its reader and compared byte for byte",
+      "files": [
+        {
+          "path": "groups.json",
+          "bytes": 188345,
+          "sha256": "82e9decad0ebc4f31445ef4e80cf7f00195ff910c61474c264a6347e6e003da1"
+        },
+        {
+          "path": "refresh.json",
+          "bytes": 534,
+          "sha256": "bb514af48ca9c5f168c8c18cb9df5fe1a3c2908183a04735ce032498151c04fa"
+        },
+        {
+          "path": "write-vectors.ts",
+          "bytes": 1044,
+          "sha256": "dffad9bc42ee584af0047dac1d45b9c916c11cb41f4e8ccbdadf0c245260c408"
+        }
+      ]
+    },
+    {
+      "folder": "dust-generations",
+      "about": "A test chain whose ledger changes from 8 to 9: per height, not-ready or the Dust manifest's canonical text",
+      "items": [],
+      "documents": [
+        "docs/private-sync/dust/era.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/module/era-vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/tables/module/era-vectors.test.ts"
+        }
+      ],
+      "checked": "Its test, run without the variable, gives the set again from the code and compares it with the committed files",
+      "files": [
+        {
+          "path": "era.json",
+          "bytes": 8289,
+          "sha256": "ab6ac6fd1278bcec05b5095cdfbc72cbcc7b0b9cd192a25cade07da8a8d8447d"
+        }
+      ]
+    },
+    {
+      "folder": "dust-spends",
+      "about": "Spend-file chunks with their entries, the file and its index at each height of a test chain, a wallet's walk through it, and the file read from a chunk's start as a decoder takes or refuses it",
+      "items": [
+        3,
+        6
+      ],
+      "documents": [
+        "docs/private-sync/dust/spend-file.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/dust-spends.test.ts",
+        "test/features/mod-dust-spends/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "chunks.json: the proof of concept's own encoder, named in its source field"
+        },
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/features/mod-dust-spends/vectors.test.ts (file.json, walk.json)"
+        },
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/tables/dust-spends.test.ts (ranges.json)"
+        }
+      ],
+      "checked": "Every chunk is encoded again by the code and compared byte for byte; the file and the walk are given again by the builder and the walk; the ranges are written again and compared, and each is decoded or refused again",
+      "files": [
+        {
+          "path": "chunks.json",
+          "bytes": 81311,
+          "sha256": "badd9ba9287bf4d85149a4b58333e245bf1acfe13416116d205bf8cb34fe410b"
+        },
+        {
+          "path": "file.json",
+          "bytes": 6269,
+          "sha256": "8989464cca009163a56f7898d2568a42f88b75f08aa0795df634d64d0343621b"
+        },
+        {
+          "path": "ranges.json",
+          "bytes": 2015,
+          "sha256": "1b7d3fc185332771374f9ec5fe79e84d3c5978df5e38371dd193219ad052c150"
+        },
+        {
+          "path": "walk.json",
+          "bytes": 2414,
+          "sha256": "d16d5af8e6ed1d638faec9a4e80acfc7d4b536ddf8df5dbb2aee5d686b232318"
+        }
+      ]
+    },
+    {
+      "folder": "first-coins",
+      "about": "Real first coins and their records, a test era's map and change log at each height with a wallet's matches and change-log range, a record's row, and HTTP exchanges",
+      "items": [
+        4
+      ],
+      "documents": [
+        "docs/private-sync/dust/first-coins.md#test-vectors"
+      ],
+      "readers": [
+        "test/features/mod-dust-first-coins/vectors.test.ts",
+        "test/features/mod-dust-first-coins/records-vector.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/features/mod-dust-first-coins/vectors.test.ts"
+        },
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/features/mod-dust-first-coins/records-vector.test.ts (records.json)"
+        }
+      ],
+      "checked": "Its test, run without the variable, gives the set again from the code and compares it with the committed files",
+      "files": [
+        {
+          "path": "absent.txt",
+          "bytes": 714,
+          "sha256": "4d96d9590d49262b55f35aa1d065fe7ff35977873024edd4460ca01a356c1850"
+        },
+        {
+          "path": "changes-range.txt",
+          "bytes": 886,
+          "sha256": "d35710f0adc76022712d7c3ed25503f4d8d9509e3b581ce621f8156901c04972"
+        },
+        {
+          "path": "fixture-world.json",
+          "bytes": 8316,
+          "sha256": "facff8225d2cd803da9c4f3d49739e32fa6807493523db30b965abe1892fb165"
+        },
+        {
+          "path": "map-moved-on.txt",
+          "bytes": 900,
+          "sha256": "207a837dfd4ac9da82fc21a9aa48458972486460950de7af5651fdf46315e3b1"
+        },
+        {
+          "path": "map-range.txt",
+          "bytes": 856,
+          "sha256": "16cfaa0d7693d944a29a2bc55a5564e7a59cef19911542d993f46f931beecf8b"
+        },
+        {
+          "path": "records.json",
+          "bytes": 4287,
+          "sha256": "6d986f060d4bb6161ef09c0f2bb51d5c76b450fcca480db7c7c52feed575875a"
+        },
+        {
+          "path": "rows.json",
+          "bytes": 17916,
+          "sha256": "324f42930d6e710e056532593ee5a53f431aff5170ec4c3987e331631a2f5ab0"
+        }
+      ]
+    },
+    {
+      "folder": "generations",
+      "about": "A start and 30 heights of a test chain: the names each height publishes, its manifest's canonical text, and each generation's topic message",
+      "items": [],
+      "documents": [
+        "docs/private-sync/common/generations.md",
+        "docs/private-sync/common/generations-topic.md#the-message"
+      ],
+      "readers": [
+        "test/private-sync/tables/module/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/tables/module/vectors.test.ts"
+        }
+      ],
+      "checked": "Its test, run without the variable, gives the set again from the code and compares it with the committed files",
+      "files": [
+        {
+          "path": "messages.json",
+          "bytes": 7290,
+          "sha256": "e32b7f2ec73edec6914f5431b3fd11808e05c568a3a81569aaa2c617bdad0aa8"
+        },
+        {
+          "path": "timeline.json",
+          "bytes": 39169,
+          "sha256": "ead0500325bc79c3d648314515ba546253de3115610023d5f1191b9bb24a9aa5"
+        }
+      ]
+    },
+    {
+      "folder": "ipir-sp",
+      "about": "A table of 2,048 rows at its build and after a block was added: the masks, one call's four answers at each step, and the rows they decode to",
+      "items": [
+        8
+      ],
+      "documents": [
+        "docs/private-sync/ipir-sp/request-and-answer.md#the-vectors"
+      ],
+      "readers": [
+        "test/private-sync/ipir-sp/vectors.test.ts",
+        "native/ipir-sp/core/tests/vectors.rs"
+      ],
+      "writers": [
+        {
+          "kind": "rust-example",
+          "by": "cargo run --locked --release -p ipir-sp-core --example write_vectors (from native/ipir-sp/)"
+        }
+      ],
+      "checked": "Written again, it gives the same bytes; the Rust test fails until the committed files equal them, and the default suite decodes them through the add-on and the WebAssembly",
+      "files": [
+        {
+          "path": "answers-build.bin",
+          "bytes": 45328,
+          "sha256": "14b6d7987637a1dce854d9871944e69a35a48ad8a1966dbe8600f298603106ec"
+        },
+        {
+          "path": "answers-grow.bin",
+          "bytes": 67856,
+          "sha256": "9f4816c81ca173229c0b2c76e26252296851125407d721526003008803d02d30"
+        },
+        {
+          "path": "block-masks-build.bin",
+          "bytes": 29696,
+          "sha256": "dc9743bbcf2c2319de79d074978b2988f56d388cf1d42d2b7977308fbbf64520"
+        },
+        {
+          "path": "block-masks-grow.bin",
+          "bytes": 14848,
+          "sha256": "cf45c596078e2309d6bb614b1d78f7202b93361fae2d8d1954cc847ba52fbcc8"
+        },
+        {
+          "path": "table.json",
+          "bytes": 6906,
+          "sha256": "202082f430f6127ecc22458c3b13134f4a0aee6f40dbf18af5035379189d6c9a"
+        }
+      ]
+    },
+    {
+      "folder": "ipir-sp-client",
+      "about": "Requests built from listed randomness, and five tables with their masks, answers and the true cells of three rows each",
+      "items": [
+        8
+      ],
+      "documents": [
+        "docs/private-sync/ipir-sp/wasm-client.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/ipir-sp/client/vectors.ts",
+        "native/ipir-sp/client/tests/vectors.rs"
+      ],
+      "writers": [
+        {
+          "kind": "rust-example",
+          "by": "cargo run --locked --release -p ipir-sp-client --example write_vectors (from native/ipir-sp/)"
+        }
+      ],
+      "checked": "Written again, it gives the same bytes; the Rust test fails until the committed files equal them, and the client's tests check them through the WebAssembly",
+      "files": [
+        {
+          "path": "answer-2048x2048-row-0.bin",
+          "bytes": 5700,
+          "sha256": "93d15b430423a29177b760a925f7372715e593515b971e46c4d848996e7bece1"
+        },
+        {
+          "path": "answer-2048x2048-row-1025.bin",
+          "bytes": 5700,
+          "sha256": "1bc42f1a39596488135cb01f1ad54ce9022c442123386ac541ce8237ba3363c3"
+        },
+        {
+          "path": "answer-2048x2048-row-2047.bin",
+          "bytes": 5700,
+          "sha256": "1f0fd588a92513aa36409e1e2c32db7d5e3f2039cce9a903bf8b095dbeec14aa"
+        },
+        {
+          "path": "answer-2048x4096-row-0.bin",
+          "bytes": 11332,
+          "sha256": "640a0b8457b9d52e16323a3a6d1f3f634f40a02cc4cacee40518fecf4521ad72"
+        },
+        {
+          "path": "answer-2048x4096-row-1025.bin",
+          "bytes": 11332,
+          "sha256": "bae10a1ef36048d9e0cdb6841174999d2e83c5775ae5c6a913e7bfab2e5f6a72"
+        },
+        {
+          "path": "answer-2048x4096-row-2047.bin",
+          "bytes": 11332,
+          "sha256": "4a33e5e447d742e77b7135b576d504b3bdaefa87204630aad231adc05824d8bf"
+        },
+        {
+          "path": "answer-32768x2048-row-0.bin",
+          "bytes": 5700,
+          "sha256": "02e0f8ad706a9de2d7f70b19e07534c4c0439a6acdea3bd3137e370f17da8673"
+        },
+        {
+          "path": "answer-32768x2048-row-16385.bin",
+          "bytes": 5700,
+          "sha256": "9af170ba3029a1dc1e10e9cc8b0bea1fc43e8368d2a6396b4333c3a1f7a0d3d6"
+        },
+        {
+          "path": "answer-32768x2048-row-32767.bin",
+          "bytes": 5700,
+          "sha256": "080bea611923e246a11608392cc73dd5f1dd3096cf38f78a6510d56f7acf55fc"
+        },
+        {
+          "path": "answer-4096x8192-row-0.bin",
+          "bytes": 22596,
+          "sha256": "a46d3a2565934337c415de9c55b1a9257cbc246ace285cd1e9911cfa4a93c595"
+        },
+        {
+          "path": "answer-4096x8192-row-2049.bin",
+          "bytes": 22596,
+          "sha256": "d350a2fb681b994e2af40efc94eb20d0180e33b1e7ec0170edc9c0ae8cad052f"
+        },
+        {
+          "path": "answer-4096x8192-row-4095.bin",
+          "bytes": 22596,
+          "sha256": "f1764864f6940755b374963fb78b9f13a143b7b959363c57cb7d2e014c7a5b2f"
+        },
+        {
+          "path": "answer-8192x2048-row-0.bin",
+          "bytes": 5700,
+          "sha256": "5b1f525151cd0995795a96c7c6ae06ae123aa7f5950828c83d2a8d9428453e1a"
+        },
+        {
+          "path": "answer-8192x2048-row-4097.bin",
+          "bytes": 5700,
+          "sha256": "35c519fad92362b8d237677caaa1f2b87d93a6ae4b219a0eb55d734c83222bb0"
+        },
+        {
+          "path": "answer-8192x2048-row-8191.bin",
+          "bytes": 5700,
+          "sha256": "2c21e0e518a243fbd96d7f3b7c49d7edf0670f468a8d9293769871bb66a2ef99"
+        },
+        {
+          "path": "masks-2048x2048.bin",
+          "bytes": 14884,
+          "sha256": "d34b7a6c8dcbe41bc379f033ceb8787a8f05a13282a27a28e2b94a295d925026"
+        },
+        {
+          "path": "masks-2048x4096.bin",
+          "bytes": 29732,
+          "sha256": "235360cac04bf88d60f915e681a5b407c7a29cf8999845a498a2cabe6d0724f4"
+        },
+        {
+          "path": "masks-32768x2048.bin",
+          "bytes": 14884,
+          "sha256": "ba6c76a8d57ba2169d17aa6f0cc6fa81aa0efbac32fb9ab884c2c0c96578c33e"
+        },
+        {
+          "path": "masks-4096x8192.bin",
+          "bytes": 59428,
+          "sha256": "49b8e3a327b41b75c8c8698462cc3d86c1c33ebbd7be1195cbc7dfde840230df"
+        },
+        {
+          "path": "masks-8192x2048.bin",
+          "bytes": 14884,
+          "sha256": "3043e33055463a0c1718041a73312e80229dfdace9539097609fb45c79d932fb"
+        },
+        {
+          "path": "requests.json",
+          "bytes": 5651,
+          "sha256": "59a2433e2aa9c03c956c8e3a5c5ee7a38da3cb22521b3c0e4a2c7c5ae3035589"
+        },
+        {
+          "path": "round-trips.json",
+          "bytes": 13021,
+          "sha256": "d2feefce00cbf43ba8adce90ca7fbc83a5cf5f6b7beb6b2c6612c8d22bca367a"
+        }
+      ]
+    },
+    {
+      "folder": "manifest",
+      "about": "The two Mainnet manifests, one at 50 million outputs and one whose first table holds a block of records more than the others, their derived values, the worked examples, what changed since a copy, and manifests a client refuses",
+      "items": [
+        1
+      ],
+      "documents": [
+        "docs/private-sync/common/manifest.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/manifest-vectors.test.ts",
+        "test/private-sync/tables/manifests.ts",
+        "test/private-sync/tables/derive.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "Values the table layer gives, recorded with the design's worked examples; the date pointers and the nullifier entries' and records' bytes written by hand"
+        }
+      ],
+      "checked": "Every value the library can give is computed again by it and compared; the manifests are parsed and written again in the canonical form",
+      "files": [
+        {
+          "path": "changes.json",
+          "bytes": 88107,
+          "sha256": "26207e362277237cbaf8bb881682e0f51197269f2a9f403c7af72d73867d70cb"
+        },
+        {
+          "path": "derived.json",
+          "bytes": 32215,
+          "sha256": "25024d58bc45df5ecda6ed2cce68431bd72ce2d9a99c14012dd7f16240cc36c6"
+        },
+        {
+          "path": "dust-mainnet.json",
+          "bytes": 1713,
+          "sha256": "6b4125c3f307cea37aaaa778e455e9add5f8592d907c4daf40e71f20b4358ebe"
+        },
+        {
+          "path": "examples.json",
+          "bytes": 5983,
+          "sha256": "644e9ef2377b6ba30ebe0f59ce53c2641a5ba13926f2cd1f3ecce6e6018b0448"
+        },
+        {
+          "path": "refusals.json",
+          "bytes": 49387,
+          "sha256": "c11bedd052c07594a0d6c4595b5c829e7c1fb1f5e52862d05b2279578ff0d384"
+        },
+        {
+          "path": "shielded-50-million.json",
+          "bytes": 1132,
+          "sha256": "01ea3942961b0b4ee90e5a0d835c9d3d6fee1a95f5ad67811bc6d8d0a310d406"
+        },
+        {
+          "path": "shielded-mainnet.json",
+          "bytes": 1120,
+          "sha256": "9e9f52c308e3d31efa83fa489aec6b3a6ab8d2cbe3a3ad68c8897edda9be6b14"
+        },
+        {
+          "path": "shielded-table-0-ahead.json",
+          "bytes": 1132,
+          "sha256": "dd3014046f72794ed0c4076e83ef86769b5f4eda2a55433c0373d65a0330d352"
+        }
+      ]
+    },
+    {
+      "folder": "merkle-path",
+      "about": "Two positions of Mainnet's Zswap tree, in a full group and in the open group: what a wallet is given and the path it computes",
+      "items": [
+        7
+      ],
+      "documents": [
+        "docs/private-sync/common/merkle-path.md#vectors"
+      ],
+      "readers": [
+        "test/private-sync/merkle/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "script",
+          "by": "npx tsx test/private-sync/vectors/merkle-path/write-vectors.ts"
+        }
+      ],
+      "checked": "Written again by test/private-sync/vectors-writers.test.ts and compared byte for byte; its reader computes the group's root, the siblings and the root again with the ledger's hash",
+      "files": [
+        {
+          "path": "full-group.json",
+          "bytes": 29004,
+          "sha256": "d2d1957d674a24e8dd8282b1183245e129e19ca725d0f8ce42b1d283b87a97c9"
+        },
+        {
+          "path": "open-group.json",
+          "bytes": 28792,
+          "sha256": "c17aea17f1ad2090599f7d43825dfe18e1f8843411f8f094b8695a04927baa80"
+        },
+        {
+          "path": "write-vectors.ts",
+          "bytes": 3889,
+          "sha256": "66d96fd35ad2ced97503dff28126a6891069592d8ea73d90cfb47d71528599f6"
+        }
+      ]
+    },
+    {
+      "folder": "nullifier-file",
+      "about": "Nullifiers with their entries and 33-byte records, the file of their entries, and a wallet's coins with the positions each matches and where the records settle them",
+      "items": [],
+      "documents": [
+        "docs/private-sync/shielded/nullifier-file.md#vectors",
+        "docs/private-sync/shielded/nullifier-record.md#vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/nullifier-matches.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/tables/nullifier-matches.test.ts"
+        }
+      ],
+      "checked": "Its test, run without the variable, gives the set again from the code and compares it with the committed files",
+      "files": [
+        {
+          "path": "entries.json",
+          "bytes": 3861,
+          "sha256": "61fd7c75a48ff43f87866162933ba16ee6aba9b587e023fe87b396e2d6074208"
+        }
+      ]
+    },
+    {
+      "folder": "output-ciphertext",
+      "about": "Real Preprod shielded outputs with their evidence kind and 224-byte ciphertext, one of them split into its point and elements",
+      "items": [],
+      "documents": [
+        "docs/private-sync/shielded/output-ciphertext.md#test-vector"
+      ],
+      "readers": [
+        "test/private-sync/output-ciphertext-vector.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "A read-only query of the Preprod database, recorded in the file's source field"
+        }
+      ],
+      "checked": "Checked against the vendored ledger package's reading of each output's event; the ciphertexts are the chain's, taken from the record",
+      "files": [
+        {
+          "path": "outputs.json",
+          "bytes": 14245,
+          "sha256": "5bbbcaa23f055f5f50104612cc22ff9c2053c07f3e8bfd7c08fa0481682a4bb9"
+        }
+      ]
+    },
+    {
+      "folder": "parameters",
+      "about": "The parameters route's answer at real heights of Mainnet, Preview and Preprod, under ledger 9 and ledger 8",
+      "items": [],
+      "documents": [
+        "docs/private-sync/common/parameters.md#vectors"
+      ],
+      "readers": [
+        "test/private-sync/parameters-vector.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "Ledger states retained by synced databases (test/ledger/fixtures/ledger-parameters/chains.json), named in the file's source field"
+        }
+      ],
+      "checked": "Each answer is computed again by the module's code from the whole parameters it holds; the parameters are the chain's, taken from the record",
+      "files": [
+        {
+          "path": "parameters.json",
+          "bytes": 11558,
+          "sha256": "5373f3a4aa95f8694aff6f34a6f0cffe09250d2a544443152309ed05d7699abb"
+        }
+      ]
+    },
+    {
+      "folder": "read-record",
+      "about": "Read records of a recorded tape's outputs and of a test chain's, two wallets' decryptions, and a table row with the record cut from it",
+      "items": [],
+      "documents": [
+        "docs/private-sync/shielded/read-record.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/read-record.test.ts",
+        "test/features/mod-shielded-outputs/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "records.json's Preprod part from the outputs of commitments-file/preprod-0-10000.json and output-ciphertext/"
+        },
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/features/mod-shielded-outputs/vectors.test.ts (the test chain's parts)"
+        }
+      ],
+      "checked": "The test chain draws its nonces and points at each build, so its parts are not the same bytes when written again: their readers check every record, pad and coin against the code from the inputs the files hold",
+      "files": [
+        {
+          "path": "decrypt.json",
+          "bytes": 30387,
+          "sha256": "a713275f488f04808cfa1c53d13dae5546cbeedbfb5614cfa456a273ba6c7482"
+        },
+        {
+          "path": "records.json",
+          "bytes": 46615,
+          "sha256": "ecb15b1ad0de17a8e8a6147167188a3488ca9dab90efdd2dbcab9e8aa614de3f"
+        },
+        {
+          "path": "rows.json",
+          "bytes": 10232,
+          "sha256": "f48fbc34fdd3402ae1d67bb0ae4f8b940ba5caa41ab38950ab0826e0bab8e07c"
+        }
+      ]
+    },
+    {
+      "folder": "setup-identifier",
+      "about": "For each of the 16 row counts: the bytes the setup identifier hashes, the identifier, the packing setup's identifier and the first query coefficients",
+      "items": [],
+      "documents": [
+        "docs/private-sync/ipir-sp/setup-identifier.md#test-vectors"
+      ],
+      "readers": [
+        "native/ipir-sp/checks/tests/setup_identifier_vectors.rs",
+        "native/ipir-sp/client/tests/requests.rs"
+      ],
+      "writers": [
+        {
+          "kind": "rust-example",
+          "by": "cargo run --locked --release -p ipir-sp-checks --example setup_identifier_vectors -- ../../test/private-sync/vectors/setup-identifier/identifiers.json (from native/ipir-sp/)"
+        }
+      ],
+      "checked": "Written again, it gives the same bytes; the Rust test fails until the committed file equals them, and builds each hash input and draws the coefficients itself",
+      "files": [
+        {
+          "path": "identifiers.json",
+          "bytes": 16627,
+          "sha256": "385eff5fe74dd3fbc831c02db1c0e7d3127c534147d4fb2b44d5376e188d581e"
+        }
+      ]
+    },
+    {
+      "folder": "shielded-path",
+      "about": "A ledger chain's shielded groups at two heights, with the path of a position in a full group and of one in the open group, and both groups read again at the later height as a refresh reads them",
+      "items": [
+        7
+      ],
+      "documents": [
+        "docs/private-sync/shielded/path.md#vectors"
+      ],
+      "readers": [
+        "test/features/mod-shielded-paths/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "script",
+          "by": "npx tsx test/private-sync/vectors/shielded-path/write-vectors.ts"
+        }
+      ],
+      "checked": "Its coins are drawn afresh at each run, so it is not the same bytes when written again: its reader checks every record, sibling and root against the code from the inputs the file holds",
+      "files": [
+        {
+          "path": "groups.json",
+          "bytes": 83592,
+          "sha256": "4b898b4740beaaa79f81299629340848c0f410eea60e426e7171ad3e68cc222c"
+        },
+        {
+          "path": "write-vectors.ts",
+          "bytes": 5902,
+          "sha256": "1b238109e5b604d67fa25bc1d549b8976e6ae607b01f6380550ca52b5367dc91"
+        }
+      ]
+    },
+    {
+      "folder": "table-follow",
+      "about": "The server's: tables followed block by block over a shielded and a Dust test chain, equal at every height to tables built whole",
+      "items": [],
+      "documents": [],
+      "readers": [
+        "test/private-sync/tables/follow/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/tables/follow/vectors.test.ts"
+        }
+      ],
+      "checked": "Its test, run without the variable, gives the set again from the code and compares it with the committed files",
+      "files": [
+        {
+          "path": "dust.json",
+          "bytes": 356464,
+          "sha256": "7354f3762d92cd887fc3ed0c7be5f2e46e1d10cf80eef48c850ef22434ff8fb2"
+        },
+        {
+          "path": "shielded.json",
+          "bytes": 309305,
+          "sha256": "c86783c15a108d52471845bacc3afc516711db8599e9c673ec397ad072f1dcf8"
+        }
+      ]
+    },
+    {
+      "folder": "table-layout",
+      "about": "The profile's sizes, the shape rule and balanced tables, where records lie, and the four worked examples",
+      "items": [
+        1
+      ],
+      "documents": [
+        "docs/private-sync/common/table-layout.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "Values the table layer gives, recorded with the design's worked examples"
+        }
+      ],
+      "checked": "Every value is computed again by the table layer and compared",
+      "files": [
+        {
+          "path": "examples.json",
+          "bytes": 3949,
+          "sha256": "c833cd3b898018edf062efe04540266c434532f2f243d99b43114276ddd7886a"
+        },
+        {
+          "path": "placement.json",
+          "bytes": 18648,
+          "sha256": "e3997478ea4f27b5c9eec6cd59894f77d5efc6d671cf62c89597d5b1fbd47f74"
+        },
+        {
+          "path": "shapes.json",
+          "bytes": 7827,
+          "sha256": "e2740617ac7a6429c09344fed6453e2cbf2779bab8415f6dc092f5ff0c46bcf7"
+        },
+        {
+          "path": "sizes.json",
+          "bytes": 7271,
+          "sha256": "edd2901764ce0f8bdcde93ae3ec42fd3991cad383c695ff975a6fbdc82f50beb"
+        }
+      ]
+    },
+    {
+      "folder": "window",
+      "about": "A start and 45 heights: the window at each latest height, and whether a call at sample heights is answered, height-gone or height-ahead",
+      "items": [],
+      "documents": [
+        "docs/private-sync/common/window.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/follow/window-vectors.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/tables/follow/window-vectors.test.ts"
+        }
+      ],
+      "checked": "Its test, run without the variable, gives the set again from the code and compares it with the committed files",
+      "files": [
+        {
+          "path": "timeline.json",
+          "bytes": 6465,
+          "sha256": "8ba8932b5afe219acbd1cfc4faa1a93a75af7687f98273508587dded69052ec8"
+        }
+      ]
+    }
+  ]
+}

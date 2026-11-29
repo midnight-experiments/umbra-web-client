@@ -1,2 +1,5 @@
-pss-ipir.wasm
+node_modules/
+dist/
 results/
+*.local
+.env*

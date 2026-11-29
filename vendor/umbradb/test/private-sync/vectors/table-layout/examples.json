@@ -1,0 +1,106 @@
+{
+  "description": "The four worked examples of the derivation rules. Each gives what the server publishes (entries, tables, rows, cols) or the record count it sizes from, then the key, then what a wallet computes. Columns, blocks and a leaf's bytes are inclusive ranges; entryBytes, the bytes of a file entry, is [first, end), as in the manifest's vectors. A group table (records of 8192 bytes) is at most 8 column blocks wide.",
+  "examples": [
+    {
+      "name": "Mainnet, one table: a shielded output at position 30,000",
+      "commitments": {
+        "recordBytes": 98,
+        "entries": 38053,
+        "key": 30000,
+        "expect": {
+          "tables": 1, "rows": 2048, "cols": 2048,
+          "cellsPerRecord": 49, "blocksPerRecord": 1, "recordsPerRow": 41, "recordsPerBlock": 83968,
+          "table": 0, "index": 30000, "unit": 0, "row": 731, "slot": 29, "columns": [1421, 1469], "blocks": [0, 0],
+          "requestsPerTable": 32
+        }
+      },
+      "paths": {
+        "recordBytes": 8192,
+        "treeSize": 38053,
+        "position": 30000,
+        "expect": {
+          "group": 117, "offset": 48, "groups": 149, "fullGroups": 148, "openGroup": 148,
+          "tables": 1, "rows": 2048, "cols": 4096,
+          "cellsPerRecord": 4096, "blocksPerRecord": 2,
+          "unit": 0, "row": 117, "blocks": [0, 1]
+        }
+      }
+    },
+    {
+      "name": "50 million outputs, three tables: the output at position 49,999,999",
+      "commitments": {
+        "recordBytes": 98,
+        "entries": 50000000,
+        "key": 49999999,
+        "expect": {
+          "cellsOneTable": 2450000000,
+          "tables": 3, "rows": 20480, "cols": 40960, "blocksPerTable": 20,
+          "recordsPerBlock": 839680,
+          "table": 1, "index": 16666666, "unit": 19, "indexInBlock": 712746, "row": 17384, "slot": 2,
+          "columns": [39010, 39058],
+          "requestsPerTable": 11, "requests": 33, "maskBlocks": 60
+        }
+      },
+      "paths": {
+        "recordBytes": 8192,
+        "treeSize": 50000000,
+        "position": 49999999,
+        "expect": {
+          "group": 195312, "open": true,
+          "tables": 2, "rows": 24576, "cols": 16384,
+          "table": 0, "index": 97656, "unit": 3, "row": 23928, "blocks": [6, 7]
+        }
+      }
+    },
+    {
+      "name": "50 million outputs, one table: where the nullifier at entry 49,999,999 was spent",
+      "nullifiers": {
+        "fileBytes": 7,
+        "recordBytes": 33,
+        "entries": 50000000,
+        "key": 49999999,
+        "expect": {
+          "entryBytes": [349999993, 350000000],
+          "tables": 1, "rows": 18432, "cols": 47104, "mostPerTable": 62914560,
+          "cellsPerRecord": 17, "recordsPerRow": 120, "recordsPerBlock": 2211840,
+          "table": 0, "index": 49999999, "unit": 22, "indexInBlock": 1339519, "row": 11162, "slot": 79,
+          "columns": [46399, 46415],
+          "requestsPerTable": 32, "maskBlocks": 23
+        }
+      }
+    },
+    {
+      "name": "Dust on Mainnet: a first coin at map index 9,876",
+      "firstCoins": {
+        "recordBytes": 64,
+        "entries": 10410,
+        "key": 9876,
+        "expect": {
+          "tables": 1, "rows": 2048, "cols": 2048,
+          "cellsPerRecord": 32, "recordsPerRow": 64, "recordsPerBlock": 131072,
+          "unit": 0, "row": 154, "slot": 20, "columns": [640, 671]
+        }
+      },
+      "paths": {
+        "recordBytes": 8192,
+        "groupsToday": 3647,
+        "chunk": 38000,
+        "position": 700123,
+        "expect": {
+          "tables": 1, "rows": 12288, "cols": 16384,
+          "group": 2734, "offset": 219, "bytes": [7008, 7039],
+          "unit": 0, "row": 2734, "blocks": [0, 1]
+        }
+      },
+      "generationPaths": {
+        "recordBytes": 8192,
+        "treeSize": 10410,
+        "position": 9876,
+        "expect": {
+          "tables": 1, "rows": 2048, "cols": 4096,
+          "group": 38, "row": 38, "blocks": [0, 1]
+        }
+      }
+    }
+  ]
+}

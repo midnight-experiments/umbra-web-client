@@ -1,0 +1,27 @@
+# Entries 1 to 3 of the first-coins map at the latest height: bytes 4 to 15, If-Match its etag, 206.
+REQUEST
+GET /mod-dust/file/first-coins HTTP/1.1
+Host: umbradb.example
+Range: bytes=4-15
+If-Match: "6299f451e0fcb6d746a87a3a9db7fd2793faf8283269da2c83a075a252e1bae2"
+
+BODY 0
+RESPONSE
+HTTP/1.1 206 Partial Content
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 7
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+accept-ranges: bytes
+etag: "6299f451e0fcb6d746a87a3a9db7fd2793faf8283269da2c83a075a252e1bae2"
+content-type: application/octet-stream
+content-range: bytes 4-15/76
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+BODY 12
+80af673aafd63b8b80af673a

@@ -1,0 +1,22 @@
+# TEST PROFILE tiny: Dust masks at height 90, before the era served, which starts at 95 (410).
+REQUEST
+GET /mod-dust/90/masks/first-coins/0/0?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
+Host: umbradb.example
+
+BODY 0
+RESPONSE
+HTTP/1.1 410 Gone
+content-type: application/json; charset=utf-8
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 101
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+BODY 226 text
+{"code":"era-changed","message":"the height is before the ledger era this server serves, which starts at 95: drop the Dust files and sync again from the manifest of height 100","latest":100,"manifest":"/mod-dust/100/manifest"}

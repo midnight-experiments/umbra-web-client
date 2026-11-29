@@ -1,0 +1,17 @@
+:root{
+/* Radii — pill CTAs, softly-rounded surfaces */
+--radius-xs:6px;--radius-sm:10px;--radius-md:16px;--radius-lg:24px;--radius-pill:999px;
+/* Borders */
+--border-w:1px;
+/* Shadows — dark UI relies on borders + elevation tints more than shadows */
+--shadow-sm:0 1px 2px rgba(0,0,0,0.4);--shadow-md:0 8px 24px rgba(0,0,0,0.45);--shadow-lg:0 24px 64px rgba(0,0,0,0.55);
+--glow-accent:0 0 48px rgba(0,0,254,0.35);
+/* Focus */
+--focus-ring:0 0 0 2px var(--surface-page),0 0 0 4px var(--blue-bright);
+/* Motion */
+--ease-out:cubic-bezier(0.16,1,0.3,1); /* @kind other */
+--ease-inout:cubic-bezier(0.65,0,0.35,1); /* @kind other */
+--dur-fast:150ms; /* @kind other */
+--dur-med:300ms; /* @kind other */
+--dur-slow:600ms; /* @kind other */
+}

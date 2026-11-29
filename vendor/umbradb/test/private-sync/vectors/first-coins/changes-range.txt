@@ -1,0 +1,27 @@
+# Entries 2 to 4 of the change log at the latest height: bytes 16 to 39, If-Match its etag, 206.
+REQUEST
+GET /mod-dust/file/first-coins-changes HTTP/1.1
+Host: umbradb.example
+Range: bytes=16-39
+If-Match: "41b6a4626f16895a61d8f1bcff21950b0f3869c6ec9e1c15b83978ef67c95e73"
+
+BODY 0
+RESPONSE
+HTTP/1.1 206 Partial Content
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 7
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+accept-ranges: bytes
+etag: "41b6a4626f16895a61d8f1bcff21950b0f3869c6ec9e1c15b83978ef67c95e73"
+content-type: application/octet-stream
+content-range: bytes 16-39/56
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+BODY 24
+02000000ce75e83006000000ce75e8300e000000d475e830

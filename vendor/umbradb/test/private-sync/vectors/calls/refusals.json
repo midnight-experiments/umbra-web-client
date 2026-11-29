@@ -1,0 +1,394 @@
+{
+  "description": "Each refusal of the query and masks routes, served from the vector manifests: the module's state (its window of heights, null before the first height is published; for Dust the era's first height when not the manifest's), the request (its method, its path after the host, and its body's length, all zero bytes), and the answer's status, two of its headers (`Content-Type`, and `Retry-After` when it has one) and its exact JSON body. A body is the refusals' { code, message, latest, manifest }, or for 404 and 400 invalid-request the core's envelope. Recorded from the server's answers; the test checks each status and code against the refusals' table, and each latest, manifest and Retry-After against the case's window, written in the test; the messages are recorded as sent.",
+  "cases": [
+    {
+      "why": "No height published since the server started: a call",
+      "module": "mod-shielded",
+      "window": null,
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 1287296
+      },
+      "status": 503,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "retry-after": "5"
+      },
+      "body": {
+        "code": "not-ready",
+        "message": "no height is published yet since the server started: ask again later",
+        "latest": null,
+        "manifest": "/mod-shielded/manifest"
+      }
+    },
+    {
+      "why": "No height published since the server started: masks",
+      "module": "mod-shielded",
+      "window": null,
+      "request": {
+        "method": "GET",
+        "path": "/mod-shielded/3605000/masks/commitments/0/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 0
+      },
+      "status": 503,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "retry-after": "5"
+      },
+      "body": {
+        "code": "not-ready",
+        "message": "no height is published yet since the server started: ask again later",
+        "latest": null,
+        "manifest": "/mod-shielded/manifest"
+      }
+    },
+    {
+      "why": "The request names another genesis",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/commitments?genesis=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "bodyBytes": 1287296
+      },
+      "status": 410,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "chain-changed",
+        "message": "this server serves another chain: drop every file and sync again from the manifest of height 3605000",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "A call that names no genesis: refused by the core before the route runs",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/commitments",
+        "bodyBytes": 1287296
+      },
+      "status": 400,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "error": {
+          "code": "invalid-request",
+          "message": "input/genesis: Invalid input: expected string, received undefined"
+        }
+      }
+    },
+    {
+      "why": "A Dust height below the era's first (here 3,604,995)",
+      "module": "mod-dust",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "eraFirstHeight": 3604995,
+      "request": {
+        "method": "GET",
+        "path": "/mod-dust/3604990/masks/first-coins/0/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 0
+      },
+      "status": 410,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "era-changed",
+        "message": "the height is before the ledger era this server serves, which starts at 3604995: drop the Dust files and sync again from the manifest of height 3605000",
+        "latest": 3605000,
+        "manifest": "/mod-dust/3605000/manifest"
+      }
+    },
+    {
+      "why": "The height a window of 20 has just left: a call",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3604980/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 1287296
+      },
+      "status": 410,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "height-gone",
+        "message": "the height has left this server's window, 3604981 to 3605000: read the manifest of height 3605000 and ask again",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "The height a window of 20 has just left: masks",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "GET",
+        "path": "/mod-shielded/3604980/masks/paths/0/1?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 0
+      },
+      "status": 410,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "height-gone",
+        "message": "the height has left this server's window, 3604981 to 3605000: read the manifest of height 3605000 and ask again",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "One height above the latest",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605001/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 1287296
+      },
+      "status": 409,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "retry-after": "2"
+      },
+      "body": {
+        "code": "height-ahead",
+        "message": "the height is not served yet; the latest is 3605000: ask again later",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "A body one byte short of the call",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 1287295
+      },
+      "status": 400,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "bad-call",
+        "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "A body one byte longer than the call",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 1287297
+      },
+      "status": 400,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "bad-call",
+        "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "An empty body",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/paths?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 0
+      },
+      "status": 400,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "bad-call",
+        "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "A short call whose counts name 2 tables of a name of 1",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d&counts=1,0",
+        "bodyBytes": 40228
+      },
+      "status": 400,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "bad-call",
+        "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "A short call one request longer than its counts",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d&counts=1",
+        "bodyBytes": 80456
+      },
+      "status": 400,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "bad-call",
+        "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "A body of the call's length whose requests the scheme refuses (all zeros)",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 1287296
+      },
+      "status": 400,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "code": "bad-call",
+        "message": "a request of the call is not one the scheme answers at this height; the latest height is 3605000",
+        "latest": 3605000,
+        "manifest": "/mod-shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "A name with no table",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "POST",
+        "path": "/mod-shielded/3605000/query/date-map?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 0
+      },
+      "status": 404,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "error": {
+          "code": "not-found",
+          "message": "this module serves no table of that name at this height"
+        }
+      }
+    },
+    {
+      "why": "A table past the name's tables",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "GET",
+        "path": "/mod-shielded/3605000/masks/commitments/1/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 0
+      },
+      "status": 404,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "error": {
+          "code": "not-found",
+          "message": "that name has no such table at this height"
+        }
+      }
+    },
+    {
+      "why": "A column block past the served ones",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "request": {
+        "method": "GET",
+        "path": "/mod-shielded/3605000/masks/paths/0/2?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 0
+      },
+      "status": 404,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "error": {
+          "code": "not-found",
+          "message": "that table serves no such column block at this height"
+        }
+      }
+    }
+  ]
+}

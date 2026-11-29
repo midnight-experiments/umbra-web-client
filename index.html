@@ -1,20 +1,40 @@
 <!doctype html>
-<meta charset="utf-8">
-<title>IPIR+SP client (wasm)</title>
-<style>body{font:14px/1.4 ui-monospace,monospace;margin:16px}pre{white-space:pre-wrap}</style>
-<h1>IPIR+SP client round trip (C-ABI wasm)</h1>
-<pre id="out">running…</pre>
-<script type="module">
-  import { runAll } from "./ps-wasm.mjs";
-  const out = document.getElementById("out");
-  try {
-    const bytes = await (await fetch("pss-ipir.wasm")).arrayBuffer();
-    const extra = () => (performance.memory ? { jsHeapBytes: performance.memory.usedJSHeapSize } : {});
-    const reports = await runAll(location.origin, bytes, "web-browser", 7, extra);
-    out.textContent = reports.map((r) => JSON.stringify(r)).join("\n");
-    document.title = reports.every((r) => r.match) ? "PASS" : "FAIL";
-  } catch (e) {
-    out.textContent = "error: " + e.stack;
-    document.title = "ERROR";
-  }
-</script>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0000FE" />
+    <title>Umbra private sync wallet</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <div id="frame" class="app theme-blue">
+      <header>
+        <div class="brand">
+          <svg viewBox="0 0 343.02 343.02" role="img" aria-label="Midnight">
+            <path d="m171.51,0C76.79,0,0,76.79,0,171.51s76.79,171.51,171.51,171.51,171.51-76.79,171.51-171.51S266.23,0,171.51,0Zm0,311.39c-77.13,0-139.88-62.75-139.88-139.88S94.37,31.62,171.51,31.62s139.88,62.75,139.88,139.88-62.75,139.88-139.88,139.88Z" />
+            <rect x="155.41" y="155.41" width="32.2" height="32.2" />
+            <rect x="155.41" y="104.58" width="32.2" height="32.2" />
+            <rect x="155.41" y="53.75" width="32.2" height="32.2" />
+          </svg>
+          <h1>Private sync wallet</h1>
+          <span id="network" class="badge accent"></span>
+        </div>
+        <nav role="tablist" aria-label="Sections">
+          <button id="tab-wallet" class="tab active" type="button" role="tab" data-action="tab" data-tab="wallet">Wallet</button>
+          <button id="tab-details" class="tab" type="button" role="tab" data-action="tab" data-tab="details">Details</button>
+          <button id="tab-config" class="tab" type="button" role="tab" data-action="tab" data-tab="config">Config</button>
+        </nav>
+      </header>
+      <main id="app"></main>
+      <footer id="bar" hidden></footer>
+      <div id="sheet" hidden></div>
+    </div>
+    <script type="module" src="/src/ui/main.ts"></script>
+  </body>
+</html>

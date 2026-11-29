@@ -1,0 +1,31 @@
+# TEST PROFILE tiny, commitments split into 2 tables (4 requests to each in a full call): a short call of rows 5 and 2 of table 1 at height 100 (counts=0,2, 172 bytes) answered with their 2 answers, 96 bytes (200).
+REQUEST
+POST /mod-shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a&counts=0,2 HTTP/1.1
+Host: umbradb.example
+Content-Type: application/octet-stream
+Content-Length: 172
+
+BODY 172
+53544e510500000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000053544e51020000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000
+00000000000000000000000000000000000000000000000000000000
+RESPONSE
+HTTP/1.1 200 OK
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 101
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+content-type: application/octet-stream
+content-length: 96
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+BODY 96
+53544e4125196354b23324858225b1e287027e0ab31575ce035ed38c19e0ebd670fe7c8f
+7b0b4668605054cdeb71a73353544e410ad0386312f391854c53f5d686353b26dce98e39
+6aee6cb4a3dbd2b440f92a1cac88b87a29b41a2fdab8d1fa

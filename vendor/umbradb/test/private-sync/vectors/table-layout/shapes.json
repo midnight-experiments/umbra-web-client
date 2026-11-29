@@ -1,0 +1,416 @@
+{
+  "description": "The shape rule, column block first, and balanced tables: for records of recordBytes bytes, the fewest tables N whose shape holds ceil(records / N). Records of 8192 bytes are group records: a group table is at most 8 column blocks wide (16384 columns), 4 groups a row. Records of 33 bytes are the nullifier records, a table of records by the entry's position in the nullifier file. builds: the allocation at a start, for entries plus one chunk.",
+  "records": [
+    {
+      "recordBytes": 98,
+      "records": 0,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 98,
+      "records": 1,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 98,
+      "records": 41,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 98,
+      "records": 83968,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 98,
+      "records": 83969,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 98,
+      "records": 100000,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 98,
+      "records": 1000000,
+      "tables": 1,
+      "rows": 4096,
+      "cols": 12288
+    },
+    {
+      "recordBytes": 98,
+      "records": 2000000,
+      "tables": 1,
+      "rows": 6144,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 98,
+      "records": 10000000,
+      "tables": 1,
+      "rows": 16384,
+      "cols": 30720
+    },
+    {
+      "recordBytes": 98,
+      "records": 21495808,
+      "tables": 1,
+      "rows": 16384,
+      "cols": 65536
+    },
+    {
+      "recordBytes": 98,
+      "records": 21495809,
+      "tables": 2,
+      "rows": 14336,
+      "cols": 38912
+    },
+    {
+      "recordBytes": 98,
+      "records": 50000000,
+      "tables": 3,
+      "rows": 20480,
+      "cols": 40960
+    },
+    {
+      "recordBytes": 98,
+      "records": 100000000,
+      "tables": 5,
+      "rows": 20480,
+      "cols": 49152
+    },
+    {
+      "recordBytes": 64,
+      "records": 0,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 64,
+      "records": 10410,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 64,
+      "records": 120410,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 64,
+      "records": 1000000,
+      "tables": 1,
+      "rows": 4096,
+      "cols": 8192
+    },
+    {
+      "recordBytes": 64,
+      "records": 10000000,
+      "tables": 1,
+      "rows": 12288,
+      "cols": 26624
+    },
+    {
+      "recordBytes": 8192,
+      "records": 0,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 8192,
+      "records": 41,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 8192,
+      "records": 149,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 8192,
+      "records": 259,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 8192,
+      "records": 391,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 8192,
+      "records": 461,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 8192,
+      "records": 3647,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 8192
+    },
+    {
+      "recordBytes": 8192,
+      "records": 3907,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 8192
+    },
+    {
+      "recordBytes": 8192,
+      "records": 7813,
+      "tables": 1,
+      "rows": 4096,
+      "cols": 8192
+    },
+    {
+      "recordBytes": 8192,
+      "records": 39063,
+      "tables": 1,
+      "rows": 10240,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 8192,
+      "records": 41647,
+      "tables": 1,
+      "rows": 12288,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 8192,
+      "records": 131072,
+      "tables": 1,
+      "rows": 32768,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 8192,
+      "records": 131073,
+      "tables": 2,
+      "rows": 18432,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 8192,
+      "records": 195313,
+      "tables": 2,
+      "rows": 24576,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 8192,
+      "records": 262144,
+      "tables": 2,
+      "rows": 32768,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 8192,
+      "records": 262145,
+      "tables": 3,
+      "rows": 22528,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 8192,
+      "records": 390625,
+      "tables": 3,
+      "rows": 32768,
+      "cols": 16384
+    },
+    {
+      "recordBytes": 33,
+      "records": 0,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 33,
+      "records": 38053,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 33,
+      "records": 66053,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 33,
+      "records": 100000,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 33,
+      "records": 245760,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048
+    },
+    {
+      "recordBytes": 33,
+      "records": 245761,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096
+    },
+    {
+      "recordBytes": 33,
+      "records": 1000000,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 10240
+    },
+    {
+      "recordBytes": 33,
+      "records": 2000000,
+      "tables": 1,
+      "rows": 4096,
+      "cols": 10240
+    },
+    {
+      "recordBytes": 33,
+      "records": 10000000,
+      "tables": 1,
+      "rows": 8192,
+      "cols": 22528
+    },
+    {
+      "recordBytes": 33,
+      "records": 25000000,
+      "tables": 1,
+      "rows": 12288,
+      "cols": 34816
+    },
+    {
+      "recordBytes": 33,
+      "records": 50000000,
+      "tables": 1,
+      "rows": 18432,
+      "cols": 47104
+    },
+    {
+      "recordBytes": 33,
+      "records": 62914560,
+      "tables": 1,
+      "rows": 16384,
+      "cols": 65536
+    },
+    {
+      "recordBytes": 33,
+      "records": 62914561,
+      "tables": 2,
+      "rows": 14336,
+      "cols": 38912
+    },
+    {
+      "recordBytes": 33,
+      "records": 100000000,
+      "tables": 2,
+      "rows": 18432,
+      "cols": 47104
+    }
+  ],
+  "builds": [
+    {
+      "module": "mod-shielded",
+      "name": "commitments",
+      "recordBytes": 98,
+      "entries": 38053,
+      "chunk": 28000,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048,
+      "capacity": 66053
+    },
+    {
+      "module": "mod-shielded",
+      "name": "nullifiers",
+      "recordBytes": 33,
+      "entries": 38053,
+      "chunk": 28000,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048,
+      "capacity": 66053
+    },
+    {
+      "module": "mod-shielded",
+      "name": "paths",
+      "recordBytes": 8192,
+      "entries": 149,
+      "chunk": 110,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096,
+      "capacity": 259
+    },
+    {
+      "module": "mod-dust",
+      "name": "paths",
+      "recordBytes": 8192,
+      "entries": 3647,
+      "chunk": 38000,
+      "tables": 1,
+      "rows": 12288,
+      "cols": 16384,
+      "capacity": 41647
+    },
+    {
+      "module": "mod-dust",
+      "name": "first-coins",
+      "recordBytes": 64,
+      "entries": 10410,
+      "chunk": 110000,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 2048,
+      "capacity": 120410
+    },
+    {
+      "module": "mod-dust",
+      "name": "generation-paths",
+      "recordBytes": 8192,
+      "entries": 41,
+      "chunk": 420,
+      "tables": 1,
+      "rows": 2048,
+      "cols": 4096,
+      "capacity": 461
+    }
+  ]
+}

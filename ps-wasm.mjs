@@ -1,5 +1,5 @@
-// The C-ABI WebAssembly client (wasm/src/lib.rs, the proof of concept's pss-ipir.wasm) and the platform round trip.
-// No Node or browser import: used by index.html and node-run.mjs alike.
+// The C-ABI WebAssembly client (ipir-sp-client.wasm of universal-gpu-reinspire-client, `wasm/src/lib.rs`) and the
+// platform round trip. No Node or browser import: used by round-trip.html and node-run.mjs alike.
 
 export async function loadClientWasm(bytes) {
   let memory;
@@ -26,12 +26,13 @@ export async function loadClientWasm(bytes) {
   const error = () => new TextDecoder().decode(view().slice(x.error_ptr(), x.error_ptr() + x.error_len()));
 
   class Client {
-    constructor(rows, cols, seed, snapshot, masks) {
-      const [s, n, m] = [put(seed), put(snapshot), put(masks)];
+    // A table's setup depends on its rows alone; the masks are the table's own.
+    constructor(rows, cols, masks) {
+      const m = put(masks);
       this.rows = rows;
       this.cols = cols;
-      this.handle = x.client_new(rows, cols, s, n, m, masks.length);
-      x.dealloc(s, 32), x.dealloc(n, 32), x.dealloc(m, masks.length);
+      this.handle = x.client_new(rows, cols, m, masks.length);
+      x.dealloc(m, masks.length);
       if (!this.handle) throw new Error(error());
     }
     request(row) {
@@ -49,8 +50,13 @@ export async function loadClientWasm(bytes) {
       const out = x.alloc(len);
       const status = x.decode(this.handle, request.state, a, answer.length, out, len);
       const row = view().slice(out, out + len);
-      x.dealloc(a, answer.length), x.dealloc(out, len), x.request_free(request.state);
-      if (status !== 0) throw new Error(error());
+      x.dealloc(a, answer.length), x.dealloc(out, len);
+      // A decode that succeeds frees the request's state; one that fails leaves it to the caller.
+      if (status !== 0) {
+        const message = error();
+        x.request_free(request.state);
+        throw new Error(message);
+      }
       return row;
     }
     free() {
@@ -60,7 +66,6 @@ export async function loadClientWasm(bytes) {
   return { Client, instantiateMs, memoryBytes: () => memory.buffer.byteLength };
 }
 
-const unhex = (s) => Uint8Array.from(s.match(/../g), (h) => parseInt(h, 16));
 const median = (v) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)];
 const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -73,7 +78,7 @@ export async function runAll(base, wasmBytes, platform, n = 7, extra = () => ({}
   for (const t of tables) {
     const masks = await get(`/t/${t.name}/masks`);
     let t0 = performance.now();
-    const client = new wasm.Client(t.rows, t.cols, unhex(t.seed), unhex(t.snapshot), masks);
+    const client = new wasm.Client(t.rows, t.cols, masks);
     const loadMs = performance.now() - t0;
     const q = [], d = [];
     let ok = true, requestBytes = 0, answerBytes = 0;

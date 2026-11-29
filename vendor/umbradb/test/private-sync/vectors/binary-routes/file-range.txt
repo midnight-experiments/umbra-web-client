@@ -1,0 +1,27 @@
+# A file route: the second 36-byte entry, by Range, only while the file is the one If-Match names (206).
+REQUEST
+GET /demo/file/commitments HTTP/1.1
+Host: umbradb.example
+Range: bytes=36-71
+If-Match: "107de2bc788e11029f7851f8e1b0b5afb4e34379c709fc840689ebd3d1f51b5b"
+
+BODY 0
+RESPONSE
+HTTP/1.1 206 Partial Content
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 7
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+accept-ranges: bytes
+etag: "107de2bc788e11029f7851f8e1b0b5afb4e34379c709fc840689ebd3d1f51b5b"
+content-type: application/octet-stream
+content-range: bytes 36-71/72
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+BODY 36
+2425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647

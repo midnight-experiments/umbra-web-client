@@ -1,0 +1,24 @@
+# TEST PROFILE tiny: a call to nullifiers, a name the manifest of height 100 does not have (404, the core's envelope).
+REQUEST
+POST /mod-shielded/100/query/nullifiers?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
+Host: umbradb.example
+Content-Type: application/octet-stream
+Content-Length: 0
+
+BODY 0
+RESPONSE
+HTTP/1.1 404 Not Found
+content-type: application/json; charset=utf-8
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 101
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+BODY 98 text
+{"error":{"code":"not-found","message":"this module serves no table of that name at this height"}}

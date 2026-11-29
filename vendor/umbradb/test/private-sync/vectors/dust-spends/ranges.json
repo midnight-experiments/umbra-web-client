@@ -1,0 +1,51 @@
+{
+ "about": "Bytes of file/spends as a wallet reads them from chunk k's start (its entry in spends-chunks), with k: the chunks a decoder gives, or why it refuses the bytes. The entries are those of the worked chunk of chunks.json. A range read from chunk k begins at entry 4,096 k, and every chunk but its last holds 4,096 entries. Written by test/private-sync/tables/dust-spends.test.ts.",
+ "ranges": [
+  {
+   "name": "chunk 0, the file's first",
+   "chunk": 0,
+   "bytes": "5053534455535431000304678089b9d7060701020304a0b0c0d0ffeeddcc018827040013dc010d010100818080808080808080020300000b",
+   "decoded": [
+    {
+     "first": 0,
+     "count": 3
+    }
+   ]
+  },
+  {
+   "name": "chunk 1, still filling",
+   "chunk": 1,
+   "bytes": "505353445553543180200304678089b9d7060701020304a0b0c0d0ffeeddcc018827040013dc010d010100818080808080808080020300000b",
+   "decoded": [
+    {
+     "first": 4096,
+     "count": 3
+    }
+   ]
+  },
+  {
+   "name": "a chunk whose first entry is not 4,096 k",
+   "chunk": 0,
+   "bytes": "5053534455535431050304678089b9d7060701020304a0b0c0d0ffeeddcc018827040013dc010d010100818080808080808080020300000b",
+   "refused": "it begins at entry 5, not 0"
+  },
+  {
+   "name": "chunk 1's bytes read as chunk 0",
+   "chunk": 0,
+   "bytes": "505353445553543180200304678089b9d7060701020304a0b0c0d0ffeeddcc018827040013dc010d010100818080808080808080020300000b",
+   "refused": "it begins at entry 4096, not 0"
+  },
+  {
+   "name": "chunk 0's bytes read as chunk 1",
+   "chunk": 1,
+   "bytes": "5053534455535431000304678089b9d7060701020304a0b0c0d0ffeeddcc018827040013dc010d010100818080808080808080020300000b",
+   "refused": "it begins at entry 0, not 4096"
+  },
+  {
+   "name": "a chunk of fewer than 4,096 entries followed by another",
+   "chunk": 0,
+   "bytes": "5053534455535431000204678089b9d7060701020304a0b0c0d0018827020013020101020000505353445553543102010467e489b9d70614ffeeddcc0001000b00818080808080808080020100",
+   "refused": "its first chunk holds 2 entries, not 4096, and another follows it"
+  }
+ ]
+}

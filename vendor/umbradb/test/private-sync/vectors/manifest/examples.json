@@ -1,0 +1,210 @@
+{
+  "description": "The worked examples of the derivation rules, as recorded by the design's derivation script. Each names a manifest of this folder, the key or position a wallet holds, and what it derives. Ranges are [first, end): the end is not in them; `columns` and `blocks` are inclusive, as in the table-layout vectors. Example 3 is the specification's, the nullifier table read by the entry's position (33-byte records), where the script recorded an earlier layout of that table. A group table is at most 8 column blocks wide: example 2's paths are two tables of 24,576 × 16,384 and example 4's Dust paths 12,288 rows, where the script recorded one table of 16,384 × 49,152 and 6,144 rows.",
+  "examples": [
+    {
+      "name": "Mainnet, one table: a shielded output at position 30,000",
+      "module": "mod-shielded",
+      "manifest": "shielded-mainnet.json",
+      "commitments": {
+        "position": 30000,
+        "expect": {
+          "entryBytes": [1080000, 1080036],
+          "tables": 1,
+          "rows": 2048,
+          "table": 0,
+          "index": 30000,
+          "unit": 0,
+          "row": 731,
+          "slot": 29,
+          "columns": [1421, 1469],
+          "blocks": [0, 0],
+          "blocksHoldingRecords": 1,
+          "requestsPerTable": 32
+        }
+      },
+      "paths": {
+        "position": 30000,
+        "expect": {
+          "group": 117,
+          "offset": 48,
+          "fileEntries": 148,
+          "open": false,
+          "openGroup": 148,
+          "tables": 1,
+          "rows": 2048,
+          "table": 0,
+          "index": 117,
+          "unit": 0,
+          "row": 117,
+          "slot": 0,
+          "columns": [0, 4095],
+          "blocks": [0, 1],
+          "blocksHoldingRecords": 2,
+          "requestsPerTable": 32
+        }
+      }
+    },
+    {
+      "name": "50 million outputs, three tables: the output at position 49,999,999",
+      "module": "mod-shielded",
+      "manifest": "shielded-50-million.json",
+      "commitments": {
+        "position": 49999999,
+        "expect": {
+          "cellsOneTable": 2450000000,
+          "entryBytes": [1799999964, 1800000000],
+          "tables": 3,
+          "rows": 20480,
+          "table": 1,
+          "index": 16666666,
+          "unit": 19,
+          "row": 17384,
+          "slot": 2,
+          "columns": [39010, 39058],
+          "blocks": [19, 19],
+          "blocksHoldingRecords": 20,
+          "requestsPerTable": 11
+        }
+      },
+      "paths": {
+        "position": 49999999,
+        "expect": {
+          "group": 195312,
+          "fileEntries": 195312,
+          "open": true,
+          "openGroup": 195312,
+          "tables": 2,
+          "rows": 24576,
+          "table": 0,
+          "index": 97656,
+          "unit": 3,
+          "row": 23928,
+          "slot": 0,
+          "columns": [12288, 16383],
+          "blocks": [6, 7],
+          "blocksHoldingRecords": 8,
+          "requestsPerTable": 16
+        }
+      }
+    },
+    {
+      "name": "50 million outputs, one table: where the nullifier at entry 49,999,999 was spent",
+      "module": "mod-shielded",
+      "manifest": "shielded-50-million.json",
+      "nullifiers": {
+        "position": 49999999,
+        "expect": {
+          "entryBytes": [349999993, 350000000],
+          "tables": 1,
+          "rows": 18432,
+          "table": 0,
+          "index": 49999999,
+          "unit": 22,
+          "row": 11162,
+          "slot": 79,
+          "columns": [46399, 46415],
+          "blocks": [22, 22],
+          "blocksHoldingRecords": 23,
+          "requestsPerTable": 32
+        }
+      }
+    },
+    {
+      "name": "Dust on Mainnet: a first coin at map index 9,876",
+      "module": "mod-dust",
+      "manifest": "dust-mainnet.json",
+      "first-coins": {
+        "key": 9876,
+        "expect": {
+          "tables": 1,
+          "rows": 2048,
+          "table": 0,
+          "index": 9876,
+          "unit": 0,
+          "row": 154,
+          "slot": 20,
+          "columns": [640, 671],
+          "blocks": [0, 0],
+          "blocksHoldingRecords": 1,
+          "requestsPerTable": 32
+        }
+      },
+      "paths": {
+        "position": 700123,
+        "expect": {
+          "group": 2734,
+          "offset": 219,
+          "leafBytes": [7008, 7040],
+          "tables": 1,
+          "rows": 12288,
+          "table": 0,
+          "index": 2734,
+          "unit": 0,
+          "row": 2734,
+          "slot": 0,
+          "columns": [0, 4095],
+          "blocks": [0, 1],
+          "blocksHoldingRecords": 2,
+          "requestsPerTable": 32
+        }
+      },
+      "generation-paths": {
+        "position": 9876,
+        "expect": {
+          "group": 38,
+          "tables": 1,
+          "rows": 2048,
+          "table": 0,
+          "index": 38,
+          "unit": 0,
+          "row": 38,
+          "slot": 0,
+          "columns": [0, 4095],
+          "blocks": [0, 1],
+          "blocksHoldingRecords": 2,
+          "requestsPerTable": 32
+        }
+      }
+    }
+  ],
+  "mainnetShapes": {
+    "description": "The fewest tables of the shape rule for the records each Mainnet manifest gives, with no chunk: what the derivation script recorded. A server publishes its allocation's rows (the Dust paths: 12,288) and the served columns.",
+    "shapes": [
+      {
+        "module": "mod-shielded",
+        "name": "commitments",
+        "tables": 1,
+        "rows": 2048,
+        "cols": 2048
+      },
+      {
+        "module": "mod-shielded",
+        "name": "paths",
+        "tables": 1,
+        "rows": 2048,
+        "cols": 4096
+      },
+      {
+        "module": "mod-dust",
+        "name": "paths",
+        "tables": 1,
+        "rows": 2048,
+        "cols": 8192
+      },
+      {
+        "module": "mod-dust",
+        "name": "first-coins",
+        "tables": 1,
+        "rows": 2048,
+        "cols": 2048
+      },
+      {
+        "module": "mod-dust",
+        "name": "generation-paths",
+        "tables": 1,
+        "rows": 2048,
+        "cols": 4096
+      }
+    ]
+  }
+}

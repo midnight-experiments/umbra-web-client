@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Web round trip from a clean checkout: builds the C-ABI wasm and the test server in the Rust repository
-# (RUST_CLIENT, default ../universal-gpu-reinspire-client), starts the server with this folder as its web root, runs the
-# round trip in Node, then in a headless Chrome (skipped with BROWSER=none), and checks every report matched.
+# (RUST_CLIENT, default ../universal-gpu-reinspire-client), imports what it built for the Web into
+# vendor/universal-client/, starts the server with this folder as its web root, runs the round trip in Node, then in
+# a headless Chrome (skipped with BROWSER=none), and checks every report matched.
 #
 #   scripts/test.sh                 PORT (8787), RUST_CLIENT, BROWSER (path to a Chrome-compatible browser, or none)
 set -euo pipefail
@@ -13,7 +14,7 @@ BROWSER="${BROWSER:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
 "$RUST/scripts/build-web.sh"
 "$RUST/scripts/build-server.sh"
-cp "$RUST/dist/web/pss-ipir.wasm" "$HERE/pss-ipir.wasm"
+"$HERE/scripts/import-universal-client.sh" "$RUST"
 
 mkdir -p "$HERE/results"
 REPORTS="$HERE/results/reports.jsonl"
@@ -37,7 +38,7 @@ node "$HERE/node-run.mjs" "$BASE"
 
 if [[ "$BROWSER" != none && -x "$BROWSER" ]]; then
   echo "== Browser (headless): $BROWSER"
-  "$BROWSER" --headless=new --disable-gpu --no-first-run --user-data-dir="$PROFILE" "http://localhost:$PORT/" \
+  "$BROWSER" --headless=new --disable-gpu --no-first-run --user-data-dir="$PROFILE" "http://localhost:$PORT/round-trip.html" \
     > "$HERE/results/browser.log" 2>&1 &
   CHROME=$!
   for _ in $(seq 1 120); do [[ "$(grep -c '"web-browser"' "$REPORTS")" -ge 3 ]] && break; sleep 0.5; done

@@ -1,0 +1,25 @@
+# A file route without a range: the whole file (200), sent chunked, with its ETag.
+REQUEST
+GET /demo/file/commitments HTTP/1.1
+Host: umbradb.example
+
+BODY 0
+RESPONSE
+HTTP/1.1 200 OK
+cache-control: no-store
+x-content-type-options: nosniff
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+referrer-policy: no-referrer
+X-Umbra-View: finalized
+X-Umbra-Height: 7
+X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
+accept-ranges: bytes
+etag: "107de2bc788e11029f7851f8e1b0b5afb4e34379c709fc840689ebd3d1f51b5b"
+content-type: application/octet-stream
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+BODY 72
+000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223
+2425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647

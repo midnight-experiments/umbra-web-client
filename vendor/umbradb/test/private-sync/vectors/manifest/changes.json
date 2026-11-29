@@ -1,0 +1,1054 @@
+{
+  "description": "What a wallet reads again, from the manifest of its copy and the one it reads now. `restart` is absent when the chain and era are the same; `dropped` are the copy's names to drop; each name lists what to read of its file (with `If-Match` its etag) and the masks at the new height. Ranges are [first, end). Each case's expected value is a recorded result: the library's output when the case was written, not worked out apart from it. Each is also checked against a property that does not depend on it: a wallet that applies it to the masks it held at the copy's height ends with the masks a fresh wallet downloads at the new height.",
+  "cases": [
+    {
+      "name": "Nothing grew",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605003,\"blockHash\":\"6ec0272a9dd37d93ad65fe81851ebecdb67f31cc0b9a0f4baa200f92a16180c8\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604984,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": []
+      }
+    },
+    {
+      "name": "Entries appended within a block; the open group gained leaves",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38060,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38060,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"676b8bb84ce7267dd520deca4811c8f10a53e636352f06987f42fe425acedd80\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [38053, 38060]
+              ],
+              "bytes": [
+                [1369908, 1370160]
+              ],
+              "ifMatch": "d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/commitments/0/0"
+              }
+            ]
+          },
+          {
+            "name": "nullifiers",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [38053, 38060]
+              ],
+              "bytes": [
+                [266371, 266420]
+              ],
+              "ifMatch": "676b8bb84ce7267dd520deca4811c8f10a53e636352f06987f42fe425acedd80"
+            },
+            "masks": []
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/paths/0/1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Entries across a block boundary; a group became full",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":83960,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":83980,\"tables\":1,\"rows\":2048,\"cols\":4096,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [83960, 83980]
+              ],
+              "bytes": [
+                [3022560, 3023280]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/commitments/0/0"
+              },
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/commitments/0/1"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [327, 328]
+              ],
+              "bytes": [
+                [10464, 10496]
+              ],
+              "ifMatch": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf"
+            },
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/paths/0/0"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/paths/0/1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "A new column block after a full one",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":83968,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":83975,\"tables\":1,\"rows\":2048,\"cols\":4096,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [83968, 83975]
+              ],
+              "bytes": [
+                [3022848, 3023100]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/commitments/0/1"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/paths/0/0"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "A group unit that was full: the next unit read whole",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":524288,\"tables\":1,\"rows\":2048,\"cols\":14336,\"etag\":\"6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":524300,\"tables\":1,\"rows\":2048,\"cols\":14336,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":8192,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [524288, 524300]
+              ],
+              "bytes": [
+                [18874368, 18874800]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 6,
+                "route": "3605001/masks/commitments/0/6"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 2,
+                "route": "3605001/masks/paths/0/2"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 3,
+                "route": "3605001/masks/paths/0/3"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Leaves within one half of a group: that half's block",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":37888,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":37900,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [37888, 37900]
+              ],
+              "bytes": [
+                [1363968, 1364400]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/commitments/0/0"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/paths/0/0"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "The copy's open group from its first half into its second: both blocks",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38000,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [38000, 38053]
+              ],
+              "bytes": [
+                [1368000, 1369908]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/commitments/0/0"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/paths/0/0"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/paths/0/1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Leaves across groups: the halves of each, joined per block",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":37800,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":37900,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [37800, 37900]
+              ],
+              "bytes": [
+                [1360800, 1364400]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/commitments/0/0"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [147, 148]
+              ],
+              "bytes": [
+                [4704, 4736]
+              ],
+              "ifMatch": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf"
+            },
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/paths/0/0"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/paths/0/1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Leaves across units: the last group's half, and the new unit whole",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":524200,\"tables\":1,\"rows\":2048,\"cols\":14336,\"etag\":\"6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":524300,\"tables\":1,\"rows\":2048,\"cols\":14336,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":8192,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [524200, 524300]
+              ],
+              "bytes": [
+                [18871200, 18874800]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 6,
+                "route": "3605001/masks/commitments/0/6"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [2047, 2048]
+              ],
+              "bytes": [
+                [65504, 65536]
+              ],
+              "ifMatch": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf"
+            },
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/paths/0/1"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 2,
+                "route": "3605001/masks/paths/0/2"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 3,
+                "route": "3605001/masks/paths/0/3"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Leaves in two group tables: each group's half in its own table",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":8861000,\"blockHash\":\"29d282d0b483ac7fbb720a7a9860f634f860cc86e6045a0f04d93ebcc3ed78d3\",\"blockTime\":\"2027-11-24T12:00:00Z\",\"oldestHeight\":8860981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":50000000,\"tables\":3,\"rows\":20480,\"cols\":40960,\"etag\":\"ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":50000000,\"tables\":1,\"rows\":18432,\"cols\":47104,\"etag\":\"8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":2,\"rows\":24576,\"cols\":16384,\"root\":\"beafd7f6552565240760311d74c62ab20f84ffc0dc21e254336e4acb39f446c5\",\"openRoot\":\"61acb730c49212738de63fd8ac3ae0f66c10ffab8f46336b53020a4e4d26398c\",\"etag\":\"2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133\"},\"date-map\":{\"entries\":615,\"etag\":\"a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":8861001,\"blockHash\":\"6fc69b8c16dd223c41fe59ae19ae460ed1cb08d267fe0d7409af9d7ca2562880\",\"blockTime\":\"2027-11-24T12:00:00Z\",\"oldestHeight\":8860982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":50000200,\"tables\":3,\"rows\":20480,\"cols\":40960,\"etag\":\"fa8b2b27c74c88b4a68e13ef86da01abed6abe68b962529e7f0c1fb882890747\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":50000000,\"tables\":1,\"rows\":18432,\"cols\":47104,\"etag\":\"8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":2,\"rows\":24576,\"cols\":16384,\"root\":\"beafd7f6552565240760311d74c62ab20f84ffc0dc21e254336e4acb39f446c5\",\"openRoot\":\"61acb730c49212738de63fd8ac3ae0f66c10ffab8f46336b53020a4e4d26398c\",\"etag\":\"002a738d4b3abe9e8c058a7578f0672502e2d7f767498d3f42daee1ac98ebe68\"},\"date-map\":{\"entries\":615,\"etag\":\"a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [50000000, 50000200]
+              ],
+              "bytes": [
+                [1800000000, 1800007200]
+              ],
+              "ifMatch": "fa8b2b27c74c88b4a68e13ef86da01abed6abe68b962529e7f0c1fb882890747"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 19,
+                "route": "8861001/masks/commitments/0/19"
+              },
+              {
+                "name": "commitments",
+                "table": 1,
+                "block": 19,
+                "route": "8861001/masks/commitments/1/19"
+              },
+              {
+                "name": "commitments",
+                "table": 2,
+                "block": 19,
+                "route": "8861001/masks/commitments/2/19"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [195312, 195313]
+              ],
+              "bytes": [
+                [6249984, 6250016]
+              ],
+              "ifMatch": "002a738d4b3abe9e8c058a7578f0672502e2d7f767498d3f42daee1ac98ebe68"
+            },
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 7,
+                "route": "8861001/masks/paths/0/7"
+              },
+              {
+                "name": "paths",
+                "table": 1,
+                "block": 6,
+                "route": "8861001/masks/paths/1/6"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "`changed` newer on one block",
+      "module": "mod-dust",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923157,\"etag\":\"90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":150000,\"tables\":1,\"rows\":2048,\"cols\":4096,\"changed\":[[3604990,3604990]],\"etag\":\"326bc7268835372957f44a88142a3d1db737c3a4ee8c12b697b570d316c5f815\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1240,\"etag\":\"8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3604990,3604990]],\"etag\":\"9064d82e3fad84067096dba22344f4aca720f418e412dab92d83eb9846d0a7b5\"},\"date-map\":{\"entries\":19,\"etag\":\"5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605002,\"blockHash\":\"daafe1638fc2c9b94ee82c33d8c429f87c67d26ccd5beff39e3cb828d0aec47c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604983,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923157,\"etag\":\"90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":150000,\"tables\":1,\"rows\":2048,\"cols\":4096,\"changed\":[[3605002,3604990]],\"etag\":\"3f524cdc07a11d7c6220bdb049fe8dd41b27483c96cc59b581e022d547290d69\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1241,\"etag\":\"cb107ef919596a96f6ad98019a2bab3210fb5cc64571c699e264e9367dc7293a\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3604990,3604990]],\"etag\":\"8e9a46e15a38e575c644cd703d7e573dbdb53fb48ae56a377d1a3dc919312b75\"},\"date-map\":{\"entries\":19,\"etag\":\"5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "first-coins",
+            "why": "updated",
+            "masks": [
+              {
+                "name": "first-coins",
+                "table": 0,
+                "block": 0,
+                "route": "3605002/masks/first-coins/0/0"
+              }
+            ]
+          },
+          {
+            "name": "first-coins-changes",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [1240, 1241]
+              ],
+              "bytes": [
+                [9920, 9928]
+              ],
+              "ifMatch": "cb107ef919596a96f6ad98019a2bab3210fb5cc64571c699e264e9367dc7293a"
+            },
+            "masks": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "A changed generation unit: its masks and its group roots",
+      "module": "mod-dust",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923157,\"etag\":\"90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":10410,\"tables\":1,\"rows\":2048,\"cols\":2048,\"changed\":[[3604998]],\"etag\":\"a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1240,\"etag\":\"8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3604990,3604990]],\"etag\":\"9064d82e3fad84067096dba22344f4aca720f418e412dab92d83eb9846d0a7b5\"},\"date-map\":{\"entries\":19,\"etag\":\"5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605002,\"blockHash\":\"daafe1638fc2c9b94ee82c33d8c429f87c67d26ccd5beff39e3cb828d0aec47c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604983,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923157,\"etag\":\"90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":10410,\"tables\":1,\"rows\":2048,\"cols\":2048,\"changed\":[[3604998]],\"etag\":\"a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1240,\"etag\":\"8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3605002,3605002]],\"etag\":\"711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038\"},\"date-map\":{\"entries\":19,\"etag\":\"5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "generation-paths",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [0, 40]
+              ],
+              "bytes": [
+                [0, 1280]
+              ],
+              "ifMatch": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"
+            },
+            "masks": [
+              {
+                "name": "generation-paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605002/masks/generation-paths/0/0"
+              },
+              {
+                "name": "generation-paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605002/masks/generation-paths/0/1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "A changed generation unit in two tables: the unit's roots across both",
+      "module": "mod-dust",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923157,\"etag\":\"90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":2000000,\"tables\":1,\"rows\":4096,\"cols\":16384,\"changed\":[[3604990,3604990,3604990,3604990,3604990,3604990,3604990,3604990]],\"etag\":\"326bc7268835372957f44a88142a3d1db737c3a4ee8c12b697b570d316c5f815\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1240,\"etag\":\"8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":2,\"rows\":2048,\"cols\":8192,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3604990,3604990,3604990,3604990],[3604990,3604990,3604990,3604990]],\"etag\":\"9064d82e3fad84067096dba22344f4aca720f418e412dab92d83eb9846d0a7b5\"},\"date-map\":{\"entries\":19,\"etag\":\"5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605002,\"blockHash\":\"daafe1638fc2c9b94ee82c33d8c429f87c67d26ccd5beff39e3cb828d0aec47c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604983,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923157,\"etag\":\"90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":2000000,\"tables\":1,\"rows\":4096,\"cols\":16384,\"changed\":[[3604990,3604990,3604990,3604990,3604990,3604990,3604990,3604990]],\"etag\":\"326bc7268835372957f44a88142a3d1db737c3a4ee8c12b697b570d316c5f815\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1240,\"etag\":\"8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":2,\"rows\":2048,\"cols\":8192,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3604990,3604990,3604990,3604990],[3604990,3604990,3605002,3605002]],\"etag\":\"4d2f4b668cfc48e6059d36e91326bf87de39ba819f35450477bc1ce614a63bbd\"},\"date-map\":{\"entries\":19,\"etag\":\"5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "generation-paths",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [4096, 7812]
+              ],
+              "bytes": [
+                [131072, 249984]
+              ],
+              "ifMatch": "4d2f4b668cfc48e6059d36e91326bf87de39ba819f35450477bc1ce614a63bbd"
+            },
+            "masks": [
+              {
+                "name": "generation-paths",
+                "table": 1,
+                "block": 2,
+                "route": "3605002/masks/generation-paths/1/2"
+              },
+              {
+                "name": "generation-paths",
+                "table": 1,
+                "block": 3,
+                "route": "3605002/masks/generation-paths/1/3"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "New nullifiers: the file from the count held, no masks at a sync",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":8861000,\"blockHash\":\"29d282d0b483ac7fbb720a7a9860f634f860cc86e6045a0f04d93ebcc3ed78d3\",\"blockTime\":\"2027-11-24T12:00:00Z\",\"oldestHeight\":8860981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":50000000,\"tables\":3,\"rows\":20480,\"cols\":40960,\"etag\":\"ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":50000000,\"tables\":1,\"rows\":18432,\"cols\":47104,\"etag\":\"8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":2,\"rows\":24576,\"cols\":16384,\"root\":\"beafd7f6552565240760311d74c62ab20f84ffc0dc21e254336e4acb39f446c5\",\"openRoot\":\"61acb730c49212738de63fd8ac3ae0f66c10ffab8f46336b53020a4e4d26398c\",\"etag\":\"2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133\"},\"date-map\":{\"entries\":615,\"etag\":\"a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":8861001,\"blockHash\":\"6fc69b8c16dd223c41fe59ae19ae460ed1cb08d267fe0d7409af9d7ca2562880\",\"blockTime\":\"2027-11-24T12:00:00Z\",\"oldestHeight\":8860982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":50000000,\"tables\":3,\"rows\":20480,\"cols\":40960,\"etag\":\"ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":50000003,\"tables\":1,\"rows\":18432,\"cols\":47104,\"etag\":\"0480a93d2e9b094b89e08e01976089ac18193af802c66b631cc8d2dc1bae8c88\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":2,\"rows\":24576,\"cols\":16384,\"root\":\"beafd7f6552565240760311d74c62ab20f84ffc0dc21e254336e4acb39f446c5\",\"openRoot\":\"61acb730c49212738de63fd8ac3ae0f66c10ffab8f46336b53020a4e4d26398c\",\"etag\":\"2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133\"},\"date-map\":{\"entries\":615,\"etag\":\"a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "nullifiers",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [50000000, 50000003]
+              ],
+              "bytes": [
+                [350000000, 350000021]
+              ],
+              "ifMatch": "0480a93d2e9b094b89e08e01976089ac18193af802c66b631cc8d2dc1bae8c88"
+            },
+            "masks": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "A split nullifier table: no masks at a sync",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38060,\"tables\":2,\"rows\":4096,\"cols\":2048,\"etag\":\"f8fe2180c12abfdbd5c34f06747617453e73ce6e7e5a6ef385e8154427a28e57\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "nullifiers",
+            "why": "updated",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [38053, 38060]
+              ],
+              "bytes": [
+                [266371, 266420]
+              ],
+              "ifMatch": "f8fe2180c12abfdbd5c34f06747617453e73ce6e7e5a6ef385e8154427a28e57"
+            },
+            "masks": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "A rebuild: the rows changed",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"f36dbb82be6b3494a7818054f7c52e648819e1cf3092cb8a04de7d460d97981d\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":100000,\"tables\":1,\"rows\":2048,\"cols\":4096,\"etag\":\"6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":100001,\"tables\":1,\"rows\":4096,\"cols\":2048,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "rebuilt",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [100000, 100001]
+              ],
+              "bytes": [
+                [3600000, 3600036]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/commitments/0/0"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/paths/0/1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "A split: the tables changed",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38054,\"tables\":2,\"rows\":2048,\"cols\":2048,\"etag\":\"239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "rebuilt",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [38053, 38054]
+              ],
+              "bytes": [
+                [1369908, 1369944]
+              ],
+              "ifMatch": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 0,
+                "route": "3605001/masks/commitments/0/0"
+              },
+              {
+                "name": "commitments",
+                "table": 1,
+                "block": 0,
+                "route": "3605001/masks/commitments/1/0"
+              }
+            ]
+          },
+          {
+            "name": "paths",
+            "why": "updated",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605001/masks/paths/0/1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "A new ledger era",
+      "module": "mod-dust",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923157,\"etag\":\"90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":10410,\"tables\":1,\"rows\":2048,\"cols\":2048,\"changed\":[[3604998]],\"etag\":\"a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1240,\"etag\":\"8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3604998,3604998]],\"etag\":\"7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb\"},\"date-map\":{\"entries\":19,\"etag\":\"5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605010,\"blockHash\":\"d222beeed3f66e6260eab5b7448d6f2d42b7649fadb5e628a332db034288b48e\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604991,\"globalTtl\":3600,\"eraFirstHeight\":3605001,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":10,\"etag\":\"41242b9fae56fad4e6e77dfe33cb18d1c3fc583f988cf25ef9f2d9be0d440bbb\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":12,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"083e9f43a3315a56f6b7af66a2000a5d5b36596a49846397245a5e5ca2438203\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":3,\"tables\":1,\"rows\":2048,\"cols\":2048,\"changed\":[[3605010]],\"etag\":\"27730a535b749e071fe11bfb875544e17ef1f83b2b071637544992f74b46f6f6\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":0,\"etag\":\"3300603049397c59f6dc240a73696792d074c34b585d1f876bb08f8164926638\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3605010,3605010]],\"etag\":\"933ae1f9baeddd06c926c3ae13c457620105336ab52aa3308ecd1b4e335f2c45\"},\"date-map\":{\"entries\":1,\"etag\":\"f451a61749c611ba0fa0e16c61831db44f38c611dff25879cf271a24c81a88b6\"}}",
+      "expect": {
+        "restart": "era",
+        "dropped": ["spends", "paths", "first-coins", "first-coins-changes", "generation-paths", "date-map"],
+        "names": [
+          {
+            "name": "spends",
+            "why": "new",
+            "file": {
+              "kind": "chunks",
+              "from": 0,
+              "chunk": 0,
+              "indexBytes": [0, 8],
+              "skip": 0,
+              "ifMatch": "41242b9fae56fad4e6e77dfe33cb18d1c3fc583f988cf25ef9f2d9be0d440bbb"
+            },
+            "masks": []
+          },
+          {
+            "name": "paths",
+            "why": "new",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605010/masks/paths/0/0"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605010/masks/paths/0/1"
+              }
+            ]
+          },
+          {
+            "name": "first-coins",
+            "why": "new",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [0, 3]
+              ],
+              "bytes": [
+                [0, 12]
+              ],
+              "ifMatch": "27730a535b749e071fe11bfb875544e17ef1f83b2b071637544992f74b46f6f6"
+            },
+            "masks": [
+              {
+                "name": "first-coins",
+                "table": 0,
+                "block": 0,
+                "route": "3605010/masks/first-coins/0/0"
+              }
+            ]
+          },
+          {
+            "name": "first-coins-changes",
+            "why": "new",
+            "masks": []
+          },
+          {
+            "name": "generation-paths",
+            "why": "new",
+            "masks": [
+              {
+                "name": "generation-paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605010/masks/generation-paths/0/0"
+              },
+              {
+                "name": "generation-paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605010/masks/generation-paths/0/1"
+              }
+            ]
+          },
+          {
+            "name": "date-map",
+            "why": "new",
+            "file": {
+              "kind": "whole",
+              "ifMatch": "f451a61749c611ba0fa0e16c61831db44f38c611dff25879cf271a24c81a88b6"
+            },
+            "masks": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "A new genesis",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"c930bea7823229cfaf610f2e84dd16370178200cb4424f76ad7cd2311f89a6c8\",\"height\":30,\"blockHash\":\"a377e3b06e0cee8202a8e8a335ffc9d8b90efddddea18182f3accdc68baea2e4\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":11,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":5,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"b2316f681ed3136090eaf2c864cbe01d3d3ef5e1ad59e750836341b837329a0a\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":2,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"95847561382a29b8ee186b3ddb2712479b76e48cd9ccbe89646d0ee44d2c39d8\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"0ec44616e4c01b4c8d13069ba227d0f4f9598280283653ea617c96a91f4940a3\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "restart": "genesis",
+        "dropped": ["commitments", "nullifiers", "paths", "date-map"],
+        "names": [
+          {
+            "name": "commitments",
+            "why": "new",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [0, 5]
+              ],
+              "bytes": [
+                [0, 180]
+              ],
+              "ifMatch": "b2316f681ed3136090eaf2c864cbe01d3d3ef5e1ad59e750836341b837329a0a"
+            },
+            "masks": [
+              {
+                "name": "commitments",
+                "table": 0,
+                "block": 0,
+                "route": "30/masks/commitments/0/0"
+              }
+            ]
+          },
+          {
+            "name": "nullifiers",
+            "why": "new",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [0, 2]
+              ],
+              "bytes": [
+                [0, 14]
+              ],
+              "ifMatch": "95847561382a29b8ee186b3ddb2712479b76e48cd9ccbe89646d0ee44d2c39d8"
+            },
+            "masks": []
+          },
+          {
+            "name": "paths",
+            "why": "new",
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 0,
+                "route": "30/masks/paths/0/0"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "30/masks/paths/0/1"
+              }
+            ]
+          },
+          {
+            "name": "date-map",
+            "why": "new",
+            "file": {
+              "kind": "whole",
+              "ifMatch": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944"
+            },
+            "masks": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "A name appeared",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3604999,\"blockHash\":\"26ca430933d787adee01fd4fc90fb740cf776c12f71052806976aa951029e3d7\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604980,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "paths",
+            "why": "new",
+            "file": {
+              "kind": "entries",
+              "entries": [
+                [0, 148]
+              ],
+              "bytes": [
+                [0, 4736]
+              ],
+              "ifMatch": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7"
+            },
+            "masks": [
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 0,
+                "route": "3605000/masks/paths/0/0"
+              },
+              {
+                "name": "paths",
+                "table": 0,
+                "block": 1,
+                "route": "3605000/masks/paths/0/1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "A name disappeared",
+      "module": "mod-shielded",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"nullifiers\":{\"fileBytes\":7,\"tableBytes\":33,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"commitments\":{\"fileBytes\":36,\"tableBytes\":98,\"entries\":38053,\"tables\":1,\"rows\":2048,\"cols\":2048,\"etag\":\"37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"b039777155174664b95cbed225da51f2215aa2aa37e99e4b5182bf7f0251bb5e\",\"openRoot\":\"2d574b78adcd70867bd9c5b4e91295a951deb18d7f60ca2d5476d4233490165d\",\"etag\":\"b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7\"},\"date-map\":{\"entries\":250,\"etag\":\"19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944\"}}",
+      "expect": {
+        "dropped": ["nullifiers"],
+        "names": []
+      }
+    },
+    {
+      "name": "The spend file and the date map",
+      "module": "mod-dust",
+      "copy": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605000,\"blockHash\":\"26c560cc637f423a26607290050868a1b80a29e4f82e13550705993ab6b4407c\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604981,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923157,\"etag\":\"90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":10410,\"tables\":1,\"rows\":2048,\"cols\":2048,\"changed\":[[3604998]],\"etag\":\"a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1240,\"etag\":\"8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3604998,3604998]],\"etag\":\"7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb\"},\"date-map\":{\"entries\":19,\"etag\":\"5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403\"}}",
+      "now": "{\"format\":1,\"genesis\":\"99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d\",\"height\":3605001,\"blockHash\":\"92edc329372aedd1af27544db6b2959088c8ffadeadc854929ff7abd070b38ae\",\"blockTime\":\"2026-11-24T12:00:00Z\",\"oldestHeight\":3604982,\"globalTtl\":3600,\"eraFirstHeight\":3346139,\"parameters\":{\"nightDustRatio\":\"5000000000\",\"generationDecayRate\":\"8267\",\"dustGracePeriodSeconds\":\"10800\"},\"profile\":{\"name\":\"ipir-sp-1\",\"ring\":2048,\"cellBytes\":2,\"maxRows\":32768,\"maxCells\":1073741824,\"callRequests\":32},\"spends\":{\"chunkEntries\":4096,\"entries\":923160,\"etag\":\"e8bc163c82eee18733288c7d4ac636db3a6deb013ef2d37b68322be20edc45cc\"},\"paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"leaves\":933567,\"tables\":1,\"rows\":12288,\"cols\":4096,\"root\":\"4257ee9cbe4088e041f98b3fda44649746b9456bbdc491ba3772e94210a34e10\",\"openRoot\":\"3c36b85bbe959d6f6f83efb685aa30dc0201d8f369ea1be16588b2ba0419d3b9\",\"etag\":\"ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91\"},\"first-coins\":{\"fileBytes\":4,\"tableBytes\":64,\"entries\":10410,\"tables\":1,\"rows\":2048,\"cols\":2048,\"changed\":[[3604998]],\"etag\":\"a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd\"},\"first-coins-changes\":{\"fileBytes\":8,\"entries\":1240,\"etag\":\"8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765\"},\"generation-paths\":{\"fileBytes\":32,\"tableBytes\":8192,\"tables\":1,\"rows\":2048,\"cols\":4096,\"root\":\"38da37cfee3a0696d3ede2c881524aff3ef9a90ace68cbc3643b0be7ace587b7\",\"openRoot\":\"a121d062615433b6f1a85f152b2cb4a30ffee50775b7844e5acd768a0eeee82d\",\"changed\":[[3604998,3604998]],\"etag\":\"7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb\"},\"date-map\":{\"entries\":20,\"etag\":\"8b53639f152c8fc6ef30802fde462ba0be9cf085f7580dc69efd72e002abbb35\"}}",
+      "expect": {
+        "dropped": [],
+        "names": [
+          {
+            "name": "spends",
+            "why": "updated",
+            "file": {
+              "kind": "chunks",
+              "from": 923157,
+              "chunk": 225,
+              "indexBytes": [1800, 1808],
+              "skip": 1557,
+              "ifMatch": "e8bc163c82eee18733288c7d4ac636db3a6deb013ef2d37b68322be20edc45cc"
+            },
+            "masks": []
+          },
+          {
+            "name": "date-map",
+            "why": "updated",
+            "file": {
+              "kind": "whole",
+              "ifMatch": "8b53639f152c8fc6ef30802fde462ba0be9cf085f7580dc69efd72e002abbb35"
+            },
+            "masks": []
+          }
+        ]
+      }
+    }
+  ]
+}

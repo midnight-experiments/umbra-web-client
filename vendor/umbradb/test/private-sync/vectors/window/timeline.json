@@ -1,0 +1,453 @@
+{
+ "about": "The window of a sync module's heights: every height published since the server started, up to the last 20 (the latest and the 19 before it). windows: the oldest height at each latest height, for a start at `start` and 45 heights after it. asked: a call or a masks read at `height` when the latest is `latest`: answered, 410 height-gone (below the window) or 409 height-ahead (above the latest). A restart starts the window again at one height.",
+ "heights": 20,
+ "start": 1000,
+ "windows": [
+  {
+   "oldest": 1000,
+   "latest": 1000
+  },
+  {
+   "oldest": 1000,
+   "latest": 1001
+  },
+  {
+   "oldest": 1000,
+   "latest": 1002
+  },
+  {
+   "oldest": 1000,
+   "latest": 1003
+  },
+  {
+   "oldest": 1000,
+   "latest": 1004
+  },
+  {
+   "oldest": 1000,
+   "latest": 1005
+  },
+  {
+   "oldest": 1000,
+   "latest": 1006
+  },
+  {
+   "oldest": 1000,
+   "latest": 1007
+  },
+  {
+   "oldest": 1000,
+   "latest": 1008
+  },
+  {
+   "oldest": 1000,
+   "latest": 1009
+  },
+  {
+   "oldest": 1000,
+   "latest": 1010
+  },
+  {
+   "oldest": 1000,
+   "latest": 1011
+  },
+  {
+   "oldest": 1000,
+   "latest": 1012
+  },
+  {
+   "oldest": 1000,
+   "latest": 1013
+  },
+  {
+   "oldest": 1000,
+   "latest": 1014
+  },
+  {
+   "oldest": 1000,
+   "latest": 1015
+  },
+  {
+   "oldest": 1000,
+   "latest": 1016
+  },
+  {
+   "oldest": 1000,
+   "latest": 1017
+  },
+  {
+   "oldest": 1000,
+   "latest": 1018
+  },
+  {
+   "oldest": 1000,
+   "latest": 1019
+  },
+  {
+   "oldest": 1001,
+   "latest": 1020
+  },
+  {
+   "oldest": 1002,
+   "latest": 1021
+  },
+  {
+   "oldest": 1003,
+   "latest": 1022
+  },
+  {
+   "oldest": 1004,
+   "latest": 1023
+  },
+  {
+   "oldest": 1005,
+   "latest": 1024
+  },
+  {
+   "oldest": 1006,
+   "latest": 1025
+  },
+  {
+   "oldest": 1007,
+   "latest": 1026
+  },
+  {
+   "oldest": 1008,
+   "latest": 1027
+  },
+  {
+   "oldest": 1009,
+   "latest": 1028
+  },
+  {
+   "oldest": 1010,
+   "latest": 1029
+  },
+  {
+   "oldest": 1011,
+   "latest": 1030
+  },
+  {
+   "oldest": 1012,
+   "latest": 1031
+  },
+  {
+   "oldest": 1013,
+   "latest": 1032
+  },
+  {
+   "oldest": 1014,
+   "latest": 1033
+  },
+  {
+   "oldest": 1015,
+   "latest": 1034
+  },
+  {
+   "oldest": 1016,
+   "latest": 1035
+  },
+  {
+   "oldest": 1017,
+   "latest": 1036
+  },
+  {
+   "oldest": 1018,
+   "latest": 1037
+  },
+  {
+   "oldest": 1019,
+   "latest": 1038
+  },
+  {
+   "oldest": 1020,
+   "latest": 1039
+  },
+  {
+   "oldest": 1021,
+   "latest": 1040
+  },
+  {
+   "oldest": 1022,
+   "latest": 1041
+  },
+  {
+   "oldest": 1023,
+   "latest": 1042
+  },
+  {
+   "oldest": 1024,
+   "latest": 1043
+  },
+  {
+   "oldest": 1025,
+   "latest": 1044
+  },
+  {
+   "oldest": 1026,
+   "latest": 1045
+  }
+ ],
+ "asked": [
+  {
+   "latest": 1000,
+   "height": 980,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1000,
+   "height": 981,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1000,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1000,
+   "height": 1000,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1000,
+   "height": 1001,
+   "outcome": "height-ahead"
+  },
+  {
+   "latest": 1001,
+   "height": 981,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1001,
+   "height": 982,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1001,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1001,
+   "height": 1000,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1001,
+   "height": 1001,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1001,
+   "height": 1002,
+   "outcome": "height-ahead"
+  },
+  {
+   "latest": 1010,
+   "height": 990,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1010,
+   "height": 991,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1010,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1010,
+   "height": 1009,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1010,
+   "height": 1010,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1010,
+   "height": 1011,
+   "outcome": "height-ahead"
+  },
+  {
+   "latest": 1019,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1019,
+   "height": 1000,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1019,
+   "height": 1018,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1019,
+   "height": 1019,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1019,
+   "height": 1020,
+   "outcome": "height-ahead"
+  },
+  {
+   "latest": 1020,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1020,
+   "height": 1000,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1020,
+   "height": 1001,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1020,
+   "height": 1019,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1020,
+   "height": 1020,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1020,
+   "height": 1021,
+   "outcome": "height-ahead"
+  },
+  {
+   "latest": 1021,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1021,
+   "height": 1001,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1021,
+   "height": 1002,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1021,
+   "height": 1020,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1021,
+   "height": 1021,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1021,
+   "height": 1022,
+   "outcome": "height-ahead"
+  },
+  {
+   "latest": 1039,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1039,
+   "height": 1019,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1039,
+   "height": 1020,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1039,
+   "height": 1038,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1039,
+   "height": 1039,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1039,
+   "height": 1040,
+   "outcome": "height-ahead"
+  },
+  {
+   "latest": 1040,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1040,
+   "height": 1020,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1040,
+   "height": 1021,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1040,
+   "height": 1039,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1040,
+   "height": 1040,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1040,
+   "height": 1041,
+   "outcome": "height-ahead"
+  },
+  {
+   "latest": 1045,
+   "height": 999,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1045,
+   "height": 1025,
+   "outcome": "height-gone"
+  },
+  {
+   "latest": 1045,
+   "height": 1026,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1045,
+   "height": 1044,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1045,
+   "height": 1045,
+   "outcome": "answered"
+  },
+  {
+   "latest": 1045,
+   "height": 1046,
+   "outcome": "height-ahead"
+  }
+ ]
+}
