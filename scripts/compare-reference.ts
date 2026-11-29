@@ -27,10 +27,14 @@ import * as ledger from "@midnightntwrk/ledger-v9";
 const { values } = parseArgs({
   options: {
     wallet: { type: "string", default: "results/wallet.json" },
-    reference: { type: "string", default: "/Users/edwardalvarado/todo/Umbra/resources/00065-private-sync-modules/wallet-a/classic-sync.json" },
+    reference: { type: "string" },
     out: { type: "string" },
   },
 });
+if (values.reference === undefined) {
+  process.stderr.write("--reference <classic-sync.json> is needed: the reference reading of the same wallet\n");
+  process.exit(2);
+}
 
 interface Check {
   readonly what: string;
