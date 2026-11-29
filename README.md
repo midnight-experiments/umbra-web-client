@@ -1,5 +1,7 @@
 # umbra-web-client: a web wallet over UmbraDB's private sync
 
+![The wallet's first screen: the Dust balance, the last sync and the shielded tokens, with Receive and Send at the foot](docs/wallet.png)
+
 A proof of concept. A browser page takes a Midnight wallet's mnemonic, derives the keys in the page, and finds the
 wallet's shielded tokens and its Dust through UmbraDB's private sync: it downloads the same public files as every
 other wallet, scans them on the device, and reads its own records by private information retrieval (IPIR+SP), so the
@@ -287,6 +289,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `src/scan/`, `src/gpu/`, `src/kernel/` | The scan: a pool of workers over the CPU kernel, the WebGPU kernel, the kernel's wrapper |
 | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads) |
 | `vendor/umbradb/` | UmbraDB's client-side library, the IPIR+SP client's WebAssembly and the vectors, copied unchanged from `ea2d629b` by `scripts/vendor-umbradb.sh` (Apache-2.0) |
+| `public/` | The page's icon: `favicon.svg`, and PNG copies of it for browsers that take no SVG icon |
 | `vendor/pss-kernel/` | The scan kernel of the earlier proof of concept, with its digest |
 | `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |
 | `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `send.ts`, `addresses.ts`, `vendor-umbradb.sh`; `test.sh` is the base's round trip |
