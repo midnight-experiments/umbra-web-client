@@ -146,28 +146,41 @@ try {
         process.stdout.write(`written ${file}\n`);
       }
     }
-    // The Send sheet, filled for a token and the address given, then Review: the transfer is prepared (coins, fee,
-    // proofs, the node's verdict) and shown. Send now is never pressed here: nothing reaches the chain.
+    // The Send sheet, filled for a token and the address given, then Review: the figures show at once with the button
+    // disabled while the checks run (root, proofs, the node's verdict), and the button then turns into Send now. Send
+    // now is never pressed here: nothing reaches the chain.
     if (values["send-to"] !== undefined) {
-      type SendHook = { __wallet: { send(): { phase: string; problem: string; prepared: Record<string, unknown> | null } } };
+      type Review = { checks: string; problem: string | null; hash: string | null; amount: string; fee: string; inputs: unknown[]; change: string | null; bytes: number | null; rootChecked: boolean; nodeAccepts: boolean; steps: { step: string; ms: number }[] };
+      type SendHook = { __wallet: { send(): { phase: string; problem: string; prepared: Review | null } } };
+      const button = () =>
+        page.evaluate(() => {
+          const b = document.querySelector<HTMLButtonElement>("#send-confirm");
+          return b === null ? "no button" : `"${b.textContent}"${b.disabled ? ", disabled" : ", enabled"}`;
+        });
       await page.setViewport({ width: 1280, height: 960, deviceScaleFactor: 2 });
       await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));
       await page.click('#bar [data-sheet="send"]');
       if (values["send-token"] !== undefined) await page.select("#send-token", values["send-token"]);
       await page.type("#send-address", values["send-to"], { delay: 0 });
       await page.type("#send-amount", values["send-amount"]);
+      const pressed = Date.now();
       await page.click('[data-action="send"]');
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await page.screenshot({ path: `${stem}-desktop-send-preparing.png` as `${string}.png` });
       await page.waitForFunction(() => (window as unknown as SendHook).__wallet.send().phase !== "preparing", { timeout: 180_000 });
+      const shown = Date.now() - pressed;
+      const early = await page.evaluate(() => (window as unknown as SendHook).__wallet.send());
+      const earlyButton = await button();
+      await page.screenshot({ path: `${stem}-desktop-send-checking.png` as `${string}.png` });
+      await page.waitForFunction(() => (window as unknown as SendHook).__wallet.send().prepared?.checks !== "running", { timeout: 180_000 });
+      const checked = Date.now() - pressed;
       const send = await page.evaluate(() => (window as unknown as SendHook).__wallet.send());
-      if (send.phase !== "review" || send.prepared === null) {
+      const r = send.prepared;
+      if (early.phase !== "review" || r === null || r.checks !== "passed") {
         failed = true;
-        process.stdout.write(`send: not prepared: ${send.problem}\n`);
+        process.stdout.write(`send: not prepared: ${send.problem || r?.problem || "no review"}\n`);
       } else {
-        const r = send.prepared as { hash: string; amount: string; fee: string; inputs: unknown[]; change: string | null; bytes: number; rootChecked: boolean; nodeAccepts: boolean; steps: { step: string; ms: number }[] };
         process.stdout.write(
-          `send prepared in the page: ${r.hash}; amount ${r.amount}, fee ${r.fee} specks, ${r.inputs.length} input(s), change ${r.change ?? "none"}, ${r.bytes} bytes; ` +
+          `send review shown after ${shown} ms (checks ${early.prepared?.checks}, button ${earlyButton}); checks ${r.checks} after ${checked} ms (button ${await button()})\n` +
+            `send prepared in the page: ${r.hash}; amount ${r.amount}, fee ${r.fee} specks, ${r.inputs.length} input(s), change ${r.change ?? "none"}, ${r.bytes} bytes; ` +
             `root checked with the node: ${r.rootChecked}; the node would take it: ${r.nodeAccepts}; ${r.steps.map((x) => `${x.step} ${x.ms.toFixed(0)} ms`).join(", ")}\n`,
         );
       }

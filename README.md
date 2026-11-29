@@ -44,9 +44,11 @@ UMBRA_SERVER=http://127.0.0.1:10570 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   typed again. **Remove key** and **Forget synced data** are here.
 - **A bar at the foot, Receive and Send**, while a wallet is open. **Receive** shows the wallet's addresses, one for
   each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
-  button. **Send** asks for the token, a shielded address and an amount. **Review** prepares the transfer and shows
-  it: the amount, the fee in Dust, the coins spent, the change, the root stated and the node's verdict. Nothing is
-  sent before **Send now**, which submits it and follows it to finality ("Sending", below).
+  button. **Send** asks for the token, a shielded address and an amount. **Review** shows the transfer at once:
+  the amount, the fee in Dust, the coins spent and the change. Its checks then run in the background (the root
+  against the node, the proofs, the node's verdict), and the button reads **Checking tokens…** and cannot be pressed
+  until they pass. It then reads **Send now**, which submits the transfer and follows it to finality ("Sending",
+  below). Nothing is sent before it is pressed.
 - **One column with a phone's proportions**, on any screen: in a desktop's window the wallet stands as a framed app
   (412 points wide) in the middle of the page; on a phone it fills the screen.
 - **Each tab has its colour**: the Wallet on the brand's blue, the Details on white, the Config on black. A tab change
@@ -235,6 +237,10 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | Node's verdict | The node validates the finished transaction against its newest state as its pool would, and takes nothing (`TaggedTransactionQueue_validate_transaction`) | The node |
 | Submission | Only after **Send now**: the unsigned extrinsic `Midnight.send_mn_transaction`, its indexes read from the node's metadata, followed to finality | The node; `src/send/node.ts` |
 
+- **Figures first, checks behind them.** The coins, the paths and the fee are local work (about 0.2 s), after which
+  the review is on screen. The root check, the proofs, the well-formedness check and the node's verdict follow in
+  the worker; each updates its line of the review, and a failed one leaves the review with its reason and no way to
+  send. Cancel drops the transfer while they run.
 - **The sync before a transfer.** A wallet whose last sync is older than three minutes syncs first, as it does when it
   opens: the fee is priced with that sync's parameters and dated at its Dust height.
 - **Until when a prepared transfer is good.** The chain takes a Dust spend while its declared time is within
@@ -248,8 +254,8 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
   whole chain will. The transfer states the root of the wallet's last sync and a Dust time that names the height of
   the last Dust sync: both name a height at which the wallet synced.
 - **Measured on Preprod (2026-11-28), wallet A, 1 base unit to wallet B**: one input, two outputs, a fee of
-  0.385 DUST; 4 proofs in 1.8 to 2.3 s at the local proof server; 18,525 bytes; the whole preparation 2.5 s in the
-  page. The node's verdict: it would take it. The same transfer with its Dust spend dated one hour or thirty hours
+  0.385 DUST; 4 proofs in 1.8 to 2.3 s at the local proof server; 18,525 bytes; the review on screen 0.2 s after
+  **Review**, and **Send now** 2.5 s after it (7.7 s in one run, where the node took 5.1 s over its verdict). The node's verdict: it would take it. The same transfer with its Dust spend dated one hour or thirty hours
   before the sync's block time: refused (`Custom 170`), so the verdict does check the Dust roots at the declared time.
 - **Submitted once** (`scripts/send.ts --submit`, transaction `2e701d3e…ef49`): prepared at height 3,622,007, in
   block 3,622,011 and final there, 1.9 s after submission to the block and 16.5 s to finality. The next syncs: wallet A holds the coin of 750,000 at position

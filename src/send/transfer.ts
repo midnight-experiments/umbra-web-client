@@ -1,11 +1,14 @@
 /**
- * A shielded transfer from what the wallet's last sync holds, in two steps a page puts a confirmation between:
+ * A shielded transfer from what the wallet's last sync holds, in three steps. A page shows the first one's figures
+ * while the second runs, and puts a confirmation before the third:
  *
- * 1. **Prepare** (`prepareTransfer`): the coins and their paths, the payment and the change (`./shielded.ts`); the fee
- *    from a Dust coin (`./dust.ts`); the root compared with the node's own, when a node is given; the proofs and the
- *    binding at the proof server, then the wallet SDK's check (`./prove.ts`). Nothing is sent to the chain, and the
- *    private-sync server receives no request.
- * 2. **Submit** (`submitPrepared`): the finished transaction goes to the node, which is followed to finality
+ * 1. **Draft** (`draftTransfer`): the coins and their paths, the payment and the change (`./shielded.ts`); the fee
+ *    from a Dust coin (`./dust.ts`). Local work of a fraction of a second, after which what the transfer spends and
+ *    costs is known.
+ * 2. **Checks** (the draft's `finish`): the root compared with the node's own, when a node is given; the proofs and
+ *    the binding at the proof server, then the wallet SDK's check (`./prove.ts`); the node's verdict on the finished
+ *    transaction. Nothing is sent to the chain, and the private-sync server receives no request.
+ * 3. **Submit** (`submitPrepared`): the finished transaction goes to the node, which is followed to finality
  *    (`./node.ts`). This spends the coins and cannot be undone.
  *
  * What each party sees: the proof server, the coins' secrets (it must be the user's own); the node, the finished
@@ -52,9 +55,13 @@ export interface TransferStep {
   readonly note: string;
 }
 
-/** What a prepared transfer is, in public values only. */
+/** What a transfer is, in public values only: its figures from the draft, the rest once the checks have run. */
 export interface TransferReview {
-  readonly hash: string;
+  /** The checks after the draft: running, passed (the transfer can be submitted) or failed (`problem` says why). */
+  readonly checks: "running" | "passed" | "failed";
+  readonly problem: string | null;
+  /** The finished transaction's hash; null until it is proven. */
+  readonly hash: string | null;
   readonly type: string;
   readonly amount: string;
   readonly to: string;
@@ -70,7 +77,8 @@ export interface TransferReview {
   readonly dustTime: string;
   /** Until when the chain takes the Dust spend: its declared time plus the grace period. */
   readonly goodUntil: string;
-  readonly bytes: number;
+  /** The finished transaction's size; null until it is proven. */
+  readonly bytes: number | null;
   readonly proofs: readonly ProofCall[];
   readonly steps: readonly TransferStep[];
   /** Whether the root was compared with the node's own. */
@@ -81,6 +89,7 @@ export interface TransferReview {
 
 export interface PreparedTransfer {
   readonly review: TransferReview;
+  readonly hash: string;
   /** The finished transaction, serialized: what submission sends. */
   readonly bytes: Uint8Array;
   /** The coins and the chain it spends, to mark once it is sent. */
@@ -88,7 +97,17 @@ export interface PreparedTransfer {
   readonly chainIndex: number;
 }
 
-export async function prepareTransfer(
+type OnStep = (steps: readonly TransferStep[], current: string) => void;
+
+/** A transfer whose figures are known and whose checks have not run. */
+export interface TransferDraft {
+  /** The figures, with `checks: "running"`. */
+  readonly review: TransferReview;
+  /** Runs the checks and gives the transfer ready to submit; throws the first check's refusal. Called once. */
+  readonly finish: (onStep?: OnStep) => Promise<PreparedTransfer>;
+}
+
+export async function draftTransfer(
   platform: Platform,
   keys: WalletKeys,
   shielded: ShieldedWallet,
@@ -97,16 +116,17 @@ export async function prepareTransfer(
   request: TransferRequest,
   /** The ledger parameters in force, serialized, hex: the core's parameters route, as the last sync read it. */
   ledgerParameters: string,
-  onStep?: (steps: readonly TransferStep[], current: string) => void,
-): Promise<PreparedTransfer> {
+  onStep?: OnStep,
+): Promise<TransferDraft> {
   const { ledger, kernel } = platform;
   const steps: TransferStep[] = [];
+  let report = onStep;
   const step = async <T>(name: string, body: () => T | Promise<T>, note: (value: T) => string): Promise<T> => {
-    onStep?.(steps, name);
+    report?.(steps, name);
     const started = platform.now();
     const value = await body();
     steps.push({ step: name, ms: platform.now() - started, note: note(value) });
-    onStep?.(steps, "");
+    report?.(steps, "");
     return value;
   };
   if (dust === undefined) throw new Error("the wallet has no Dust key: it cannot pay a fee");
@@ -144,86 +164,88 @@ export async function prepareTransfer(
     (p) => `${(Number(p.fee / 10n ** 9n) / 1e6).toFixed(6)} DUST from chain ${p.from.chain.index}, dated ${p.from.ctime.toISOString().slice(11, 19)} UTC (height ${p.from.height})`,
   );
 
-  // The node's own root after the block the paths lead to: a second view of the chain.
-  let rootChecked = false;
-  if (settings.node !== undefined) {
-    const nodeUrl = settings.node;
-    rootChecked = await step(
-      "Root against the node",
-      async () => {
-        const node = await NodeConnection.open(platform.openSocket, nodeUrl);
-        try {
-          const genesis = await genesisHash(node);
-          if (genesis !== manifest.genesis) throw new Error(`the node's chain (genesis ${genesis.slice(0, 16)}…) is not the wallet's (${manifest.genesis.slice(0, 16)}…)`);
-          const root = await zswapRootAt(node, manifest.height);
-          if (root === null) throw new Error(`the node has no block at height ${manifest.height} yet`);
-          if (!equalBytes(root, fromHex(transfer.root, 32))) throw new Error(`the node's Zswap root after height ${manifest.height} is not the one the wallet's paths lead to`);
-          return true;
-        } finally {
-          node.close();
-        }
-      },
-      () => `the node's Zswap root after height ${manifest.height} is the wallet's`,
-    );
-  }
-
-  // The proofs, the binding and the check.
-  const proofs: ProofCall[] = [];
-  const finished: FinalizedTransaction = await step(
-    "Proofs",
-    () => proveAndBind(ledger, proofServer(ledger, platform.fetch, settings.prover, platform.now, proofs), paid.transaction),
-    () => `${proofs.length} proof${proofs.length === 1 ? "" : "s"} (${proofs.map((p) => p.circuit.replace(/^midnight\//, "")).join(", ")}), then bound`,
-  );
-  await step(
-    "Check",
-    () => checkWellFormed(ledger, finished, settings.network, paid.parameters, new Date()),
-    () => "well-formed: balanced, within limits, proofs verified",
-  );
-  const bytes = finished.serialize();
-
-  // The node's verdict on the finished transaction, against the chain's newest state; nothing is submitted.
-  let nodeAccepts = false;
-  if (settings.node !== undefined) {
-    const nodeUrl = settings.node;
-    nodeAccepts = await step(
-      "Node's verdict",
-      async () => {
-        const node = await NodeConnection.open(platform.openSocket, nodeUrl);
-        try {
-          const refusal = await nodeVerdict(node, bytes);
-          if (refusal !== undefined) throw new Error(`the node would refuse the transaction (${refusal})`);
-          return true;
-        } finally {
-          node.close();
-        }
-      },
-      () => "the node would take it now (asked without submitting)",
-    );
-  }
-  return {
-    review: {
-      hash: finished.transactionHash(),
-      type: transfer.type,
-      amount: request.amount.toString(),
-      to: request.to.trim(),
-      inputs: transfer.inputs.map((i) => ({ position: i.position, value: i.value.toString() })),
-      change: transfer.change === null ? null : transfer.change.value.toString(),
-      rootHeight: transfer.rootHeight,
-      fee: paid.fee.toString(),
-      feeChain: paid.from.chain.index,
-      dustHeight: paid.from.height,
-      dustTime: paid.from.ctime.toISOString(),
-      goodUntil: new Date(paid.goodUntil).toISOString(),
-      bytes: bytes.length,
-      proofs,
-      steps,
-      rootChecked,
-      nodeAccepts,
-    },
-    bytes,
-    positions: transfer.inputs.map((i) => i.position),
-    chainIndex: paid.from.chain.index,
+  const figures = {
+    type: transfer.type,
+    amount: request.amount.toString(),
+    to: request.to.trim(),
+    inputs: transfer.inputs.map((i) => ({ position: i.position, value: i.value.toString() })),
+    change: transfer.change === null ? null : transfer.change.value.toString(),
+    rootHeight: transfer.rootHeight,
+    fee: paid.fee.toString(),
+    feeChain: paid.from.chain.index,
+    dustHeight: paid.from.height,
+    dustTime: paid.from.ctime.toISOString(),
+    goodUntil: new Date(paid.goodUntil).toISOString(),
   };
+
+  const finish = async (onCheck?: OnStep): Promise<PreparedTransfer> => {
+    report = onCheck;
+    // The node's own root after the block the paths lead to: a second view of the chain.
+    let rootChecked = false;
+    if (settings.node !== undefined) {
+      const nodeUrl = settings.node;
+      rootChecked = await step(
+        "Root against the node",
+        async () => {
+          const node = await NodeConnection.open(platform.openSocket, nodeUrl);
+          try {
+            const genesis = await genesisHash(node);
+            if (genesis !== manifest.genesis) throw new Error(`the node's chain (genesis ${genesis.slice(0, 16)}…) is not the wallet's (${manifest.genesis.slice(0, 16)}…)`);
+            const root = await zswapRootAt(node, manifest.height);
+            if (root === null) throw new Error(`the node has no block at height ${manifest.height} yet`);
+            if (!equalBytes(root, fromHex(transfer.root, 32))) throw new Error(`the node's Zswap root after height ${manifest.height} is not the one the wallet's paths lead to`);
+            return true;
+          } finally {
+            node.close();
+          }
+        },
+        () => `the node's Zswap root after height ${manifest.height} is the wallet's`,
+      );
+    }
+
+    // The proofs, the binding and the check.
+    const proofs: ProofCall[] = [];
+    const finished: FinalizedTransaction = await step(
+      "Proofs",
+      () => proveAndBind(ledger, proofServer(ledger, platform.fetch, settings.prover, platform.now, proofs), paid.transaction),
+      () => `${proofs.length} proof${proofs.length === 1 ? "" : "s"} (${proofs.map((p) => p.circuit.replace(/^midnight\//, "")).join(", ")}), then bound`,
+    );
+    await step(
+      "Check",
+      () => checkWellFormed(ledger, finished, settings.network, paid.parameters, new Date()),
+      () => "well-formed: balanced, within limits, proofs verified",
+    );
+    const bytes = finished.serialize();
+
+    // The node's verdict on the finished transaction, against the chain's newest state; nothing is submitted.
+    let nodeAccepts = false;
+    if (settings.node !== undefined) {
+      const nodeUrl = settings.node;
+      nodeAccepts = await step(
+        "Node's verdict",
+        async () => {
+          const node = await NodeConnection.open(platform.openSocket, nodeUrl);
+          try {
+            const refusal = await nodeVerdict(node, bytes);
+            if (refusal !== undefined) throw new Error(`the node would refuse the transaction (${refusal})`);
+            return true;
+          } finally {
+            node.close();
+          }
+        },
+        () => "the node would take it now (asked without submitting)",
+      );
+    }
+    const hash = finished.transactionHash();
+    return {
+      review: { ...figures, checks: "passed", problem: null, hash, bytes: bytes.length, proofs, steps, rootChecked, nodeAccepts },
+      hash,
+      bytes,
+      positions: transfer.inputs.map((i) => i.position),
+      chainIndex: paid.from.chain.index,
+    };
+  };
+  return { review: { ...figures, checks: "running", problem: null, hash: null, bytes: null, proofs: [], steps, rootChecked: false, nodeAccepts: false }, finish };
 }
 
 /** Submits a prepared transfer to the node and follows it to finality. */

@@ -98,7 +98,10 @@ const waiting = new Map<number, { resolve: (state: State | undefined) => void; r
 /** When the last sync ended, for the sync made on coming back to the page. */
 let lastSync = 0;
 
-/** A transfer in the Send sheet: the form, the preparation, the review that waits for a confirmation, the submission. */
+/**
+ * A transfer in the Send sheet: the form, the preparation of its figures, the review (its checks run in the background,
+ * and it then waits for a confirmation), the submission.
+ */
 interface SendState {
   phase: "form" | "preparing" | "review" | "sending" | "done";
   /** The form's values, kept across the sheet's redraws. */
@@ -157,6 +160,11 @@ worker.onmessage = (event: MessageEvent<Reply>) => {
     }
     if (reply.event === "send-status") {
       ui.send.statuses.push(reply.status);
+      drawSend();
+      return;
+    }
+    if (reply.event === "send-checked") {
+      ui.state = reply.state;
       drawSend();
       return;
     }
@@ -753,12 +761,24 @@ function sendSheet(s: State): string {
 
   if (send.phase === "preparing") {
     return `<h2>Preparing</h2>
-      <p class="small dim">The coins and their paths, the fee, the proofs and the checks. Nothing reaches the chain yet.</p>
+      <p class="small dim">The coins and their paths, and the fee. Nothing reaches the chain yet.</p>
       ${stepLines(send.steps, send.current || "Starting")}`;
   }
 
   if (send.phase === "review" && prepared !== null) {
     const t = tokenOf(prepared.type);
+    // The checks run in the worker after the figures are shown: their steps arrive one by one until the review is final.
+    const running = prepared.checks === "running";
+    const failed = prepared.checks === "failed";
+    const steps = running ? send.steps : prepared.steps;
+    const did = (name: string): boolean => steps.some((step) => step.step === name);
+    const pending = running ? "checking…" : `<span class="bad">not checked</span>`;
+    const noNode = v.send.node === null;
+    const button = running
+      ? `<button class="primary" type="button" id="send-confirm" disabled>Checking tokens…</button>`
+      : failed
+        ? `<button class="primary" type="button" id="send-confirm" disabled>Cannot send</button>`
+        : `<button class="primary" type="button" id="send-confirm" data-action="send-confirm" ${noNode ? "disabled" : ""}>Send now</button>`;
     return `<h2>Review</h2>
       <div class="send-figure"><span class="value">${units(prepared.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>
       ${pairs([
@@ -766,17 +786,22 @@ function sendSheet(s: State): string {
         ["Fee", `${units(prepared.fee, 15)} DUST`],
         ["Coins spent", `${plural(prepared.inputs.length, "coin")} of ${units(prepared.inputs.reduce((n, i) => n + BigInt(i.value), 0n).toString(), t.decimals)}`],
         ["Change back to this wallet", prepared.change === null ? "none" : units(prepared.change, t.decimals)],
-        ["Root stated", `of height ${int(prepared.rootHeight)}${prepared.rootChecked ? ", the node's too" : ""}`],
-        ["Node's verdict", prepared.nodeAccepts ? "it would take it now" : "not asked: no node is set"],
+        ["Root stated", `of height ${int(prepared.rootHeight)}${noNode ? "" : did("Root against the node") ? ", the node's too" : `, ${pending}`}`],
+        ["Node's verdict", noNode ? "not asked: no node is set" : did("Node's verdict") ? "it would take it now" : pending],
         ["Good until", new Date(prepared.goodUntil).toLocaleTimeString()],
       ])}
-      <details><summary>How it was prepared (${ms(prepared.steps.reduce((n, x) => n + x.ms, 0))}, ${int(prepared.bytes)} bytes)</summary>${stepLines(prepared.steps, "")}</details>
+      ${failed ? `<p class="bad small" id="send-problem">${esc(prepared.problem ?? "A check failed.")} Nothing was sent.</p>` : ""}
+      <details id="send-how"><summary>${
+        running
+          ? `Checks running${send.current === "" ? "" : `: ${esc(send.current)}`}`
+          : `${failed ? "How far it got" : "How it was prepared"} (${ms(steps.reduce((n, x) => n + x.ms, 0))}${prepared.bytes === null ? "" : `, ${int(prepared.bytes)} bytes`})`
+      }</summary>${stepLines(steps, running ? send.current : "")}</details>
       <p class="small dim">Sending submits the transaction to the chain. It cannot be undone.</p>
       <div class="actions">
-        <button class="primary" type="button" data-action="send-confirm" ${v.send.node === null ? "disabled" : ""}>Send now</button>
+        ${button}
         <button type="button" data-action="send-cancel">Cancel</button>
       </div>
-      ${v.send.node === null ? `<p class="bad small">No node is set in Config: the transfer is prepared and checked, and cannot be submitted.</p>` : ""}`;
+      ${!running && !failed && noNode ? `<p class="bad small">No node is set in Config: the transfer is prepared and checked, and cannot be submitted.</p>` : ""}`;
   }
 
   if (send.phase === "sending") {
@@ -849,10 +874,17 @@ function readSendForm(s: State): { type: string; amount: string; to: string } | 
 function drawSend(): void {
   const body = document.querySelector<HTMLElement>("#sheet .panel-body");
   if (body === null || ui.sheet !== "send" || ui.state === undefined) return;
+  // The list of steps stays open across the redraws its own progress causes.
+  const open = body.querySelector<HTMLDetailsElement>("#send-how")?.open === true;
   body.innerHTML = sendSheet(ui.state);
+  const how = body.querySelector<HTMLDetailsElement>("#send-how");
+  if (how !== null) how.open = open;
 }
 
-/** Review: prepares the transfer in the worker, which reports each step, then shows what it would send. */
+/**
+ * Review: the worker works out the transfer's figures and the sheet shows them; its checks (the root against the node,
+ * the proofs, the node's verdict) then run in the worker, and Send now can be pressed once they have passed.
+ */
 async function prepareSend(): Promise<void> {
   const s = ui.state;
   if (s === undefined || ui.send.phase !== "form") return;
@@ -877,7 +909,7 @@ async function prepareSend(): Promise<void> {
 
 /** Send now: submits the prepared transfer, follows it to a block, then syncs until the wallet sees it. */
 async function confirmSend(): Promise<void> {
-  if (ui.send.phase !== "review") return;
+  if (ui.send.phase !== "review" || ui.state?.view.send.prepared?.checks !== "passed") return;
   ui.send.phase = "sending";
   ui.send.statuses = [];
   drawSend();

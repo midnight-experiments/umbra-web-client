@@ -14,7 +14,7 @@ import { chainValue, dustParameters, type DustSummary, DustWallet, syncDust } fr
 import { isSpent, readSpendPlaces, type ShieldedSummary, ShieldedWallet, syncShielded } from "./sync/shielded.js";
 import { feeChains } from "./send/dust.js";
 import { NodeRefusal } from "./send/node.js";
-import { type PreparedTransfer, prepareTransfer, submitPrepared, type TransferRequest, type TransferReview, type TransferSettings, type TransferStep } from "./send/transfer.js";
+import { draftTransfer, type PreparedTransfer, submitPrepared, type TransferDraft, type TransferRequest, type TransferReview, type TransferSettings, type TransferStep } from "./send/transfer.js";
 
 /** Preprod's genesis block hash (`reaching-a-server.md`, "The genesis check"). */
 export const PREPROD_GENESIS = "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b";
@@ -154,7 +154,10 @@ export interface WalletView {
     readonly pending: number;
   } | null;
   readonly parameters: Record<string, unknown> | null;
-  /** Sending: where it proves and submits, the transfer prepared and waiting for its confirmation, and those sent. */
+  /**
+   * Sending: where it proves and submits, the transfer under review (its checks running, failed, or passed and
+   * waiting for its confirmation), and those sent.
+   */
   readonly send: {
     readonly prover: string | null;
     readonly node: string | null;
@@ -180,8 +183,10 @@ export class Wallet {
   readonly network: string;
   readonly prover: string | undefined;
   readonly node: string | undefined;
-  /** The transfer prepared and not submitted yet: held in memory only. */
+  /** The transfer whose checks passed and that is not submitted yet: held in memory only. */
   prepared: PreparedTransfer | undefined;
+  /** The transfer whose figures are known and whose checks have not passed: waiting for them, running them, or failed. */
+  #reviewing: { readonly draft: TransferDraft; review: TransferReview; started: boolean } | undefined;
   transfers: SentTransfer[] = [];
   #syncedAt: number | undefined;
   #prefix: string;
@@ -351,13 +356,13 @@ export class Wallet {
   }
 
   /**
-   * Prepares a transfer: the coins and their paths, the fee, the proofs and the check. Nothing reaches the chain. A
-   * wallet whose last sync is older than a few minutes syncs first, as it does when it opens: the fee is priced with
-   * that sync's ledger parameters and dated at its Dust height.
+   * Starts a transfer's review: the coins and their paths, and the fee. Returns its figures, with the checks still to
+   * run (`checkSend`). A wallet whose last sync is older than a few minutes syncs first, as it does when it opens:
+   * the fee is priced with that sync's ledger parameters and dated at its Dust height.
    */
-  async prepareSend(request: TransferRequest, onStep?: (steps: readonly TransferStep[], current: string) => void): Promise<TransferReview> {
+  async reviewSend(request: TransferRequest, onStep?: (steps: readonly TransferStep[], current: string) => void): Promise<TransferReview> {
     const settings = this.#transferSettings();
-    this.prepared = undefined;
+    this.cancelSend();
     if (this.#syncing !== undefined) await this.#syncing;
     if (this.#syncedAt === undefined || Date.now() - this.#syncedAt > SYNC_FRESH_MS || typeof this.parameters?.parameters !== "string") {
       onStep?.([], "Sync");
@@ -365,13 +370,50 @@ export class Wallet {
       if (report.error !== undefined) throw new Error(`the sync before the transfer failed: ${report.error}`);
     }
     if (typeof this.parameters?.parameters !== "string") throw new Error("the server gave no ledger parameters: the fee cannot be priced");
-    this.prepared = await prepareTransfer(this.platform, this.keys, this.shielded, this.dust, settings, request, this.parameters.parameters, onStep);
-    return this.prepared.review;
+    const draft = await draftTransfer(this.platform, this.keys, this.shielded, this.dust, settings, request, this.parameters.parameters, onStep);
+    this.#reviewing = { draft, review: draft.review, started: false };
+    return draft.review;
   }
 
-  /** Drops the prepared transfer: nothing was sent. */
+  /**
+   * Runs the checks of the transfer under review: the root against the node, the proofs, the well-formedness check,
+   * the node's verdict. Nothing reaches the chain. Returns the review, passed or failed; a transfer cancelled while
+   * its checks ran is dropped.
+   */
+  async checkSend(onStep?: (steps: readonly TransferStep[], current: string) => void): Promise<TransferReview> {
+    const reviewing = this.#reviewing;
+    if (reviewing === undefined || reviewing.started) throw new Error("no transfer waits for its checks");
+    reviewing.started = true;
+    try {
+      const prepared = await reviewing.draft.finish((steps, current) => {
+        if (this.#reviewing === reviewing) onStep?.(steps, current);
+      });
+      if (this.#reviewing === reviewing) {
+        this.#reviewing = undefined;
+        this.prepared = prepared;
+      }
+      return prepared.review;
+    } catch (e) {
+      reviewing.review = { ...reviewing.review, checks: "failed", problem: e instanceof Error ? e.message : String(e) };
+      return reviewing.review;
+    }
+  }
+
+  /** A transfer's review and its checks in one call: returns once it can be submitted, or throws the first refusal. */
+  async prepareSend(request: TransferRequest, onStep?: (steps: readonly TransferStep[], current: string) => void): Promise<TransferReview> {
+    await this.reviewSend(request, onStep);
+    const review = await this.checkSend(onStep);
+    if (review.checks !== "passed") {
+      this.cancelSend();
+      throw new Error(review.problem ?? "the transfer's checks failed");
+    }
+    return review;
+  }
+
+  /** Drops the transfer under review, with its checks if they run: nothing was sent. */
   cancelSend(): void {
     this.prepared = undefined;
+    this.#reviewing = undefined;
   }
 
   /**
@@ -384,7 +426,7 @@ export class Wallet {
     const settings = this.#transferSettings();
     this.prepared = undefined;
     const r = prepared.review;
-    const record: SentTransfer = { hash: r.hash, at: new Date().toISOString(), type: r.type, amount: r.amount, to: r.to, fee: r.fee, goodUntil: r.goodUntil, status: "unknown" };
+    const record: SentTransfer = { hash: prepared.hash, at: new Date().toISOString(), type: r.type, amount: r.amount, to: r.to, fee: r.fee, goodUntil: r.goodUntil, status: "unknown" };
     let taken = false;
     const mark = (hash: string | undefined) => {
       for (const coin of this.shielded.state.coins) if (prepared.positions.includes(coin.position)) hash === undefined ? delete coin.sentIn : (coin.sentIn = hash);
@@ -395,7 +437,7 @@ export class Wallet {
         if (!taken) {
           taken = true;
           record.status = "submitted";
-          mark(r.hash);
+          mark(prepared.hash);
         }
         onStatus?.(status);
       });
@@ -521,7 +563,7 @@ export class Wallet {
       send: {
         prover: this.prover ?? null,
         node: this.node ?? null,
-        prepared: this.prepared?.review ?? null,
+        prepared: this.prepared?.review ?? this.#reviewing?.review ?? null,
         sent: this.transfers,
         feeReady: this.dust !== undefined && feeChains(this.platform.ledger, this.keys, this.dust).length > 0,
       },
@@ -599,7 +641,7 @@ export class Wallet {
   /** Drops everything this wallet stored for this server. */
   async forget(): Promise<void> {
     this.stopFollowing();
-    this.prepared = undefined;
+    this.cancelSend();
     this.transfers = [];
     await this.platform.storage.delete(`${this.#prefix}/transfers`);
     await this.shielded.reset();
