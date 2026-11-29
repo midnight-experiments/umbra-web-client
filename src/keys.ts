@@ -12,8 +12,8 @@ import { bech32m } from "@scure/base";
 import { mnemonicToSeedSync, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 
-import type { Kernel } from "./kernel/kernel.js";
-import { encryptionSecretKeyScalar } from "./kernel/secret-key.js";
+import type { Kernel } from "../vendor/universal-client/scan/web/kernel.ts";
+import { encryptionSecretKeyScalar } from "../vendor/universal-client/scan/web/secret-key.ts";
 import { bigIntToLe, equalBytes, fromHex, sha256Hex, toHex } from "./lib/bytes.js";
 import type { DustSecretKey, ZswapSecretKeys } from "@midnightntwrk/ledger-v9";
 

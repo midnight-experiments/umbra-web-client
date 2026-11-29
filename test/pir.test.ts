@@ -9,7 +9,7 @@ import { vectorBytes, vectorJson } from "./helpers.js";
 
 /** An instance of the client whose next request draws the 32 bytes a test sets; every other draw is fresh. */
 async function seededClient() {
-  const bytes = await readFile(new URL("../vendor/umbradb/native/ipir-sp/wasm/ipir-sp-client.wasm", import.meta.url));
+  const bytes = await readFile(new URL("../vendor/universal-client/ipir-sp-client.wasm", import.meta.url));
   const seed: { next: Uint8Array | undefined } = { next: undefined };
   const ipir = await instantiateIpirClient(bytes, {
     random: (target) => {

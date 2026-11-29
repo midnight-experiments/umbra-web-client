@@ -1,7 +1,7 @@
 /** What both modules' syncs share: the options, the context, the tree hash, and the loops around a moving server. */
 
 import type { WalletKeys } from "../keys.js";
-import type { Kernel } from "../kernel/kernel.js";
+import type { Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 import { type DateMap, dateMapDay, degrade, type Manifest, type TreeHash } from "../lib/umbradb.js";
 import { type ModuleClient, MovedOn, Refusal } from "../net/http.js";
 import type { Meter } from "../net/meter.js";

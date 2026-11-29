@@ -2,9 +2,9 @@
 
 import * as ledger from "@midnightntwrk/ledger-v9";
 
-import kernelUrl from "../../vendor/pss-kernel/pss-kernel.wasm?url";
-import ipirUrl from "../../vendor/umbradb/native/ipir-sp/wasm/ipir-sp-client.wasm?url";
-import { compileKernel, Kernel } from "../kernel/kernel.js";
+import kernelUrl from "../../vendor/universal-client/pss-kernel.wasm?url";
+import ipirUrl from "../../vendor/universal-client/ipir-sp-client.wasm?url";
+import { compileKernel, Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 import { instantiateIpirClient } from "../lib/umbradb.js";
 import { gpuScan } from "../scan/gpu.js";
 import { scanPool } from "../scan/pool.js";

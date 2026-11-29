@@ -8,7 +8,7 @@
   import { runAll } from "./ps-wasm.mjs";
   const out = document.getElementById("out");
   try {
-    const bytes = await (await fetch("pss-ipir.wasm")).arrayBuffer();
+    const bytes = await (await fetch("vendor/universal-client/ipir-sp-client.wasm")).arrayBuffer();
     const extra = () => (performance.memory ? { jsHeapBytes: performance.memory.usedJSHeapSize } : {});
     const reports = await runAll(location.origin, bytes, "web-browser", 7, extra);
     out.textContent = reports.map((r) => JSON.stringify(r)).join("\n");

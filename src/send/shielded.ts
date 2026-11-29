@@ -13,7 +13,7 @@
 import type { UnprovenInput, UnprovenOffer } from "@midnightntwrk/ledger-v9";
 import { bech32m } from "@scure/base";
 
-import type { Kernel } from "../kernel/kernel.js";
+import type { Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 import { shieldedAddressPrefix, type WalletKeys } from "../keys.js";
 import { equalBytes, fromHex, leToBigInt, toHex } from "../lib/bytes.js";
 import { GROUP_SIZE, groupsOf, type MerklePath, merklePath, NODE_BYTES } from "../lib/umbradb.js";

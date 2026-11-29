@@ -12,6 +12,10 @@ It speaks the protocol of UmbraDB's client documents (`docs/private-sync/` at co
 [`ios-shielded-umbra-sync`](https://github.com/midnight-experiments/ios-shielded-umbra-sync), which speaks an older
 protocol; the code base is this repository's WebAssembly shell, which stays as `round-trip.html`.
 
+The IPIR+SP client's WebAssembly, the scan kernel and the WebGPU scan are built by
+[`universal-gpu-reinspire-client`](https://github.com/midnight-experiments/universal-gpu-reinspire-client), and copied
+into `vendor/universal-client/`; the wallet loads no other copy of them.
+
 ## Run it
 
 Needs Node 24 and a running UmbraDB server with `mod-shielded` and `mod-dust`
@@ -197,6 +201,14 @@ node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --screenshot
 node --env-file=<secrets file> --import tsx scripts/addresses.ts PSS_MNEMONIC_A PSS_MNEMONIC_B
 ```
 
+To take a new build of the Rust repository (after its `scripts/build-web.sh`), and to run the base round trip of the
+IPIR+SP client against its test server:
+
+```sh
+scripts/import-universal-client.sh ../universal-gpu-reinspire-client   # into vendor/universal-client/
+scripts/test.sh                                                        # builds there, imports, Node and Chrome
+```
+
 `--env NAME` names the variable (default `PSS_MNEMONIC_A`); `--padding full|pad8|pad4|pow2|none` sets how calls are padded; `--start-date YYYY-MM-DD`
 syncs as a wallet with a start date; `--scanner cpu` or `webgpu` picks the browser's scan.
 
@@ -286,15 +298,15 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `src/sync/` | `shielded.ts`, `dust.ts`, the coin's decryption, the loops around a moving server |
 | `src/pir/` | The masks file and its setup identifier; a call to a name and the decoding of its rows |
 | `src/net/` | The requests to a module, their refusals, and the meter of bytes, calls and time |
-| `src/scan/`, `src/gpu/`, `src/kernel/` | The scan: a pool of workers over the CPU kernel, the WebGPU kernel, the kernel's wrapper |
+| `src/scan/` | The scan: a pool of workers over the CPU kernel, and the check a GPU passes before the WebGPU scan is used |
 | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads) |
-| `vendor/umbradb/` | UmbraDB's client-side library, the IPIR+SP client's WebAssembly and the vectors, copied unchanged from `ea2d629b` by `scripts/vendor-umbradb.sh` (Apache-2.0) |
+| `vendor/umbradb/` | UmbraDB's client-side library (the table layer, the Merkle library, the IPIR+SP client's TypeScript layer) and the vectors, copied unchanged from `ea2d629b` by `scripts/vendor-umbradb.sh` (Apache-2.0) |
 | `public/` | The page's icon: `favicon.svg`, and PNG copies of it for browsers that take no SVG icon |
-| `vendor/pss-kernel/` | The scan kernel of the earlier proof of concept, with its digest |
+| `vendor/universal-client/` | What [`universal-gpu-reinspire-client`](https://github.com/midnight-experiments/universal-gpu-reinspire-client) builds for the Web, copied unchanged by `scripts/import-universal-client.sh`: the IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, and the WebGPU scan; `COMMIT` names the commit |
 | `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |
-| `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `send.ts`, `addresses.ts`, `vendor-umbradb.sh`; `test.sh` is the base's round trip |
+| `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `send.ts`, `addresses.ts`, `vendor-umbradb.sh`, `import-universal-client.sh`; `test.sh` is the base's round trip |
 | `test/` | The documents' vectors against this client: the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths |
-| `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the upstream IPIR+SP client, unchanged but for the page's name |
+| `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the IPIR+SP client against the Rust repository's test server, on the same WebAssembly the wallet loads |
 
 ## Limits
 
@@ -307,6 +319,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 
 ## Licences of what is copied in
 
-The files under `vendor/umbradb/` are UmbraDB's, Apache-2.0 (`vendor/umbradb/LICENSE`). The scan kernel
-(`vendor/pss-kernel/`) and the WebGPU scan (`src/gpu/`) come from UmbraDB's earlier proof of concept, Apache-2.0 too;
-`src/gpu/poseidon-constants.json` holds constants of `midnight-circuits` 7.3.0 (Apache-2.0).
+The files under `vendor/umbradb/` are UmbraDB's, Apache-2.0 (`vendor/umbradb/LICENSE`). The files under
+`vendor/universal-client/` are `universal-gpu-reinspire-client`'s, Apache-2.0: its `ORIGIN.md` and `NOTICE` say where
+the IPIR+SP client, the scan kernel and the WebGPU scan come from (UmbraDB and its earlier proof of concept);
+`scan/webgpu/poseidon-constants.json` holds constants of `midnight-circuits` 7.3.0 (Apache-2.0).

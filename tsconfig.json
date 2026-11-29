@@ -13,5 +13,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node", "vite/client", "@webgpu/types"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts", "vendor/universal-client/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "vite.config.ts", "vitest.config.ts"]
 }

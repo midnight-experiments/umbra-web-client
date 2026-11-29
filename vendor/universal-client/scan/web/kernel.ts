@@ -1,18 +1,16 @@
 /**
- * The scan kernel (`vendor/pss-kernel/pss-kernel.wasm`): the ledger's own Rust for the test of a commitments-file entry,
- * the six pads of a ciphertext's point, Poseidon of two elements, a coin's commitment and the encryption public key.
- * Web APIs only, so one file serves Node, a page and a Web Worker. The bytes are checked against the digest recorded
- * beside the file before the module is compiled.
+ * The scan kernel (`../kernel/pss-kernel.wasm`, built by `../kernel/build.sh` from `../kernel/src/lib.rs`): the
+ * ledger's own Rust for the test of a commitments-file entry, the six pads of a ciphertext's point, Poseidon of two
+ * elements, a coin's commitment and the encryption public key. Web APIs only, so one file serves Node, a page and a
+ * Web Worker. The bytes are checked against the kernel's recorded digest before the module is compiled.
  *
  * The module lists wasm-bindgen placeholder imports (from a dependency of the ledger's crates) that its exports never
  * call; each is bound to a function that throws.
  */
 
-import { sha256Hex } from "../lib/bytes.js";
-
 /** Bytes of one entry of `file/commitments`: the compressed point (32) and the first 4 bytes of element 0. */
 export const ENTRY_BYTES = 36;
-/** The SHA-256 of the vendored kernel (`vendor/pss-kernel/pss-kernel.wasm.sha256`). */
+/** The SHA-256 of the kernel (`../kernel/pss-kernel.wasm.sha256`). */
 export const KERNEL_SHA256 = "b34f9b0003e1b1f96b8c46cdc6acaf5e98ff9a07ba1106bad2babdf79fbcfe36";
 /** Bytes of a coin in the kernel's layout: value (16, little-endian), token type (32), nonce (32). */
 const COIN_BYTES = 80;
@@ -39,7 +37,8 @@ export interface KernelCoin {
 /** Checks the kernel's bytes against {@link KERNEL_SHA256} and compiles them. The module can be sent to workers. */
 export async function compileKernel(bytes: Uint8Array | ArrayBuffer): Promise<WebAssembly.Module> {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  const digest = await sha256Hex(view);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", view as Uint8Array<ArrayBuffer>));
+  const digest = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
   if (digest !== KERNEL_SHA256) throw new Error(`the scan kernel's SHA-256 is ${digest}, not the recorded ${KERNEL_SHA256}`);
   return WebAssembly.compile(view as Uint8Array<ArrayBuffer>);
 }

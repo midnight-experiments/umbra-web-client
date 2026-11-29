@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Web round trip from a clean checkout: builds the C-ABI wasm and the test server in the Rust repository
-# (RUST_CLIENT, default ../universal-gpu-reinspire-client), starts the server with this folder as its web root, runs the
-# round trip in Node, then in a headless Chrome (skipped with BROWSER=none), and checks every report matched.
+# (RUST_CLIENT, default ../universal-gpu-reinspire-client), imports what it built for the Web into
+# vendor/universal-client/, starts the server with this folder as its web root, runs the round trip in Node, then in
+# a headless Chrome (skipped with BROWSER=none), and checks every report matched.
 #
 #   scripts/test.sh                 PORT (8787), RUST_CLIENT, BROWSER (path to a Chrome-compatible browser, or none)
 set -euo pipefail
@@ -13,7 +14,7 @@ BROWSER="${BROWSER:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
 "$RUST/scripts/build-web.sh"
 "$RUST/scripts/build-server.sh"
-cp "$RUST/dist/web/pss-ipir.wasm" "$HERE/pss-ipir.wasm"
+"$HERE/scripts/import-universal-client.sh" "$RUST"
 
 mkdir -p "$HERE/results"
 REPORTS="$HERE/results/reports.jsonl"

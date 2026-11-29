@@ -1,6 +1,6 @@
 import type * as LedgerV9 from "@midnightntwrk/ledger-v9";
 
-import type { Kernel } from "../kernel/kernel.js";
+import type { Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 import type { IpirClient } from "../lib/umbradb.js";
 import type { Storage } from "../storage/storage.js";
 

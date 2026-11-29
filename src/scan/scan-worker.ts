@@ -4,7 +4,7 @@
  * other end the wallet's worker holds; over it come the compiled kernel, once, then pieces of entries to test.
  */
 
-import { Kernel } from "../kernel/kernel.js";
+import { Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 
 interface Job {
   readonly module?: WebAssembly.Module;

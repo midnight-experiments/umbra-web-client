@@ -5,7 +5,7 @@
  * the record's.
  */
 
-import type { Kernel } from "../kernel/kernel.js";
+import type { Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 import { bigIntToLe, equalBytes, fromHex, leToBigInt, toHex } from "../lib/bytes.js";
 import { COMMITMENT_POINT_BYTES, readRecordParts, rebuildElements, SCALAR_FIELD_PRIME } from "../lib/umbradb.js";
 import type { Ledger } from "../platform/types.js";

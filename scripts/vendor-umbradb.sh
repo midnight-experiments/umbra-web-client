@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Copies, unchanged, the client-side files of UmbraDB's private sync into vendor/umbradb/:
-#   the table layer, the Merkle library, the ledger hash helper, the IPIR+SP client layer with its WebAssembly,
-#   and the test vectors a client runs against its own code.
+#   the table layer, the Merkle library, the ledger hash helper, the IPIR+SP client's TypeScript layer, and the test
+#   vectors a client runs against its own code. The IPIR+SP client's WebAssembly is not copied from UmbraDB: it comes
+#   from universal-gpu-reinspire-client, which builds the same bytes (scripts/import-universal-client.sh).
 #
 #   scripts/vendor-umbradb.sh <path to an export of the UmbraDB commit> <commit id>
 #
@@ -20,8 +21,6 @@ for f in date-map checks leb128; do copy "src/private-sync/tables/files/$f.ts"; 
 for f in hash path stored tree index; do copy "src/private-sync/merkle/$f.ts"; done
 for f in client index sizes wasm-digest; do copy "src/private-sync/ipir-sp/client/$f.ts"; done
 copy "src/ledger/merkle-hash.ts"
-copy "native/ipir-sp/wasm/ipir-sp-client.wasm"
-copy "native/ipir-sp/wasm/ipir-sp-client.wasm.sha256"
 copy "LICENSE"
 mkdir -p "$OUT/test/private-sync"
 cp -R "$SRC/test/private-sync/vectors" "$OUT/test/private-sync/vectors"

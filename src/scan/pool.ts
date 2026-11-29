@@ -4,7 +4,7 @@
  * one thread's.
  */
 
-import { ENTRY_BYTES, type Kernel } from "../kernel/kernel.js";
+import { ENTRY_BYTES, type Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 import type { Scanner } from "../platform/types.js";
 
 /** Entries a piece holds: small enough for progress to show, large enough that the copies cost little. */

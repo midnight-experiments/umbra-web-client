@@ -3,11 +3,11 @@
  * only after it gave the known matches of a known file, and the wallet confirms every match with the CPU kernel.
  */
 
-import { openGpu } from "../gpu/device.ts";
-import type { PoseidonConstants } from "../gpu/field.ts";
-import poseidon from "../gpu/poseidon-constants.json";
-import { GpuScanner } from "../gpu/scan.ts";
-import { SELF_TEST } from "../gpu/self-test.ts";
+import { openGpu } from "../../vendor/universal-client/scan/webgpu/device.ts";
+import type { PoseidonConstants } from "../../vendor/universal-client/scan/webgpu/field.ts";
+import poseidon from "../../vendor/universal-client/scan/webgpu/poseidon-constants.json";
+import { GpuScanner } from "../../vendor/universal-client/scan/webgpu/scan.ts";
+import { SELF_TEST } from "../../vendor/universal-client/scan/webgpu/self-test.ts";
 import { fromHex } from "../lib/bytes.js";
 import type { Scanner } from "../platform/types.js";
 
