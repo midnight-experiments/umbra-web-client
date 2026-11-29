@@ -31,6 +31,7 @@ const { values } = parseArgs({
     "send-to": { type: "string" },
     "send-token": { type: "string" },
     "send-amount": { type: "string", default: "1" },
+    dip: { type: "string" },
     chrome: { type: "string", default: process.env.BROWSER ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
   },
 });
@@ -191,6 +192,34 @@ try {
       if (send.phase === "review") await page.click('[data-action="send-cancel"]');
       await page.click('[data-action="sheet-close"]');
       await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    // A fee played on the Dust line, as after a transfer: the figure drops by it and gains it back at the chain's rate.
+    if (values.dip !== undefined) {
+      type DipHook = { __wallet: { dip(fee: string): { figure: string; note: string }; dustLine(): { figure: string; note: string; playing: boolean } } };
+      await page.setViewport({ width: 1280, height: 960, deviceScaleFactor: 2 });
+      await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));
+      const before = await page.evaluate(() => (window as unknown as DipHook).__wallet.dustLine());
+      const started = Date.now();
+      const first = await page.evaluate((fee) => (window as unknown as DipHook).__wallet.dip(fee), values.dip);
+      process.stdout.write(`dust line before: ${before.figure}; a fee of ${values.dip} specks played: ${first.figure} (${first.note})\n`);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await page.screenshot({ path: `${stem}-desktop-dust-dip.png` as `${string}.png` });
+      // The longer figure must not push the page wider than its column, on a desktop or a phone.
+      const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      const wide = await overflow();
+      await page.setViewport({ width: 375, height: 812, deviceScaleFactor: 2 });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const narrow = await overflow();
+      await page.screenshot({ path: `${stem}-mobile-dust-dip.png` as `${string}.png` });
+      await page.setViewport({ width: 1280, height: 960, deviceScaleFactor: 2 });
+      process.stdout.write(`  page wider than its window by ${wide} px at 1280, ${narrow} px at 375\n`);
+      if (wide > 0 || narrow > 0) failed = true;
+      for (;;) {
+        const line = await page.evaluate(() => (window as unknown as DipHook).__wallet.dustLine());
+        process.stdout.write(`  ${((Date.now() - started) / 1000).toFixed(1)} s: ${line.figure}${line.playing ? "" : " (ended)"}\n`);
+        if (!line.playing || Date.now() - started > 120_000) break;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
     }
     // The tab change itself: the screen leaves, the colours cross over, the next screen settles, in under a second.
     await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));

@@ -255,6 +255,12 @@ function units(value: string, decimals: number): string {
   return fraction === "" ? whole : `${whole}.${fraction.slice(0, 8)}`;
 }
 
+/** A balance in base units with a fixed count of decimals, cut and not rounded: the whole part and the fraction apart. */
+function fixedUnits(value: bigint, decimals: number, shown: number): [string, string] {
+  const digits = value.toString().padStart(decimals + 1, "0");
+  return [BigInt(digits.slice(0, -decimals)).toLocaleString("en-US"), digits.slice(-decimals).slice(0, shown)];
+}
+
 /** A balance in base units as a decimal amount, every digit kept and no separators: what a form field takes. */
 function exactUnits(value: string, decimals: number): string {
   if (decimals === 0) return value;
@@ -454,9 +460,10 @@ function walletTab(): string {
       ? ""
       : `<section class="hero">
         <button class="row-button" type="button" data-action="toggle" data-key="dust" aria-expanded="${ui.open.has("dust")}">
-          <span class="row-main"><span class="overline">Dust</span><span class="big">${units(v.dust.balance, 15)} <span class="unit">DUST</span></span></span>
+          <span class="row-main"><span class="overline">Dust</span><span class="big"><span id="dust-figure">${dustFigure(s)}</span> <span class="unit">DUST</span></span></span>
           <span class="row-side small">${plural(v.dust.chains.length, "chain")}${PLUS}</span>
         </button>
+        <p class="small dim fee-note" id="dust-note">${dustNote(s)}</p>
         ${
           ui.open.has("dust")
             ? `<div class="detail">${v.dust.chains.length === 0 ? `<p class="dim small">No Dust chain found. Dust comes from Night registered for it.</p>` : chainRows(v.dust.chains)}
@@ -741,6 +748,89 @@ function receiveSheet(s: State): string {
     ${block("Dust", "The address Night is registered to, for the Dust it generates. Dust itself is not sent from wallet to wallet.", a.dust)}`;
 }
 
+/**
+ * A fee on the Dust line: the figure drops by the fee and gains it back at the paying chain's own rate.
+ *
+ * It is played, not read: the ledger dates a Dust spend at the block time of the wallet's last sync, so the coin has
+ * been gaining since before the transfer was sent, and one at its cap is usually full again by the time the
+ * transaction is in a block. The page plays the same drop and the same rate from the moment the Send sheet closes.
+ */
+interface Dip {
+  readonly fee: bigint;
+  /** Specks a second. */
+  readonly perSecond: bigint;
+  /** The Dust balance when the dip began. */
+  readonly base: bigint;
+  readonly started: number;
+}
+let dip: Dip | undefined;
+let dipTimer: ReturnType<typeof setInterval> | undefined;
+
+/** The last transfer of this wallet that reached a block. */
+const lastPaid = (s: State): SentTransfer | undefined => s.view.send.sent.findLast((t) => t.status === "finalized" || t.status === "in block");
+
+/** What the chain that paid `transfer`'s fee gains in a second; a transfer with no chain recorded takes the most valuable one, the one a fee is taken from. */
+function feeRate(s: State, transfer: { readonly feeChain?: number }): bigint {
+  const chains = s.view.dust?.chains ?? [];
+  const chain = chains.find((c) => c.index === transfer.feeChain) ?? [...chains].sort((a, b) => (BigInt(a.value) > BigInt(b.value) ? -1 : 1))[0];
+  return BigInt(chain?.perSecond ?? "0");
+}
+
+/** What of the dip's fee is still to be gained back, in specks. */
+const dipLeft = (d: Dip, now: number): bigint => d.fee - (d.perSecond * BigInt(Math.max(0, Math.round(now - d.started)))) / 1000n;
+const seconds = (fee: bigint, perSecond: bigint): string => {
+  const n = Number((fee * 10n) / perSecond) / 10;
+  return n >= 120 ? `${Math.round(n / 60)} min` : `${n >= 10 ? Math.round(n) : n.toFixed(1)} s`;
+};
+
+/** The Dust balance as the line shows it: the view's, less what a dip being played has still to gain back. */
+function dustFigure(s: State): string {
+  const balance = BigInt(s.view.dust?.balance ?? "0");
+  if (dip === undefined) return units(balance.toString(), 15);
+  const shown = balance < dip.base - dipLeft(dip, Date.now()) ? balance : dip.base - dipLeft(dip, Date.now());
+  const [whole, fraction] = fixedUnits(shown < 0n ? 0n : shown, 15, 4);
+  return `${whole}<span class="decimals">.${fraction}</span>`;
+}
+
+/** The line under the Dust balance: the fee being played, or the last one paid. */
+function dustNote(s: State): string {
+  if (dip !== undefined) {
+    const left = dipLeft(dip, Date.now());
+    return `Fee of ${units(dip.fee.toString(), 15)} DUST paid · gained back in ${seconds(left, dip.perSecond)}`;
+  }
+  const last = lastPaid(s);
+  if (last === undefined) return "";
+  const rate = feeRate(s, last);
+  return `Last fee ${units(last.fee, 15)} DUST${rate > 0n ? `, gained back in ${seconds(BigInt(last.fee), rate)}` : ""}${
+    rate > 0n ? ` <button class="link" type="button" data-action="dust-dip">Play</button>` : ""
+  }`;
+}
+
+function drawDust(): void {
+  if (ui.state === undefined) return;
+  const figure = document.getElementById("dust-figure");
+  const note = document.getElementById("dust-note");
+  if (figure !== null) figure.innerHTML = dustFigure(ui.state);
+  if (note !== null) note.innerHTML = dustNote(ui.state);
+}
+
+/** Plays a fee on the Dust line: `fee` specks leave the balance and come back at `perSecond`. */
+function playDip(fee: bigint, perSecond: bigint): void {
+  const s = ui.state;
+  if (s === undefined || s.view.dust === null || fee <= 0n || perSecond <= 0n) return;
+  dip = { fee, perSecond, base: BigInt(s.view.dust.balance), started: Date.now() };
+  if (dipTimer !== undefined) clearInterval(dipTimer);
+  dipTimer = setInterval(() => {
+    if (dip !== undefined && dipLeft(dip, Date.now()) <= 0n) dip = undefined;
+    if (dip === undefined) {
+      clearInterval(dipTimer);
+      dipTimer = undefined;
+    }
+    drawDust();
+  }, 50);
+  drawDust();
+}
+
 /** The coins of `type` a transfer can spend now: unspent, not in a transfer already sent, with a path to the last sync's root. */
 function spendableCoins(s: State, type: string): CoinView[] {
   const height = s.view.shielded.height;
@@ -822,7 +912,7 @@ function sendSheet(s: State): string {
       ${r.status === "submitted" || r.status === "unknown" ? `<p class="small dim">The node took the transaction, and this page did not see it in a block. The coins stay set aside until a sync sees them spent, or until ${esc(new Date(r.goodUntil).toLocaleTimeString())}, when the chain no longer takes it.</p>` : ""}
       ${pairs([
         ["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`],
-        ["Fee", `${units(r.fee, 15)} DUST`],
+        ["Fee", `${units(r.fee, 15)} DUST${ok && feeRate(s, r) > 0n ? `, gained back in ${seconds(BigInt(r.fee), feeRate(s, r))}` : ""}`],
         ...(r.finalized !== undefined ? [["Finalized in block", int(r.finalized.height)] as const] : r.inBlock !== undefined ? [["In block", int(r.inBlock.height)] as const] : []),
         ...(r.toFinalizedMs !== undefined ? [["Time to finality", ms(r.toFinalizedMs)] as const] : []),
         ["Transaction", `<span class="mono break">${esc(r.hash)}</span>`],
@@ -965,6 +1055,12 @@ function closeSheet(): void {
   const sheet = document.getElementById("sheet")!;
   if (ui.sheet === "") return;
   ui.sheet = "";
+  // A transfer that reached a block: its fee is played on the Dust line once the sheet is out of the way.
+  const paid = ui.send.phase === "done" && (ui.send.result?.status === "finalized" || ui.send.result?.status === "in block") ? ui.send.result : undefined;
+  if (paid !== undefined && ui.state !== undefined) {
+    const rate = feeRate(ui.state, paid);
+    setTimeout(() => playDip(BigInt(paid.fee), rate), 350);
+  }
   // A transfer being prepared or submitted goes on, and shows again when Send is opened; anything else starts afresh.
   if (ui.send.phase === "review") void call({ method: "cancel-send" }).then((state) => (ui.state = state ?? ui.state));
   if (ui.send.phase !== "preparing" && ui.send.phase !== "sending") ui.send = newSend();
@@ -1097,6 +1193,11 @@ async function act(action: string, target: HTMLElement): Promise<void> {
     case "sheet-close":
       closeSheet();
       return;
+    case "dust-dip": {
+      const last = ui.state === undefined ? undefined : lastPaid(ui.state);
+      if (ui.state !== undefined && last !== undefined) playDip(BigInt(last.fee), feeRate(ui.state, last));
+      return;
+    }
     case "send-max": {
       const type = (document.getElementById("send-token") as HTMLSelectElement).value;
       const available = ui.state === undefined ? 0n : sum(spendableCoins(ui.state, type));
@@ -1239,6 +1340,12 @@ render(true);
   },
   sync: async () => ((await run("Syncing…", { method: "sync" })) ? "ok" : ui.error),
   measureScan: async () => ((await run("Measuring the scan…", { method: "measure-scan" })) ? "ok" : ui.error),
+  /** Plays a fee of `fee` specks on the Dust line, as after a transfer; returns what the line shows at once. */
+  dip: (fee: string) => {
+    if (ui.state !== undefined) playDip(BigInt(fee), feeRate(ui.state, {}));
+    return { figure: document.getElementById("dust-figure")?.textContent ?? "", note: document.getElementById("dust-note")?.textContent ?? "" };
+  },
+  dustLine: () => ({ figure: document.getElementById("dust-figure")?.textContent ?? "", note: document.getElementById("dust-note")?.textContent ?? "", playing: dip !== undefined }),
   /** Opens a sheet (`receive`, `send`) or closes it (`""`). */
   sheet: (which: "" | "receive" | "send") => {
     if (which === "") closeSheet();

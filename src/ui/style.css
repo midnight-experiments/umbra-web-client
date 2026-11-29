@@ -541,6 +541,32 @@ input[type="checkbox"].switch:checked::after {
 .hero .row-button {
   align-items: flex-end;
 }
+/* The fraction of a balance that is moving, and the line that says why. */
+.big .decimals {
+  font-size: 0.5em;
+  letter-spacing: 0;
+}
+.big:has(.decimals) {
+  white-space: nowrap;
+}
+/* The overline names the unit already: the moving figure takes its place. */
+.big:has(.decimals) .unit {
+  display: none;
+}
+.fee-note {
+  margin: var(--space-2) 0 0;
+  min-height: 1.4em;
+}
+.fee-note:empty {
+  display: none;
+}
+button.link:not(.tab):not(.row-button) {
+  all: unset;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-left: var(--space-2);
+}
 .strip {
   display: grid;
   gap: var(--space-3);

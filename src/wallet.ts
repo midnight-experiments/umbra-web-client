@@ -10,7 +10,7 @@ import { ModuleClient } from "./net/http.js";
 import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
 import { appended, DEFAULT_OPTIONS, drawStepBack, type SyncContext, type SyncOptions } from "./sync/common.js";
-import { chainValue, dustParameters, type DustSummary, DustWallet, syncDust } from "./sync/dust.js";
+import { chainValue, dustParameters, type DustSummary, DustWallet, generationInfo, syncDust } from "./sync/dust.js";
 import { isSpent, readSpendPlaces, type ShieldedSummary, ShieldedWallet, syncShielded } from "./sync/shielded.js";
 import { feeChains } from "./send/dust.js";
 import { NodeRefusal } from "./send/node.js";
@@ -39,6 +39,8 @@ export interface SentTransfer {
   readonly to: string;
   /** Specks. */
   readonly fee: string;
+  /** The Dust chain that paid the fee, by its generation index. */
+  readonly feeChain?: number;
   /** Until when the chain takes it: after that, coins it did not spend are free again. */
   readonly goodUntil: string;
   status: "submitted" | "in block" | "finalized" | "refused" | "unknown";
@@ -113,6 +115,8 @@ export interface ChainView {
   readonly backingNight: string;
   /** What the chain's last coin is worth at the view's time, in specks. */
   readonly value: string;
+  /** What a coin of this chain below its cap gains in a second, in specks: the ledger's own figure; 0 once its Night is spent. */
+  readonly perSecond: string;
   readonly commitmentPathHeight?: number;
   readonly generationPathHeight?: number;
   readonly sentIn?: string;
@@ -426,7 +430,7 @@ export class Wallet {
     const settings = this.#transferSettings();
     this.prepared = undefined;
     const r = prepared.review;
-    const record: SentTransfer = { hash: prepared.hash, at: new Date().toISOString(), type: r.type, amount: r.amount, to: r.to, fee: r.fee, goodUntil: r.goodUntil, status: "unknown" };
+    const record: SentTransfer = { hash: prepared.hash, at: new Date().toISOString(), type: r.type, amount: r.amount, to: r.to, fee: r.fee, feeChain: prepared.chainIndex, goodUntil: r.goodUntil, status: "unknown" };
     let taken = false;
     const mark = (hash: string | undefined) => {
       for (const coin of this.shielded.state.coins) if (prepared.positions.includes(coin.position)) hash === undefined ? delete coin.sentIn : (coin.sentIn = hash);
@@ -512,6 +516,8 @@ export class Wallet {
         const parts = firstCoinRecordParts(chain.record);
         const value = parameters === undefined ? 0n : chainValue(this.platform.ledger, owner, chain, now, parameters);
         balance += value;
+        // An empty coin made now, valued a second later.
+        const perSecond = parameters === undefined ? 0n : this.platform.ledger.updatedValue(now, 0n, generationInfo(owner, chain.record), new Date(now.getTime() + 1000), parameters);
         return {
           index: chain.index,
           firstPosition: chain.first.mtIndex,
@@ -529,6 +535,7 @@ export class Wallet {
             .toString(),
           backingNight: chain.last.backingNight,
           value: value.toString(),
+          perSecond: perSecond.toString(),
           ...(chain.commitmentPathHeight === undefined ? {} : { commitmentPathHeight: chain.commitmentPathHeight }),
           ...(chain.generationPathHeight === undefined ? {} : { generationPathHeight: chain.generationPathHeight }),
           ...(chain.sentIn === undefined ? {} : { sentIn: chain.sentIn }),

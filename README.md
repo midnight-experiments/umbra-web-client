@@ -189,6 +189,8 @@ node --env-file=<secrets file> --import tsx scripts/send.ts --to <shielded addre
 # the same through the page's Send sheet, up to the review (Send now is never pressed)
 node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --screenshot results/page.png \
      --send-to <shielded address> --send-token <64 hex> --send-amount 1
+# a fee played on the Dust line, as after a transfer (nothing is sent); the fee in specks
+node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --screenshot results/page.png --dip 385628000000000
 # a wallet's public addresses
 node --env-file=<secrets file> --import tsx scripts/addresses.ts PSS_MNEMONIC_A PSS_MNEMONIC_B
 ```
@@ -249,6 +251,12 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
   are shown as sent until a sync sees them spent. The page then syncs until it does: the change comes back as a new
   coin, found by the scan like any other. A node's refusal frees them at once; a transaction the page lost sight of
   frees them when the chain can no longer take it.
+- **The fee on the Dust line.** When the Send sheet closes after a transfer that reached a block, the Dust balance
+  drops by the fee and gains it back at the paying chain's rate (the ledger's `updatedValue` of that chain's Night:
+  0.0413 DUST a second for wallet A's 5,001 Night, so a fee of 0.3856 DUST is back in 9.3 s). The line under the
+  balance then keeps the last fee and that time, with **Play** to see it again. This is played, not read: the ledger
+  dates a Dust spend at the block time of the wallet's last sync, so a coin at its cap (5 DUST a Night) is usually
+  full again before the transaction is in a block, and a sync after it reads the same balance as before.
 - **Who sees what.** The proof server is given the coins' secret keys and the Dust secret key in the proofs' inputs,
   so it must be the user's own: the default is one on this machine. The node sees the finished transaction, as the
   whole chain will. The transfer states the root of the wallet's last sync and a Dust time that names the height of
