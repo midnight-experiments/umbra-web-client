@@ -271,6 +271,13 @@ function exactUnits(value: string, decimals: number): string {
 
 const tokenOf = (type: string): { symbol: string; decimals: number } => TOKENS[type] ?? { symbol: `${type.slice(0, 8)}…`, decimals: 0 };
 const bytes = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} kB` : `${n} B`);
+/** Bytes sent and received as one figure in the unit of the larger: `0.42/1.34 MB U/D`. */
+function upDown(up: number, down: number): string {
+  const most = Math.max(up, down);
+  const [unit, per, places] = most >= 1e6 ? (["MB", 1e6, 2] as const) : most >= 1e3 ? (["kB", 1e3, 1] as const) : (["B", 1, 0] as const);
+  const figure = (n: number): string => (n === 0 ? "0" : (n / per).toFixed(places));
+  return `${figure(up)}/${figure(down)} ${unit} U/D`;
+}
 const ms = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(2)} s` : `${n.toFixed(0)} ms`);
 const plural = (n: number, one: string, many = `${one}s`): string => `${int(n)} ${n === 1 ? one : many}`;
 
@@ -303,6 +310,8 @@ interface FoldedRow {
   readonly title: string;
   /** Its main figure, at the line's end. */
   readonly value: string;
+  /** A line in small type under the figure, as HTML. */
+  readonly under?: string;
   /** Its other figures: a name and a value each. One that says nothing (0, 0 B, 0 ms) is left out. */
   readonly cells: readonly (readonly [string, string])[];
   readonly note?: string;
@@ -315,7 +324,7 @@ function foldedTable(rows: readonly FoldedRow[], total?: { readonly title: strin
       const cells = row.cells.filter(([, value]) => !/^0( B| ms)?$/.test(value));
       return `<div class="fold">
         <button class="row-button" type="button" data-action="toggle" data-key="${esc(row.key)}" aria-expanded="${open}">
-          <span class="fold-title">${row.title}</span><span class="fold-value">${row.value}</span>${PLUS}
+          <span class="fold-title">${row.title}</span><span class="fold-value">${row.value}</span>${PLUS}${row.under === undefined ? "" : `<span class="fold-sub">${row.under}</span>`}
         </button>
         ${
           open
@@ -334,7 +343,10 @@ function pairs(rows: readonly (readonly [string, string])[], totalLast = false):
   return `<dl class="pairs">${rows.map(([label, value], i) => `<div class="${totalLast && i === rows.length - 1 ? "total" : ""}"><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
-/** A sync's phases, collapsed: each line a phase with its ordinal and its time; its requests, bytes and note on a tap. */
+/**
+ * A sync's phases, collapsed: each line a phase with its ordinal, its time and, under the time, the bytes it sent and
+ * received (a phase with no request shows the time alone); its requests, calls and note on a tap.
+ */
 function phasesTable(phases: readonly PhaseCost[], totals: SyncReport["totals"] | undefined, key: string): string {
   // The phases are a sequence: each carries its ordinal, zero-padded, as the design system numbers its lists.
   const rows = phases.map(
@@ -342,6 +354,7 @@ function phasesTable(phases: readonly PhaseCost[], totals: SyncReport["totals"] 
       key: `${key}:${i}`,
       title: `<span class="ordinal">${String(i + 1).padStart(2, "0")}</span>${esc(p.phase)}`,
       value: ms(p.ms),
+      ...(p.bytesUp + p.bytesDown > 0 ? { under: upDown(p.bytesUp, p.bytesDown) } : {}),
       cells: [
         ["Requests", String(p.requests)],
         ["PIR calls", String(p.calls)],
@@ -360,7 +373,7 @@ function phasesTable(phases: readonly PhaseCost[], totals: SyncReport["totals"] 
           title: "Total",
           value: ms(totals.ms),
           // The bytes sent and received in all, under the time.
-          under: `${bytes(totals.bytesUp)} up<br>${bytes(totals.bytesDown)} down`,
+          under: upDown(totals.bytesUp, totals.bytesDown),
           note: `${plural(totals.requests, "request")}, ${plural(totals.calls, "PIR call")}; ${ms(totals.networkMs)} of the time on the network`,
         },
   );

@@ -770,6 +770,24 @@ summary:hover {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* A row's second line, under its figure and ending where the figure ends: the bytes a phase sent and received. */
+.fold .row-button {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  row-gap: 2px;
+}
+.fold .row-button .plus {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+.fold-sub {
+  grid-column: 1 / 3;
+  grid-row: 2;
+  text-align: right;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
 .fold .plus {
   align-self: center;
 }
