@@ -17,7 +17,7 @@ import { PREPROD_GENESIS, Wallet } from "../src/wallet.js";
 
 const { values } = parseArgs({
   options: {
-    server: { type: "string", default: "http://127.0.0.1:10570" },
+    server: { type: "string", default: "http://127.0.0.1:10540" },
     prover: { type: "string", default: "http://127.0.0.1:10573" },
     node: { type: "string" },
     env: { type: "string", default: "PSS_MNEMONIC_A" },

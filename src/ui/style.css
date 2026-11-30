@@ -1013,3 +1013,174 @@ summary:hover {
     animation: none;
   }
 }
+
+/* ── the WebSocket's last frame, as received ─────────────────────────────────────────────────────────────────── */
+pre.frame-raw {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+}
+
+/* ── Config: an address with its Test button, and the test's result under it ─────────────────────────────────── */
+.with-button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.with-button input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.test-result {
+  margin: 6px 0 0;
+}
+.test-result:empty {
+  display: none;
+}
+
+/* ── the first screen: its two buttons one over the other, and the server's line at the foot of the screen ────── */
+.actions.stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+main:has(> .welcome-foot) {
+  grid-template-rows: auto 1fr;
+  align-content: stretch;
+}
+.welcome-foot {
+  align-self: end;
+  margin: 0;
+  text-align: center;
+}
+
+/* ── the Wallet tab's banner: coins seen and not fetched yet, with the sync's button ─────────────────────────── */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+}
+.banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+/* ── a long value in a line of pairs (a transaction's hash) breaks under its label's line, never over the label ─ */
+.pairs dd {
+  min-width: 0;
+}
+.pairs dd .break {
+  white-space: normal;
+}
+.pairs > div:has(dd .break) dt {
+  flex: none;
+}
+
+/* ── the header's sync status: a dot and a height; its details under it on hover or focus ───────────────────── */
+.brand {
+  position: relative;
+}
+.sync-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 2px;
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: default;
+  outline: none;
+  border-radius: var(--radius-pill);
+}
+.sync-status[hidden] {
+  display: none;
+}
+.sync-status:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  flex: none;
+}
+.sync-dot.live {
+  background: var(--success-text);
+  border-color: var(--success-text);
+}
+.sync-dot.waiting {
+  border-color: var(--warning-text);
+}
+.sync-dot.danger {
+  background: var(--danger-text);
+  border-color: var(--danger-text);
+}
+.sync-dot.busy {
+  background: currentColor;
+  animation: sync-beat 0.9s ease-in-out infinite alternate;
+}
+@keyframes sync-beat {
+  to {
+    opacity: 0.25;
+  }
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* Placed against the header's row, so it keeps to the frame at any width; it leaves a moment after the pointer does,
+   which lets the pointer cross from the height to the buttons. */
+.sync-pop {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  width: min(300px, 100%);
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  font-size: var(--text-small);
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  white-space: normal;
+  color: var(--text-primary);
+  background: var(--sheet);
+  border: var(--border-w) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) ease,
+    visibility 0s linear 0.3s;
+}
+.sync-status:hover .sync-pop,
+.sync-status:focus-within .sync-pop,
+.sync-status:focus .sync-pop {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
+}
+.sync-pop .actions {
+  margin-top: var(--space-1);
+}
+
+/* ── a token's coins: one line each, the amount and its state; a spent coin's amount is struck through ───────── */
+.coins .fold.spent .amount {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.coins .fold-title.amount {
+  font-variant-numeric: tabular-nums;
+}

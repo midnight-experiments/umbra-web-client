@@ -23,30 +23,47 @@ Needs Node 24 and a running UmbraDB server with `mod-shielded` and `mod-dust`
 
 ```sh
 npm ci --ignore-scripts
-UMBRA_SERVER=http://127.0.0.1:10570 npm run dev      # the page: http://127.0.0.1:10572/
+UMBRA_SERVER=http://127.0.0.1:10540 npm run dev      # the page: http://127.0.0.1:10572/
 ```
 
 To send as well, a proof server of the chain's ledger release on this machine and a node:
 
 ```sh
 docker run -d --name web-wallet-proof-server -p 127.0.0.1:10573:6300 midnightntwrk/proof-server:9.0.0
-UMBRA_SERVER=http://127.0.0.1:10570 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT_NODE=ws://<node>:9944 npm run dev
+UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT_NODE=ws://<node>:9944 npm run dev
 ```
 
-- The page calls `/umbra/…` on its own origin, and the dev server forwards that to `UMBRA_SERVER` (HTTP and the
-  topics' WebSocket). A page cannot call an UmbraDB server on another origin: the server sends no CORS headers.
-- **Wallet** tab. At first it asks only for the mnemonic (12 to 24 words; a 32-byte Zswap seed in hex is taken too),
-  or makes a **New wallet**: 24 random words, shown once to write down. The words go to the wallet's Web Worker in
-  memory and are never stored or sent; the field is emptied at once. Then: the Dust total, one row a shielded token
-  with its unspent balance (a click opens its coins: position, amount, spent or not and where, the path), and the
-  wallet's addresses with a copy button. **Sync now** syncs again.
+- The page's default addresses in Config are the ones the dev server is started with (`UMBRA_SERVER`, `PROOF_SERVER`,
+  `MIDNIGHT_NODE`), called directly when they are on this machine (`localhost`, `127.0.0.1`). One on another machine
+  defaults to its forwarded path below: a browser may refuse a local page a connection to the local network. An UmbraDB server answers a page on another origin only when its
+  `apiCorsOrigins` setting allows the page's origin (`http://localhost:10572`). For a server that does not, the dev
+  server also forwards `/umbra/…` to `UMBRA_SERVER` (HTTP and the topics' WebSocket), `/prover/…` to `PROOF_SERVER`
+  and `/midnight-node` to `MIDNIGHT_NODE`: put that path of the page's own origin in Config. A variable that is not
+  set leaves its default at the forwarded path.
+- **Wallet** tab. At first it offers two choices. **Create new wallet** makes 24 random words, shown once to write
+  down. **Restore wallet** shows a field for the mnemonic (12 to 24 words; a 32-byte Zswap seed in hex is taken too)
+  and an **OK** button. The words go to the wallet's Web Worker in memory and are never stored or sent; the field is
+  emptied at once. Then: the Dust total and one row a shielded token with its unspent balance (a click opens its coins, one
+  line each with the amount and spent or not; a click on a coin shows its position, where it was spent, its path and
+  its commitment). The wallet's addresses are in **Receive**. The sync's status is in the header's top right on every tab: a dot
+  and the height the files are at; with the pointer or the focus on it, the last sync, the following of new heights
+  and **Sync now**. While the wallet knows of coins it has not fetched (a height's frame showed an output of its own,
+  whose amount comes only with the next sync's PIR call), a banner at the top counts them, says in how many blocks
+  that call is due, and has its own **Sync now**. With a sync at every height (the default) there is no banner: the
+  next block's sync fetches them.
 - **Details** tab. The last sync phase by phase (requests, PIR calls, bytes up and down, time), every request the
-  server received, the sizes (each table's records and shape, one request and one answer, what the browser holds), a
-  measurement of the scan, the ledger parameters, and the earlier syncs.
-- **Config** tab. The server, the network and the genesis expected, the wallet's start date, the scan, the padding of
-  the calls, whether synced data is kept in the browser, the following of new heights, and for sending the proof
-  server and the node (by default the page's own `/prover` and `/midnight-node`, which the dev server forwards). It is kept in the
-  browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
+  server received, the **WebSocket** to the topics (its state, the last 4 frames with each entry's size and what
+  became of it, a button that opens all 50 the log keeps, the last frame as received), the sizes (each table's records and shape, one request and one answer, what the browser holds), a
+  measurement of the scan, the ledger parameters, and the earlier syncs. **Stop WebSocket** closes the socket: no new
+  height reaches the wallet. **Resync** then syncs what is missing by byte ranges from the counts held and opens the
+  socket again.
+- **Config** tab. First the three URLs, each with a **Test** button: the UmbraDB server, the proof server and the
+  node (by default the addresses the dev server was started with; the page's own `/umbra`, `/prover` and
+  `/midnight-node`, which the dev server forwards, for one it was not given). A test
+  uses the address as typed, saved or not, and sends nothing of the wallet: the server's height, manifests and
+  topics; the proof server's version and readiness; the node's chain, genesis and finalized height. Then the network
+  and the genesis expected, the wallet's start date, the scan, the padding of the calls, whether synced data is kept
+  in the browser, and the following of new heights. It is kept in the browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
   typed again. **Remove key** and **Forget synced data** are here.
 - **A bar at the foot, Receive and Send**, while a wallet is open. **Receive** shows the wallet's addresses, one for
   each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
@@ -107,10 +124,10 @@ One sync reads both modules, each at its own height, the way the documents recom
 - **Kept between sessions** (IndexedDB, under a digest of the wallet's public keys): the files, the masks, the coins
   and chains, the group records, the manifests. Never the mnemonic, a seed or a secret key. A second sync, in the same
   session or after a reload, reads only what is new.
-- **New heights**: **Follow new heights** subscribes to `mod-shielded.generations` and `mod-dust.generations`. Each
-  frame's bytes are appended to the files held and compared with the wallet's keys on the device (a spend shows at
-  once); the PIR calls stay on a schedule fixed in advance, a sync every N heights. After a gap or a reconnect the
-  next sync catches up through the routes.
+- **New heights**: **Follow new heights**, on by default, subscribes to `mod-shielded.generations` and
+  `mod-dust.generations`. Each frame's bytes are appended to the files held and compared with the wallet's keys on
+  the device (a spend shows at once); the PIR calls stay on a schedule fixed in advance, a sync every N heights (by default 0: at every height).
+  After a gap or a reconnect the next sync catches up through the routes.
 
 ## What it cost
 
@@ -181,7 +198,7 @@ Against a server, with the mnemonic in an environment file (never printed, writt
 
 ```sh
 # Node: first sync, a second one, where coins were spent, and the wallet's reading as JSON
-node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --server http://127.0.0.1:10570 \
+node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --server http://127.0.0.1:10540 \
      --syncs 2 --wait 20 --history --out results/wallet.json
 # the topics for 75 s, a sync every 5 heights
 node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --follow 75 --every 5
