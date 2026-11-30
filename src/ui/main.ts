@@ -1,8 +1,8 @@
 /**
  * The page, in three tabs:
  *
- * - **Wallet**: at first only a mnemonic to open, or a new wallet; then the Dust total, one row a shielded token (its
- *   coins on a click), and the wallet's addresses.
+ * - **Wallet**: at first a choice, a new wallet or an existing one restored from its mnemonic; then the Dust total and
+ *   one row a shielded token (its coins on a click). The wallet's addresses are in the Receive sheet.
  * - **Details**: the last sync phase by phase (requests, PIR calls, bytes, time), every request the server received,
  *   the tables' and the held data's sizes, a measurement of the scan, the ledger parameters, the earlier syncs.
  * - **Config**: the server, the network and its genesis, the start date, the padding of the calls, the scan, what is
@@ -60,19 +60,45 @@ interface Config {
   node: string;
 }
 
+// The addresses the dev server was started with (`vite.config.ts`), empty when it was given none.
+declare const __UMBRA_SERVER__: string;
+declare const __PROOF_SERVER__: string;
+declare const __MIDNIGHT_NODE__: string;
+/** This page's own proxies to the three, on the dev server: for a server that does not answer a page on another origin. */
+const PROXY = {
+  server: `${location.origin}/umbra`,
+  prover: `${location.origin}/prover`,
+  node: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/midnight-node`,
+};
+
+/**
+ * An address the dev server was given, as a default: itself when it is on this machine, where a browser reaches it
+ * with no permission of the system's or its own; this page's proxy for one on another machine (a browser may refuse
+ * a page on this machine a connection to the local network, and gives no reason) and for one not given.
+ */
+function direct(address: string, proxy: string): string {
+  try {
+    const host = new URL(address).hostname;
+    return host === "localhost" || host === "[::1]" || /^127\./.test(host) ? address : proxy;
+  } catch {
+    return proxy;
+  }
+}
+
 const CONFIG_KEY = "umbra-wallet-config";
 const defaultConfig = (): Config => ({
-  server: `${location.origin}/umbra`,
+  server: direct(__UMBRA_SERVER__, PROXY.server),
   network: "preprod",
   genesis: NETWORKS.preprod!.genesis,
   startDate: "",
   padding: "pow2",
   scanner: "auto",
   persist: true,
-  follow: false,
-  every: 10,
-  prover: `${location.origin}/prover`,
-  node: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/midnight-node`,
+  follow: true,
+  // 0: a sync at every new height, with no wait.
+  every: 0,
+  prover: direct(__PROOF_SERVER__, PROXY.prover),
+  node: direct(__MIDNIGHT_NODE__, PROXY.node),
 });
 
 function loadConfig(): Config {
@@ -118,6 +144,12 @@ interface SendState {
 const newSend = (): SendState => ({ phase: "form", type: "", address: "", amount: "", problem: "", steps: [], current: "", statuses: [], result: undefined });
 
 type Tab = "wallet" | "details" | "config";
+/** The three addresses of Config, each with a Test button. */
+type UrlKey = "server" | "prover" | "node";
+interface UrlTest {
+  readonly state: "running" | "ok" | "failed";
+  readonly text: string;
+}
 const TABS: readonly Tab[] = ["wallet", "details", "config"];
 /** The browser's own bar takes the screen's colour on a phone. */
 const THEME_COLOR: Record<Tab, string> = { wallet: "#0000FE", details: "#FFFFFF", config: "#0A0A0A" };
@@ -133,9 +165,13 @@ const ui = {
   open: new Set<string>(),
   /** A new wallet's words, shown until dismissed. */
   newWords: "",
+  /** With no wallet open: false shows the choice between a new wallet and a restored one, true the mnemonic's field. */
+  restoring: false,
+  /** The last test of each address in Config. */
+  tests: {} as Partial<Record<UrlKey, UrlTest>>,
   notice: "",
   /** The sheet over the screen: the wallet's addresses to receive at, or the form of a send. */
-  sheet: "" as "" | "receive" | "send",
+  sheet: "" as "" | "receive" | "send" | "frames",
   /** The Send sheet: where a transfer is between its form and the chain. */
   send: newSend(),
 };
@@ -383,34 +419,58 @@ function phasesTable(phases: readonly PhaseCost[], totals: SyncReport["totals"] 
 
 function welcome(): string {
   const c = ui.config;
-  return `<section class="card">
-    <h2>Open your wallet</h2>
-    <p class="dim small">Type your wallet's words. The page finds your shielded tokens and your Dust without telling the server which records are yours. The words stay in this tab's memory: they are never stored or sent.</p>
-    <label for="secret">Mnemonic (12 to 24 words)</label>
-    <textarea id="secret" class="secret" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" ${ui.busy ? "disabled" : ""}></textarea>
-    <div class="actions">
-      <button class="primary" type="button" data-action="open" ${ui.busy ? "disabled" : ""}>Open wallet</button>
-      <button type="button" data-action="new" ${ui.busy ? "disabled" : ""}>New wallet</button>
+  const off = ui.busy ? "disabled" : "";
+  const status = `${ui.busy ? `<p class="small">${esc(ui.busy)}</p>` : ""}
+    ${ui.error ? `<p class="bad">${esc(ui.error)}</p>` : ""}`;
+  // The server's line stands at the foot of the screen, under the card.
+  const foot = `<p class="dim small welcome-foot">Server ${esc(c.server)} on ${esc(NETWORKS[c.network]?.label ?? c.network)}. Change it in <a href="#" data-action="tab" data-tab="config">Config</a>.</p>`;
+  if (!ui.restoring)
+    return `<section class="card">
+    <h2>Your wallet</h2>
+    <div class="actions stack">
+      <button class="primary" type="button" data-action="new" ${off}>Create new wallet</button>
+      <button type="button" data-action="restore" ${off}>Restore wallet</button>
     </div>
-    <p class="dim small">No wallet yet? <strong>New wallet</strong> makes 24 random words here and shows them once.</p>
-    ${ui.busy ? `<p class="small">${esc(ui.busy)}</p>` : ""}
-    ${ui.error ? `<p class="bad">${esc(ui.error)}</p>` : ""}
-    <p class="dim small">Server ${esc(c.server)} on ${esc(NETWORKS[c.network]?.label ?? c.network)}. Change it in <a href="#" data-action="tab" data-tab="config">Config</a>.</p>
-  </section>`;
+    ${status}
+  </section>${foot}`;
+  return `<section class="card">
+    <h2>Restore wallet</h2>
+    <p class="dim small">Type your wallet's words. They stay in this tab's memory: they are never stored or sent.</p>
+    <label for="secret">Mnemonic (12 to 24 words)</label>
+    <textarea id="secret" class="secret" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" ${off}></textarea>
+    <div class="actions">
+      <button class="primary" type="button" data-action="open" ${off}>OK</button>
+      <button type="button" data-action="choose" ${off}>Back</button>
+    </div>
+    ${status}
+  </section>${foot}`;
 }
 
+/**
+ * A token's coins, one line each: the amount and whether it is spent. A click opens the coin's other figures: its
+ * position, where it was spent, the path held for it, its commitment.
+ */
 function coinRows(coins: readonly CoinView[], decimals: number): string {
-  return table(
-    [["Position", true], ["Amount", true], ["State"], ["Path"], ["Commitment"]],
-    coins.map((c) => [
-      int(c.position),
-      `<span class="amount">${units(c.value, decimals)}</span>`,
-      c.spent ? badge(c.spentHeight === undefined ? "spent" : `spent at ${int(c.spentHeight)}`) : c.sentIn !== undefined ? badge("sent, not seen yet", "warning") : badge("unspent", "success"),
-      c.spent ? "–" : c.pathHeight === undefined ? "group not read yet" : `to the root of ${int(c.pathHeight)}${c.groupReadFull ? "" : " (group still filling)"}`,
-      `<span class="mono">${esc(c.commitment.slice(0, 16))}…</span>`,
-    ]),
-    coins.map((c) => (c.spent ? "spent" : "")),
-  );
+  const lines = coins
+    .map((c) => {
+      const key = `coin:${c.commitment}`;
+      const open = ui.open.has(key);
+      const state = c.spent ? badge("spent") : c.sentIn !== undefined ? badge("sent, not seen yet", "warning") : badge("unspent", "success");
+      const cells: [string, string][] = [
+        ["Position", int(c.position)],
+        ...(c.spent ? [["Spent at", c.spentHeight === undefined ? "height not read yet" : `height ${int(c.spentHeight)}`] as [string, string]] : []),
+        ["Path", c.spent ? "–" : c.pathHeight === undefined ? "group not read yet" : `to the root of ${int(c.pathHeight)}${c.groupReadFull ? "" : " (group still filling)"}`],
+        ["Commitment", `<span class="mono break">${esc(c.commitment)}</span>`],
+      ];
+      return `<div class="fold coin${c.spent ? " spent" : ""}">
+        <button class="row-button" type="button" data-action="toggle" data-key="${esc(key)}" aria-expanded="${open}">
+          <span class="fold-title amount">${units(c.value, decimals)}</span><span class="fold-value">${state}</span>${PLUS}
+        </button>
+        ${open ? `<div class="detail">${pairs(cells)}</div>` : ""}
+      </div>`;
+    })
+    .join("");
+  return `<div class="folds coins">${lines}</div>`;
 }
 
 function chainRows(chains: readonly ChainView[]): string {
@@ -428,26 +488,73 @@ function chainRows(chains: readonly ChainView[]): string {
   );
 }
 
-function syncStrip(s: State): string {
+/**
+ * The sync's status, in the header's top right on every tab: a dot and the height the wallet's files are at. Its
+ * details (the last sync, the following of new heights, a problem, and the sync's button) show under it while the
+ * pointer is on it or it has the focus.
+ */
+function syncStatus(s: State): string {
   const v = s.view;
   // The last sync proper: a read of where coins were spent is a report too, and not a sync.
   const last = s.reports.findLast((r) => r.shielded !== undefined);
   const running = ui.busy !== "";
   const phase = ui.phases.at(-1);
+  const follow = v.following;
+  const height = follow?.shieldedHeight ?? v.shielded.height;
   const status = running
     ? `${esc(ui.busy)}${phase === undefined ? "" : ` <span class="dim">${esc(phase.phase)}${phase.note ? ` · ${esc(phase.note.slice(0, 60))}` : ""}</span>`}`
     : v.shielded.height === null
       ? "Not synced yet"
-      : `Synced to height ${int(v.shielded.height)}${last === undefined ? "" : ` <span class="dim">· last sync ${ms(last.totals.ms)}, ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down</span>`}`;
-  const follow = v.following;
-  return `<section class="card strip">
-    <div class="strip-text"><div>${status}</div>
+      : `Synced to height ${int(v.shielded.height)}`;
+  // The dot: filled while new heights arrive, hollow when they do not, beating during a sync, and the problem's colour.
+  const dot = ui.error ? "danger" : running ? "busy" : follow?.connected ? "live" : follow !== null ? "waiting" : "off";
+  const about = ui.error ? "a problem" : running ? "syncing" : follow?.connected ? "following new heights" : follow !== null ? "not connected" : "not following";
+  return `<span class="sync-dot ${dot}"></span><span class="sync-height">${height === null ? "–" : int(height)}</span><span class="sr-only">, ${about}</span>
+    <div class="sync-pop">
+      <div>${status}</div>
+      ${last === undefined || running ? "" : `<div class="small dim">Last sync ${ms(last.totals.ms)}, ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down</div>`}
       ${follow === null ? "" : `<div><span class="badge dot ${follow.connected ? "success" : ""}">${follow.connected ? `Following new heights, files at ${follow.shieldedHeight === null ? "–" : int(follow.shieldedHeight)}` : "Following: not connected"}</span></div>`}
+      ${follow === null && v.socket?.state === "stopped" ? `<div><span class="badge dot">WebSocket stopped</span></div>` : ""}
       ${ui.error ? `<div class="bad small">${esc(ui.error)}</div>` : ""}
-      ${ui.notice ? `<div class="good small">${esc(ui.notice)}</div>` : ""}
-    </div>
-    <div class="actions"><button class="primary" type="button" data-action="sync" ${running ? "disabled" : ""}>Sync now</button>
-    <button type="button" data-action="tab" data-tab="details">Details →</button></div>
+      <div class="actions"><button class="primary small" type="button" data-action="sync" ${running ? "disabled" : ""}>Sync now</button>
+      <button class="small" type="button" data-action="tab" data-tab="details">Details →</button></div>
+    </div>`;
+}
+
+/** What the header's status drew last: it is drawn again only when it changes, so the pointer on it keeps its place. */
+let statusDrawn = "";
+function drawSyncStatus(): void {
+  const el = document.getElementById("sync-status");
+  if (el === null) return;
+  const html = ui.state === undefined ? "" : syncStatus(ui.state);
+  el.hidden = ui.state === undefined;
+  if (html === statusDrawn) return;
+  statusDrawn = html;
+  el.innerHTML = html;
+}
+
+/**
+ * The banner at the top of the Wallet tab while the wallet knows of coins it has not fetched: a height's frame showed
+ * an output of this wallet's (or a sync left one unread), and its record, the amount with it, comes only with the
+ * next sync's PIR call. It counts them, says when that call is due, and offers the sync at once. Not shown while the
+ * wallet follows new heights with a sync at each one.
+ */
+function pendingBanner(s: State): string {
+  const v = s.view;
+  const coins = v.shielded.pending;
+  const dust = v.dust?.pending ?? 0;
+  if (coins + dust === 0) return "";
+  const k = v.socket;
+  // With a sync at every height the next block fetches them: nothing to announce, and no button to offer.
+  if (k !== null && k.state !== "stopped" && k.everyHeights <= 1) return "";
+  const what = [coins > 0 ? plural(coins, "new coin") : "", dust > 0 ? plural(dust, "new Dust coin") : ""].filter((t) => t !== "").join(" and ");
+  const left = k !== null && k.state !== "stopped" ? Math.max(0, k.everyHeights - k.sinceSync) : null;
+  const when = left === null ? "" : left <= 1 ? ", at the next block" : `, in ${plural(left, "block")}`;
+  const running = ui.busy !== "";
+  return `<section class="card warn banner" id="pending-banner">
+    <div class="banner-text"><strong>${what} not fetched yet</strong>
+      <span class="small">Seen on the chain; ${coins + dust === 1 ? "its amount arrives" : "their amounts arrive"} with the next fetch${when}.</span></div>
+    <button class="primary small" type="button" data-action="sync" ${running ? "disabled" : ""}>${running ? "Syncing…" : "Sync now"}</button>
   </section>`;
 }
 
@@ -455,7 +562,6 @@ function walletTab(): string {
   const s = ui.state;
   if (s === undefined) return welcome();
   const v = s.view;
-  const pending = v.shielded.pending + (v.dust?.pending ?? 0);
 
   const words =
     ui.newWords === ""
@@ -505,19 +611,13 @@ function walletTab(): string {
     })
     .join("");
 
-  return `${words}${dust}${syncStrip(s)}
+  // A problem or a notice shows on the screen itself; the sync's status is in the header.
+  const messages = ui.error || ui.notice ? `<section class="card">${ui.error ? `<p class="bad small">${esc(ui.error)}</p>` : ""}${ui.notice ? `<p class="good small">${esc(ui.notice)}</p>` : ""}</section>` : "";
+  return `${pendingBanner(s)}${words}${dust}${messages}
   <section class="card">
     <h2>Shielded tokens</h2>
     ${types.length === 0 ? `<p class="dim small">No shielded coin found${v.shielded.height === null ? " yet" : ""}.</p>` : `<div class="tokens">${tokens}</div>`}
-    ${pending > 0 ? `<p class="dim small">${plural(pending, "candidate")} waiting for the next sync's call.</p>` : ""}
     ${unreadSpends ? `<div class="actions"><button type="button" data-action="history" ${ui.busy ? "disabled" : ""} title="Reads the nullifier table: it shows the server that this wallet holds a spent coin">Read where coins were spent</button></div>` : ""}
-  </section>
-  <section class="card addresses">
-    <h2>Your addresses</h2>
-    <label>Shielded</label>
-    <div class="address"><div class="mono break">${esc(v.addresses.shielded)}</div><button class="small" type="button" data-action="copy" data-copy="${esc(v.addresses.shielded)}">Copy</button></div>
-    ${v.addresses.unshielded === null ? "" : `<label>Unshielded</label><div class="address"><div class="mono break">${esc(v.addresses.unshielded)}</div><button class="small" type="button" data-action="copy" data-copy="${esc(v.addresses.unshielded)}">Copy</button></div>`}
-    ${v.addresses.dust === null ? "" : `<label>Dust</label><div class="address"><div class="mono break">${esc(v.addresses.dust)}</div><button class="small" type="button" data-action="copy" data-copy="${esc(v.addresses.dust)}">Copy</button></div>`}
   </section>`;
 }
 
@@ -541,6 +641,85 @@ function requestsTable(r: SyncReport): string {
     [["Phase"], ["Request"], ["Status", true], ["Up", true], ["Down", true], ["Time", true]],
     r.requests.map((q) => [`<span class="small">${esc(q.phase)}</span>`, `<span class="mono break">${esc(q.method)} /${esc(q.path)}</span>`, String(q.status), bytes(q.bytesUp), bytes(q.bytesDown), ms(q.ms)]),
   );
+}
+
+/** How many frames the WebSocket's card lists; the rest are in the sheet its button opens. */
+const FRAMES_SHOWN = 4;
+
+/** The frames the socket's log holds, newest first, one folded row each: its entries' sizes and what became of it. */
+function frameRows(k: NonNullable<State["view"]["socket"]>): FoldedRow[] {
+  return [...k.log].reverse().map((f): FoldedRow => {
+    const outcomes = [...new Set(f.messages.map((m) => m.outcome))];
+    return {
+      key: `frame:${f.at}`,
+      title: `<span class="ordinal">${esc(f.at.slice(11, 19))}</span>${f.height === null ? esc(f.type) : `height ${int(f.height)}`}`,
+      value: bytes(f.bytes),
+      ...(outcomes.length === 0 ? {} : { under: esc(outcomes.join(", ")) }),
+      cells: f.messages.flatMap((m): [string, string][] => {
+        const topic = m.topic.replace(/^mod-/, "").replace(/\.generations$/, "");
+        return [[`${topic}: result`, esc(m.outcome)], ...Object.entries(m.entries).map(([name, size]): [string, string] => [`${topic}: ${name}`, size === 0 ? "empty" : bytes(size)])];
+      }),
+      ...(f.messages.length === 0 ? { note: f.type === "subscribed" ? "The server took the subscription; a sync by ranges follows it." : "A frame with no topic message." } : {}),
+    };
+  });
+}
+
+/** The sheet with every frame the log holds, drawn again as frames arrive. */
+function framesSheet(s: State): string {
+  const k = s.view.socket;
+  const rows = k === null ? [] : frameRows(k);
+  return `<h2>WebSocket frames</h2>
+    <p class="small dim">${rows.length === 0 ? "No frame received yet." : `The last ${plural(rows.length, "frame")}, newest first. The log keeps 50.`}</p>
+    ${foldedTable(rows)}`;
+}
+
+/**
+ * The WebSocket to the server's topics: its state, what it brought (the last frames, and the last one as received),
+ * and its two buttons. Stopped, the wallet hears of no new height until Resync, which syncs what is missing by byte
+ * ranges and opens the socket again.
+ */
+function socketCard(s: State): string {
+  const k = s.view.socket;
+  const off = ui.busy !== "" ? "disabled" : "";
+  const state = k?.state ?? "stopped";
+  const label = k === null ? "Not open" : state === "connected" ? "Connected" : state === "connecting" ? "Connecting…" : "Stopped";
+  const tone = state === "connected" ? "success" : state === "connecting" ? "warning" : "";
+  const button =
+    state === "stopped"
+      ? `<button class="primary" type="button" data-action="socket-resync" ${off}>Resync</button>`
+      : `<button type="button" data-action="socket-stop" ${off}>Stop WebSocket</button>`;
+  const note =
+    k === null
+      ? "Not open: no new height reaches the wallet on its own. Resync reads what is missing from the files by byte ranges, then opens the WebSocket."
+      : state === "stopped"
+        ? "Stopped: no new height reaches the wallet. Resync reads what is missing from the files by byte ranges, then opens the WebSocket again."
+        : "Each new height's public entries arrive here and are appended to the files held; the PIR calls stay on the schedule.";
+  if (k === null)
+    return `<section class="card">
+    <h2>WebSocket <span class="badge dot">${label}</span></h2>
+    <p class="small dim">${note}</p>
+    <div class="actions">${button}</div>
+  </section>`;
+  const clock = (at: string): string => `${esc(at.slice(11, 19))} UTC`;
+  const frames = frameRows(k);
+  return `<section class="card">
+    <h2>WebSocket <span class="badge dot ${tone}">${label}</span></h2>
+    ${pairs([
+      ["Address", `<span class="mono break">${esc(k.url)}</span>`],
+      ["Topics", k.topics.length === 0 ? "–" : k.topics.map(esc).join("<br>")],
+      [`${label} since`, clock(k.since)],
+      ["Heights received", int(k.frames)],
+      ["Received in all", bytes(k.bytes)],
+      ["Files at height", `shielded ${k.shieldedHeight === null ? "–" : int(k.shieldedHeight)}, Dust ${k.dustHeight === null ? "–" : int(k.dustHeight)}`],
+      ["Gaps", int(k.gaps)],
+      ...(state === "stopped" ? [] : [(k.everyHeights <= 1 ? ["Fetching every block", "as each arrives"] : [`Fetching every ${int(k.everyHeights)} blocks`, `next in ${plural(Math.max(0, k.everyHeights - k.sinceSync), "block")}`]) as [string, string]]),
+    ])}
+    <p class="small dim">${note}</p>
+    <div class="actions">${button}</div>
+    ${frames.length === 0 ? `<p class="small dim">No frame received yet.</p>` : `<h3 class="overline">The last ${plural(Math.min(frames.length, FRAMES_SHOWN), "frame")}, newest first</h3>${foldedTable(frames.slice(0, FRAMES_SHOWN))}`}
+    ${frames.length > FRAMES_SHOWN ? `<div class="actions"><button type="button" data-action="sheet" data-sheet="frames">See all ${int(frames.length)} frames</button></div>` : ""}
+    ${k.lastFrame === "" ? "" : `<details><summary>The last frame as received</summary><pre class="mono break small frame-raw">${esc(k.lastFrame)}</pre></details>`}
+  </section>`;
 }
 
 function detailsTab(): string {
@@ -654,7 +833,7 @@ function detailsTab(): string {
         )}
         <p class="small dim">A transfer is built from what the last sync holds, with no request to the private-sync server: the coins' paths, and a Dust coin's two paths for the fee. Its proofs are made at the proof server set in Config; the node receives the finished transaction.</p></section>`;
 
-  return lastCard + transfers + sizes + scan + parameters + earlier;
+  return lastCard + socketCard(s) + transfers + sizes + scan + parameters + earlier;
 }
 
 // ── the Config tab ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -667,15 +846,211 @@ const PADDING_TEXT: readonly (readonly [Padding, string])[] = [
   ["none", "No padding, and no call with nothing to read. The server learns the exact counts"],
 ];
 
+// ── the tests of Config's addresses ──────────────────────────────────────────────────────────────────────────────
+
+const TEST_TIMEOUT_MS = 8000;
+const elsewhere = (url: string): boolean => {
+  try {
+    return new URL(url, location.href).host !== location.host;
+  } catch {
+    return false;
+  }
+};
+
+/** The body of a `GET`, as text. A browser gives no reason for a request it could not make or was not allowed to read. */
+async function getText(url: string): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
+  } catch (error) {
+    if ((error as Error).name === "TimeoutError") throw new Error(`no answer in ${TEST_TIMEOUT_MS / 1000} s`);
+    throw new Error(`unreachable, or the browser was not allowed to read the answer${elsewhere(url) ? " (a server on another origin must allow this page: for UmbraDB, its apiCorsOrigins setting)" : ""}`);
+  }
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.text();
+}
+
+/** A WebSocket opened for one exchange: `run` sends and reads, and ends it with `done` or `fail`. Closed in every case. */
+function withSocket<T>(url: string, run: (socket: WebSocket, done: (value: T) => void, fail: (error: Error) => void) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      reject(new Error("not a WebSocket address (ws:// or wss://)"));
+      return;
+    }
+    let opened = false;
+    let ended = false;
+    const end = (settle: () => void): void => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      settle();
+      socket.close();
+    };
+    const timer = setTimeout(() => end(() => reject(new Error(`${opened ? "connected, but no answer" : "no answer"} in ${TEST_TIMEOUT_MS / 1000} s`))), TEST_TIMEOUT_MS);
+    socket.addEventListener("open", () => {
+      opened = true;
+    });
+    socket.addEventListener("error", () => end(() => reject(new Error(opened ? "the connection failed" : "unreachable, or refused by the browser"))));
+    socket.addEventListener("close", () => end(() => reject(new Error("the connection closed before an answer"))));
+    run(
+      socket,
+      (value) => end(() => resolve(value)),
+      (error) => end(() => reject(error)),
+    );
+  });
+}
+
+const sameGenesis = (found: string, expected: string): string => {
+  if (expected === "") return `genesis ${found.slice(0, 12)}…`;
+  if (found !== expected) throw new Error(`its genesis ${found.slice(0, 12)}… is not the one expected (${expected.slice(0, 12)}…)`);
+  return "genesis as expected";
+};
+
+/** The UmbraDB server: the ledger parameters, each sync module's manifest, and a subscription to the topics. */
+async function testServer(base: string, genesis: string): Promise<string> {
+  const root = base.trim().replace(/\/+$/, "");
+  const json = <T>(text: string, what: string): T => {
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new Error(`${what}: the address answers, but not as an UmbraDB server`);
+    }
+  };
+  const parameters = json<{ height?: string }>(await getText(`${root}/core-ledger-parameters/v1/parameters`), "the ledger parameters");
+  const shielded = json<{ genesis?: string; height?: number }>(await getText(`${root}/mod-shielded/manifest`), "mod-shielded");
+  const parts = [`height ${int(Number(parameters.height ?? shielded.height))}`, sameGenesis(shielded.genesis ?? "", genesis), "mod-shielded answers"];
+  try {
+    json(await getText(`${root}/mod-dust/manifest`), "mod-dust");
+    parts.push("mod-dust answers");
+  } catch (error) {
+    parts.push(`no mod-dust (${(error as Error).message})`);
+  }
+  const url = new URL(root, location.href).href.replace(/^http/, "ws");
+  try {
+    await withSocket<void>(url, (socket, done, fail) => {
+      socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "subscribe", topics: ["mod-shielded.generations"] })));
+      socket.addEventListener("message", (event) => {
+        try {
+          if ((JSON.parse(String(event.data)) as { type?: string }).type === "subscribed") done();
+        } catch {
+          fail(new Error("answered, but not as the topics"));
+        }
+      });
+    });
+  } catch (error) {
+    throw new Error(`${parts.join("; ")}; but the topics' WebSocket at ${url}: ${(error as Error).message}`);
+  }
+  parts.push("the topics' WebSocket subscribes");
+  return parts.join("; ");
+}
+
+/** The proof server: its version and whether it takes jobs. Nothing is proved. */
+async function testProver(base: string): Promise<string> {
+  const root = base.trim().replace(/\/+$/, "");
+  const version = (await getText(`${root}/version`)).trim();
+  if (!/^\d+\.\d+/.test(version) || version.length > 40) throw new Error("the address answers, but not as a proof server");
+  let ready: { status?: string; jobsProcessing?: number; jobsPending?: number; jobCapacity?: number };
+  try {
+    ready = JSON.parse(await getText(`${root}/ready`)) as typeof ready;
+  } catch (error) {
+    throw new Error(`version ${version}, but not ready: ${(error as Error).message}`);
+  }
+  return `version ${version}; ${ready.status === "ok" ? "ready" : `status ${String(ready.status)}`}, ${int((ready.jobsProcessing ?? 0) + (ready.jobsPending ?? 0))} of ${int(ready.jobCapacity ?? 0)} jobs in use`;
+}
+
+/** The node: its chain's name, its genesis against the one expected, and its finalized height. Nothing is submitted. */
+function testNode(address: string, genesis: string): Promise<string> {
+  return withSocket<string>(address.trim(), (socket, done, fail) => {
+    const call = (id: number, method: string, params: readonly unknown[] = []): void => socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    const answers = new Map<number, unknown>();
+    socket.addEventListener("open", () => {
+      call(1, "system_chain");
+      call(2, "chain_getBlockHash", [0]);
+      call(3, "chain_getFinalizedHead");
+    });
+    socket.addEventListener("message", (event) => {
+      let m: { id?: number; result?: unknown; error?: { message?: string } };
+      try {
+        m = JSON.parse(String(event.data)) as typeof m;
+      } catch {
+        fail(new Error("the address answers, but not as a node"));
+        return;
+      }
+      if (m.id === undefined) return;
+      if (m.error !== undefined) {
+        fail(new Error(`the node refused a call: ${m.error.message ?? "no reason given"}`));
+        return;
+      }
+      answers.set(m.id, m.result);
+      if (m.id === 3) call(4, "chain_getHeader", [m.result]);
+      if (![1, 2, 4].every((id) => answers.has(id))) return;
+      try {
+        const height = Number.parseInt((answers.get(4) as { number: string }).number, 16);
+        done(`${String(answers.get(1))}; ${sameGenesis(String(answers.get(2)).replace(/^0x/, ""), genesis)}; finalized height ${int(height)}`);
+      } catch (error) {
+        fail(error as Error);
+      }
+    });
+  });
+}
+
+/** One address's result, written in place: the Config form is not drawn again, so what is typed in it stays. */
+function drawTest(which: UrlKey): void {
+  const t = ui.tests[which];
+  const line = document.getElementById(`test-${which}`);
+  if (line !== null) {
+    line.className = `small test-result ${t === undefined ? "" : t.state === "ok" ? "good" : t.state === "failed" ? "bad" : "dim"}`;
+    line.textContent = t?.text ?? "";
+  }
+  const button = document.querySelector<HTMLButtonElement>(`[data-action="test-url"][data-which="${which}"]`);
+  if (button !== null) button.disabled = t?.state === "running";
+}
+
+/** Tests the address as typed, saved or not. */
+async function testUrl(which: UrlKey): Promise<void> {
+  const typed = (id: string): string => (document.getElementById(id) as HTMLInputElement | null)?.value ?? "";
+  const genesis = typed("c-genesis").trim();
+  ui.tests[which] = { state: "running", text: "Testing…" };
+  drawTest(which);
+  const started = performance.now();
+  try {
+    const found = which === "server" ? await testServer(typed("c-server"), genesis) : which === "prover" ? await testProver(typed("c-prover")) : await testNode(typed("c-node"), genesis);
+    ui.tests[which] = { state: "ok", text: `Works (${ms(performance.now() - started)}): ${found}.` };
+  } catch (error) {
+    // A direct address that fails may still be reached through this page's proxy on the dev server.
+    const direct = typed(`c-${which}`).trim().replace(/\/+$/, "") !== PROXY[which];
+    ui.tests[which] = { state: "failed", text: `Failed: ${(error as Error).message}.${direct ? ` This page's proxy to it is ${PROXY[which]}.` : ""}` };
+  }
+  drawTest(which);
+}
+
 function configTab(): string {
   const c = ui.config;
   const open = ui.state !== undefined;
   const option = (value: string, text: string, chosen: string): string => `<option value="${esc(value)}" ${value === chosen ? "selected" : ""}>${esc(text)}</option>`;
+  const tested = (which: UrlKey): string => {
+    const t = ui.tests[which];
+    return `<p class="small test-result ${t === undefined ? "" : t.state === "ok" ? "good" : t.state === "failed" ? "bad" : "dim"}" id="test-${which}">${esc(t?.text ?? "")}</p>`;
+  };
+  const testButton = (which: UrlKey): string => `<button class="small" type="button" data-action="test-url" data-which="${which}" ${ui.tests[which]?.state === "running" ? "disabled" : ""}>Test</button>`;
   return `<section class="card" id="config-form">
-    <h2>Server and network</h2>
+    <h2>URLs</h2>
     <div class="fields">
-      <div class="field wide"><label for="c-server">Server (base URL)</label><input id="c-server" data-config="server" value="${esc(c.server)}" spellcheck="false" />
-        <p class="hint">A page cannot call an UmbraDB server on another origin (the server sends no CORS headers): <span class="mono break">${esc(location.origin)}/umbra</span> is this page's own proxy to the server.</p></div>
+      <div class="field wide"><label for="c-server">UmbraDB server (base URL)</label>
+        <div class="with-button"><input id="c-server" data-config="server" value="${esc(c.server)}" spellcheck="false" />${testButton("server")}</div>${tested("server")}
+        <p class="hint">A server on another origin answers this page only when its <span class="mono">apiCorsOrigins</span> setting allows <span class="mono break">${esc(location.origin)}</span>. For one that does not, <span class="mono break">${esc(PROXY.server)}</span> is this page's own proxy to the server.</p></div>
+      <div class="field wide"><label for="c-prover">Proof server (base URL)</label>
+        <div class="with-button"><input id="c-prover" data-config="prover" value="${esc(c.prover)}" spellcheck="false" />${testButton("prover")}</div>${tested("prover")}
+        <p class="hint">A transfer's proofs are made from the coins' secret keys: the proof server must be your own. <span class="mono break">${esc(PROXY.prover)}</span> is this page's proxy to it.</p></div>
+      <div class="field wide"><label for="c-node">Node (WebSocket URL)</label>
+        <div class="with-button"><input id="c-node" data-config="node" value="${esc(c.node)}" spellcheck="false" />${testButton("node")}</div>${tested("node")}
+        <p class="hint">Where a transfer is submitted, and a second reading of the root it states. <span class="mono break">${esc(PROXY.node)}</span> is this page's proxy to the node the dev server was started with, for a node on another machine or one that refuses a browser's connection.</p></div>
+    </div>
+    <h2>Network</h2>
+    <div class="fields">
       <div class="field"><label for="c-network">Network</label><select id="c-network" data-config="network">${Object.entries(NETWORKS)
         .map(([k, n]) => option(k, n.label, c.network))
         .join("")}</select></div>
@@ -689,14 +1064,8 @@ function configTab(): string {
       <div class="field wide"><label for="c-padding">Padding of the PIR calls</label><select id="c-padding" data-config="padding">${PADDING_TEXT.map(([value, text]) => option(value, text, c.padding)).join("")}</select>
         <p class="hint">A call's requests to a table are the wallet's rows, then dummies up to this count. The server sees the count, never which rows. Fewer dummies upload less and show more of how many rows the wallet reads.</p></div>
       <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="persist" ${c.persist ? "checked" : ""} /><span>Keep what is synced in this browser (never the key), so the next sync reads only what is new</span></label></div>
-      <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /><span>Follow new heights, with a sync every <input class="inline" type="number" min="1" max="1000" data-config="every" value="${c.every}" /> heights</span></label></div>
-    </div>
-    <h2>Sending</h2>
-    <div class="fields">
-      <div class="field wide"><label for="c-prover">Proof server (base URL)</label><input id="c-prover" data-config="prover" value="${esc(c.prover)}" spellcheck="false" />
-        <p class="hint">A transfer's proofs are made from the coins' secret keys: the proof server must be your own. <span class="mono break">${esc(location.origin)}/prover</span> is this page's proxy to one on this machine.</p></div>
-      <div class="field wide"><label for="c-node">Node (WebSocket URL)</label><input id="c-node" data-config="node" value="${esc(c.node)}" spellcheck="false" />
-        <p class="hint">Where a transfer is submitted, and a second reading of the root it states. <span class="mono break">${esc(defaultConfig().node)}</span> is this page's proxy to the node the dev server was started with.</p></div>
+      <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /><span>Follow new heights, with a sync every <input class="inline" type="number" min="0" max="1000" data-config="every" value="${c.every}" /> heights</span></label>
+        <p class="hint">0 syncs at every new height, so a coin shows as soon as its block does. Each sync makes its PIR calls whatever the height brought: a longer interval uploads less and shows new coins later.</p></div>
     </div>
     <div class="actions">
       <button class="primary" type="button" data-action="apply" ${ui.busy ? "disabled" : ""}>${open ? "Save and sync" : "Save"}</button>
@@ -805,18 +1174,10 @@ function dustFigure(s: State): string {
   return `${whole}<span class="decimals">.${fraction}</span>`;
 }
 
-/** The line under the Dust balance: the fee being played, or the last one paid. */
-function dustNote(s: State): string {
-  if (dip !== undefined) {
-    const left = dipLeft(dip, Date.now());
-    return `Fee of ${units(dip.fee.toString(), 15)} DUST paid · gained back in ${seconds(left, dip.perSecond)}`;
-  }
-  const last = lastPaid(s);
-  if (last === undefined) return "";
-  const rate = feeRate(s, last);
-  return `Last fee ${units(last.fee, 15)} DUST${rate > 0n ? `, gained back in ${seconds(BigInt(last.fee), rate)}` : ""}${
-    rate > 0n ? ` <button class="link" type="button" data-action="dust-dip">Play</button>` : ""
-  }`;
+/** The line under the Dust balance while a fee is being played; empty the rest of the time. */
+function dustNote(_s: State): string {
+  if (dip === undefined) return "";
+  return `Fee of ${units(dip.fee.toString(), 15)} DUST paid · gained back in ${seconds(dipLeft(dip, Date.now()), dip.perSecond)}`;
 }
 
 function drawDust(): void {
@@ -1057,10 +1418,14 @@ function renderBar(redrawSheet = false): void {
     sheet.hidden = false;
     sheet.classList.remove("closing");
     sheet.innerHTML = `<div class="scrim" data-action="sheet-close"></div>
-      <section class="panel" role="dialog" aria-modal="true" aria-label="${ui.sheet === "receive" ? "Receive" : "Send"}">
+      <section class="panel" role="dialog" aria-modal="true" aria-label="${ui.sheet === "receive" ? "Receive" : ui.sheet === "send" ? "Send" : "WebSocket frames"}">
         <button class="close ghost small" type="button" data-action="sheet-close" aria-label="Close">${PLUS}</button>
-        <div class="panel-body">${ui.sheet === "receive" ? receiveSheet(s) : sendSheet(s)}</div>
+        <div class="panel-body">${ui.sheet === "receive" ? receiveSheet(s) : ui.sheet === "send" ? sendSheet(s) : framesSheet(s)}</div>
       </section>`;
+  } else if (ui.sheet === "frames") {
+    // The frames' sheet follows the socket: its body alone is drawn again, so the sheet does not slide in twice.
+    const body = sheet.querySelector(".panel-body");
+    if (body !== null) body.innerHTML = framesSheet(s);
   }
 }
 
@@ -1092,6 +1457,7 @@ function closeSheet(): void {
 function render(force = false): void {
   const app = document.getElementById("app")!;
   renderBar();
+  drawSyncStatus();
   for (const tab of ["wallet", "details", "config"] as const) document.getElementById(`tab-${tab}`)!.classList.toggle("active", ui.tab === tab);
   // Each tab has its context of the design system: the Wallet on blue, the Details on white, the Config on black.
   const frame = document.getElementById("frame")!;
@@ -1100,7 +1466,7 @@ function render(force = false): void {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[ui.tab]);
   const network = document.getElementById("network");
   if (network !== null) network.textContent = NETWORKS[ui.state?.view.network ?? ui.config.network]?.label ?? ui.config.network;
-  document.title = ui.busy ? `${ui.busy} · wallet` : ui.error ? "error · wallet" : ui.state?.synced ? "synced · wallet" : "Umbra private sync wallet";
+  document.title = ui.busy ? `${ui.busy} · wallet` : ui.error ? "error · wallet" : ui.state?.synced ? "synced · wallet" : "UmbraDB PIR Wallet";
   if (ui.tab === "config" && !force && document.getElementById("config-form") !== null) return;
   // The words typed and an open list of requests survive a redraw.
   const secret = (document.getElementById("secret") as HTMLTextAreaElement | null)?.value;
@@ -1181,7 +1547,7 @@ function readConfigForm(): void {
   for (const el of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-config]")) {
     const key = el.dataset.config as keyof Config;
     if (el instanceof HTMLInputElement && el.type === "checkbox") (ui.config[key] as boolean) = el.checked;
-    else if (key === "every") ui.config.every = Math.max(1, Math.round(Number(el.value)) || 10);
+    else if (key === "every") ui.config.every = Math.max(0, Math.round(Number(el.value)) || 0);
     else (ui.config[key] as string) = el.value;
   }
 }
@@ -1211,17 +1577,12 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       switchTab(target.dataset.tab as Tab);
       return;
     case "sheet":
-      ui.sheet = target.dataset.sheet === "send" ? "send" : "receive";
+      ui.sheet = target.dataset.sheet === "send" ? "send" : target.dataset.sheet === "frames" ? "frames" : "receive";
       renderBar(true);
       return;
     case "sheet-close":
       closeSheet();
       return;
-    case "dust-dip": {
-      const last = ui.state === undefined ? undefined : lastPaid(ui.state);
-      if (ui.state !== undefined && last !== undefined) playDip(BigInt(last.fee), feeRate(ui.state, last));
-      return;
-    }
     case "send-max": {
       const type = (document.getElementById("send-token") as HTMLSelectElement).value;
       const available = ui.state === undefined ? 0n : sum(spendableCoins(ui.state, type));
@@ -1245,13 +1606,21 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       // The field is emptied as soon as the worker is handed the words.
       field.value = "";
       if (secret.trim() === "") {
-        ui.error = "Type your wallet's words, or make a new wallet.";
+        ui.error = "Type your wallet's words.";
         render(true);
         return;
       }
       await openWallet(secret);
       return;
     }
+    case "restore":
+    case "choose":
+      // The choice and the mnemonic's field are two screens of the same card; a problem shown on one is not carried over.
+      ui.restoring = action === "restore";
+      ui.error = "";
+      render(true);
+      if (ui.restoring) document.getElementById("secret")?.focus();
+      return;
     case "new": {
       const words = generateMnemonic(wordlist, 256);
       ui.newWords = words;
@@ -1281,6 +1650,16 @@ async function act(action: string, target: HTMLElement): Promise<void> {
     case "history":
       await run("Reading where coins were spent…", { method: "history" });
       return;
+    case "test-url":
+      await testUrl(target.dataset.which as UrlKey);
+      return;
+    case "socket-stop":
+      await run("", { method: "unfollow" });
+      return;
+    case "socket-resync":
+      // What is missing first, by ranges from the counts held; the socket opens only after a sync that passed.
+      if (await run("Syncing…", { method: "sync" })) await run("", { method: "follow", everyHeights: ui.config.every });
+      return;
     case "measure":
       await run("Measuring the scan…", { method: "measure-scan" });
       return;
@@ -1297,6 +1676,7 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       await call({ method: "close" });
       ui.state = undefined;
       ui.newWords = "";
+      ui.restoring = false;
       ui.open.clear();
       switchTab("wallet");
       render(true);
@@ -1340,9 +1720,10 @@ setInterval(() => {
   });
 }, 5000);
 
-// Coming back to the page after a minute or more: a sync, as when the page is opened.
+// Coming back to the page after a minute or more: a sync, as when the page is opened. Not after Stop WebSocket: the
+// wallet then syncs only when asked.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden || ui.state === undefined || ui.busy !== "" || ui.state.view.following !== null) return;
+  if (document.hidden || ui.state === undefined || ui.busy !== "" || ui.state.view.following !== null || ui.state.view.socket?.state === "stopped") return;
   if (Date.now() - lastSync < 60_000) return;
   lastSync = Date.now();
   void run("Syncing…", { method: "sync" });

@@ -22,7 +22,7 @@ import { PREPROD_GENESIS, type SyncReport, Wallet } from "../src/wallet.js";
 
 const { values } = parseArgs({
   options: {
-    server: { type: "string", default: "http://127.0.0.1:10570" },
+    server: { type: "string", default: "http://127.0.0.1:10540" },
     env: { type: "string", default: "PSS_MNEMONIC_A" },
     syncs: { type: "string", default: "1" },
     wait: { type: "string", default: "0" },
