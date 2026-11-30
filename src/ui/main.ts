@@ -1115,6 +1115,9 @@ function render(force = false): void {
   app.scrollTop = scroll;
 }
 
+/** The tab changes started so far: each takes the next number, and none is used twice. */
+let switches = 0;
+/** The number of the tab change in progress, 0 when none is. */
 let switching = 0;
 
 /**
@@ -1143,7 +1146,9 @@ function switchTab(tab: Tab, animate = true): void {
     show();
     return;
   }
-  const mine = ++switching;
+  // A number of its own: a timer or a listener left by an earlier change can never pass for this one.
+  const mine = ++switches;
+  switching = mine;
   frame.style.setProperty("--toward", String(toward));
   // The colours start crossing over at once: the tab's context is the frame's class, set here ahead of the screen.
   frame.classList.toggle("theme-blue", tab === "wallet");
@@ -1156,13 +1161,19 @@ function switchTab(tab: Tab, animate = true): void {
     show();
     app.classList.add("entering");
     const settle = (): void => {
+      app.removeEventListener("animationend", ended);
+      clearTimeout(timer);
       if (mine !== switching) return;
       app.classList.remove("entering");
       switching = 0;
     };
-    app.addEventListener("animationend", settle, { once: true });
+    // The screen's own animation: one of a part inside it ends on its own time and says nothing of the screen.
+    const ended = (event: AnimationEvent): void => {
+      if (event.target === app) settle();
+    };
+    app.addEventListener("animationend", ended);
     // A page that draws no frame (a tab in the background) ends no animation: the class is taken off all the same.
-    setTimeout(settle, 600);
+    const timer = setTimeout(settle, 600);
   }, 150);
 }
 
