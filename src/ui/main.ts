@@ -95,7 +95,7 @@ const defaultConfig = (): Config => ({
   scanner: "auto",
   persist: true,
   follow: true,
-  // 0: a sync at every new height, with no wait.
+  // 0: no sync on a schedule. A sync runs when the user asks: opening the wallet, Sync now, opening Send.
   every: 0,
   prover: direct(__PROOF_SERVER__, PROXY.prover),
   node: direct(__MIDNIGHT_NODE__, PROXY.node),
@@ -245,7 +245,8 @@ async function run(what: string, request: Request): Promise<boolean> {
   try {
     const state = await call(request);
     ui.state = state;
-    const last = state?.reports.at(-1);
+    // A sync's own report: the topic's tail reads may have added theirs since.
+    const last = request.method === "sync" ? state?.reports.findLast((r) => r.kind === "first" || r.kind === "incremental") : state?.reports.at(-1);
     if (request.method === "sync") lastSync = Date.now();
     if (last?.error !== undefined && (request.method === "sync" || request.method === "history")) ui.error = last.error;
   } catch (error) {
@@ -507,13 +508,23 @@ function syncStatus(s: State): string {
       ? "Not synced yet"
       : `Synced to height ${int(v.shielded.height)}`;
   // The dot: filled while new heights arrive, hollow when they do not, beating during a sync, and the problem's colour.
-  const dot = ui.error ? "danger" : running ? "busy" : follow?.connected ? "live" : follow !== null ? "waiting" : "off";
-  const about = ui.error ? "a problem" : running ? "syncing" : follow?.connected ? "following new heights" : follow !== null ? "not connected" : "not following";
+  const dot = ui.error ? "danger" : running ? "busy" : follow?.connected && follow.inStep ? "live" : follow !== null ? "waiting" : "off";
+  const about = ui.error ? "a problem" : running ? "syncing" : follow?.connected ? (follow.inStep ? "following new heights" : "putting the files in step") : follow !== null ? "not connected" : "not following";
   return `<span class="sync-dot ${dot}"></span><span class="sync-height">${height === null ? "–" : int(height)}</span><span class="sr-only">, ${about}</span>
     <div class="sync-pop">
       <div>${status}</div>
       ${last === undefined || running ? "" : `<div class="small dim">Last sync ${ms(last.totals.ms)}, ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down</div>`}
-      ${follow === null ? "" : `<div><span class="badge dot ${follow.connected ? "success" : ""}">${follow.connected ? `Following new heights, files at ${follow.shieldedHeight === null ? "–" : int(follow.shieldedHeight)}` : "Following: not connected"}</span></div>`}
+      ${
+        follow === null
+          ? ""
+          : `<div><span class="badge dot ${follow.connected && follow.inStep ? "success" : ""}">${
+              follow.connected
+                ? follow.inStep
+                  ? `Following new heights, files at ${follow.shieldedHeight === null ? "–" : int(follow.shieldedHeight)}`
+                  : "Following: putting the files in step"
+                : "Following: not connected, reading the files' tails"
+            }</span></div>`
+      }
       ${follow === null && v.socket?.state === "stopped" ? `<div><span class="badge dot">WebSocket stopped</span></div>` : ""}
       ${ui.error ? `<div class="bad small">${esc(ui.error)}</div>` : ""}
       <div class="actions"><button class="primary small" type="button" data-action="sync" ${running ? "disabled" : ""}>Sync now</button>
@@ -534,10 +545,11 @@ function drawSyncStatus(): void {
 }
 
 /**
- * The banner at the top of the Wallet tab while the wallet knows of coins it has not fetched: a height's frame showed
- * an output of this wallet's (or a sync left one unread), and its record, the amount with it, comes only with the
- * next sync's PIR call. It counts them, says when that call is due, and offers the sync at once. Not shown while the
- * wallet follows new heights with a sync at each one.
+ * The banner at the top of the Wallet tab while the wallet knows of incoming coins: the scan of a height's entries (a
+ * topic's message, or the files' tails) found an output of this wallet's, or a sync left one unread. Its record, the
+ * amount with it, comes only with a sync's PIR call, which runs when the user asks (this banner's button among the
+ * ways): the scan finding something never starts one, so the server cannot tell from a call's timing that a block
+ * held something of the wallet's.
  */
 function pendingBanner(s: State): string {
   const v = s.view;
@@ -545,15 +557,14 @@ function pendingBanner(s: State): string {
   const dust = v.dust?.pending ?? 0;
   if (coins + dust === 0) return "";
   const k = v.socket;
-  // With a sync at every height the next block fetches them: nothing to announce, and no button to offer.
-  if (k !== null && k.state !== "stopped" && k.everyHeights <= 1) return "";
-  const what = [coins > 0 ? plural(coins, "new coin") : "", dust > 0 ? plural(dust, "new Dust coin") : ""].filter((t) => t !== "").join(" and ");
-  const left = k !== null && k.state !== "stopped" ? Math.max(0, k.everyHeights - k.sinceSync) : null;
-  const when = left === null ? "" : left <= 1 ? ", at the next block" : `, in ${plural(left, "block")}`;
+  const what = [coins > 0 ? plural(coins, "incoming coin") : "", dust > 0 ? plural(dust, "incoming Dust coin") : ""].filter((t) => t !== "").join(" and ");
+  // With the setting for a sync every N heights on, when the next one runs.
+  const left = k !== null && k.state !== "stopped" && k.everyHeights > 0 ? Math.max(0, k.everyHeights - k.sinceSync) : null;
+  const when = left === null ? "" : left <= 1 ? "; the next sync runs at the next block" : `; the next sync runs in ${plural(left, "block")}`;
   const running = ui.busy !== "";
   return `<section class="card warn banner" id="pending-banner">
-    <div class="banner-text"><strong>${what} not fetched yet</strong>
-      <span class="small">Seen on the chain; ${coins + dust === 1 ? "its amount arrives" : "their amounts arrive"} with the next fetch${when}.</span></div>
+    <div class="banner-text"><strong>${what}</strong>
+      <span class="small">Seen on the chain by this device's scan; a sync confirms ${coins + dust === 1 ? "it and reads its amount" : "them and reads their amounts"}${when}.</span></div>
     <button class="primary small" type="button" data-action="sync" ${running ? "disabled" : ""}>${running ? "Syncing…" : "Sync now"}</button>
   </section>`;
 }
@@ -633,8 +644,9 @@ function reportSummary(r: SyncReport): string {
   );
 }
 
-/** What a report is of: a sync, or the read of where coins were spent. */
-const reportKind = (r: SyncReport): string => (r.phases.some((p) => p.phase.startsWith("history")) ? "read of where coins were spent" : `${r.kind} sync`);
+/** What a report is of: a sync, the read of where coins were spent, the topic's tail reads, or files put in step. */
+const reportKind = (r: SyncReport): string =>
+  r.phases.some((p) => p.phase.startsWith("history")) ? "read of where coins were spent" : r.kind === "tail reads" ? "tail reads" : r.kind === "in step" ? "files put in step" : `${r.kind} sync`;
 
 function requestsTable(r: SyncReport): string {
   return table(
@@ -659,7 +671,9 @@ function frameRows(k: NonNullable<State["view"]["socket"]>): FoldedRow[] {
         const topic = m.topic.replace(/^mod-/, "").replace(/\.generations$/, "");
         return [[`${topic}: result`, esc(m.outcome)], ...Object.entries(m.entries).map(([name, size]): [string, string] => [`${topic}: ${name}`, size === 0 ? "empty" : bytes(size)])];
       }),
-      ...(f.messages.length === 0 ? { note: f.type === "subscribed" ? "The server took the subscription; a sync by ranges follows it." : "A frame with no topic message." } : {}),
+      ...(f.messages.length === 0
+        ? { note: f.type === "subscribed" ? "The server took the subscription. A height that follows the files' applies; files out of step are put in step by one manifest." : "A frame with no topic message." }
+        : {}),
     };
   });
 }
@@ -693,7 +707,7 @@ function socketCard(s: State): string {
       ? "Not open: no new height reaches the wallet on its own. Resync reads what is missing from the files by byte ranges, then opens the WebSocket."
       : state === "stopped"
         ? "Stopped: no new height reaches the wallet. Resync reads what is missing from the files by byte ranges, then opens the WebSocket again."
-        : "Each new height's public entries arrive here and are appended to the files held; the PIR calls stay on the schedule.";
+        : "In step, each new height's public entries arrive here, are appended to the files held and scanned, and the wallet sends nothing. Out of step (a gap, a reconnect), one manifest brings the files to its counts; while the socket is down, the files' tails are read and scanned about every 10 seconds. The PIR calls run with a sync, when you ask.";
   if (k === null)
     return `<section class="card">
     <h2>WebSocket <span class="badge dot">${label}</span></h2>
@@ -711,8 +725,10 @@ function socketCard(s: State): string {
       ["Heights received", int(k.frames)],
       ["Received in all", bytes(k.bytes)],
       ["Files at height", `shielded ${k.shieldedHeight === null ? "–" : int(k.shieldedHeight)}, Dust ${k.dustHeight === null ? "–" : int(k.dustHeight)}`],
+      ["Files", k.inStep ? "in step: the next height applies" : "out of step: read by their tails, or put in step by a manifest"],
       ["Gaps", int(k.gaps)],
-      ...(state === "stopped" ? [] : [(k.everyHeights <= 1 ? ["Fetching every block", "as each arrives"] : [`Fetching every ${int(k.everyHeights)} blocks`, `next in ${plural(Math.max(0, k.everyHeights - k.sinceSync), "block")}`]) as [string, string]]),
+      ["Tail reads, manifests to put in step", `${int(k.tailReads)}, ${int(k.steps)}`],
+      ...(state === "stopped" ? [] : [(k.everyHeights === 0 ? ["Syncs", "when you ask"] : [`A sync every ${int(k.everyHeights)} blocks`, `next in ${plural(Math.max(0, k.everyHeights - k.sinceSync), "block")}`]) as [string, string]]),
     ])}
     <p class="small dim">${note}</p>
     <div class="actions">${button}</div>
@@ -727,7 +743,8 @@ function detailsTab(): string {
   if (s === undefined) return `<section class="card"><p class="dim">Open a wallet first: the details of each sync show here.</p></section>`;
   const v = s.view;
   const running = ui.busy !== "";
-  const last = s.reports.at(-1);
+  // The last sync or read of spends; the topic's tail reads and steps are with the earlier reports.
+  const last = s.reports.findLast((r) => r.kind === "first" || r.kind === "incremental") ?? s.reports.at(-1);
   const live = running && ui.phases.length > 0;
   const p = v.parameters;
 
@@ -801,8 +818,8 @@ function detailsTab(): string {
   const earlier =
     s.reports.length < 2
       ? ""
-      : `<section class="card"><h2>Earlier syncs</h2>${[...s.reports]
-          .slice(0, -1)
+      : `<section class="card"><h2>Earlier syncs, tail reads and steps</h2>${[...s.reports]
+          .filter((r) => r !== last)
           .reverse()
           .map(
             (r) => `<details><summary>${esc(reportKind(r))}, ${esc(r.startedAt.slice(11, 19))} UTC: ${ms(r.totals.ms)}, ${plural(r.totals.calls, "call")}, ${bytes(r.totals.bytesUp)} up, ${bytes(r.totals.bytesDown)} down${r.error === undefined ? "" : ` <span class="bad">failed</span>`}</summary>
@@ -1064,8 +1081,8 @@ function configTab(): string {
       <div class="field wide"><label for="c-padding">Padding of the PIR calls</label><select id="c-padding" data-config="padding">${PADDING_TEXT.map(([value, text]) => option(value, text, c.padding)).join("")}</select>
         <p class="hint">A call's requests to a table are the wallet's rows, then dummies up to this count. The server sees the count, never which rows. Fewer dummies upload less and show more of how many rows the wallet reads.</p></div>
       <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="persist" ${c.persist ? "checked" : ""} /><span>Keep what is synced in this browser (never the key), so the next sync reads only what is new</span></label></div>
-      <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /><span>Follow new heights, with a sync every <input class="inline" type="number" min="0" max="1000" data-config="every" value="${c.every}" /> heights</span></label>
-        <p class="hint">0 syncs at every new height, so a coin shows as soon as its block does. Each sync makes its PIR calls whatever the height brought: a longer interval uploads less and shows new coins later.</p></div>
+      <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /><span>Follow new heights, and sync on a schedule every <input class="inline" type="number" min="0" max="1000" data-config="every" value="${c.every}" /> heights</span></label>
+        <p class="hint">0, the default: no schedule. A sync, which reads the manifests and the masks and makes the PIR calls, runs when you ask: opening the wallet, Sync now, opening Send. Between syncs new heights arrive on the WebSocket and a coin the scan finds shows as incoming. A number above 0 also syncs every that many heights, whatever they brought.</p></div>
     </div>
     <div class="actions">
       <button class="primary" type="button" data-action="apply" ${ui.busy ? "disabled" : ""}>${open ? "Save and sync" : "Save"}</button>
@@ -1579,6 +1596,8 @@ async function act(action: string, target: HTMLElement): Promise<void> {
     case "sheet":
       ui.sheet = target.dataset.sheet === "send" ? "send" : target.dataset.sheet === "frames" ? "frames" : "receive";
       renderBar(true);
+      // Opening Send asks for a sync: a transfer is priced and proved from what it reads. The sheet is not drawn again.
+      if (ui.sheet === "send" && ui.busy === "" && ui.state !== undefined) void run("Syncing…", { method: "sync" });
       return;
     case "sheet-close":
       closeSheet();
