@@ -102,7 +102,8 @@ export function targetGone(error: unknown, target: number): TargetGone | undefin
   if (error instanceof MovedOn) return new TargetGone(target, undefined, `${error.message}: its bytes of height ${target} changed between two answers`);
   if (!(error instanceof Refusal)) return undefined;
   if (error.code === "height-ahead" || error.code === "not-ready" || error.code === "chain-changed" || error.code === "era-changed") return undefined;
-  // `410 height-gone`, and a file's bytes of T no longer kept, which the server refuses naming its latest height.
+  // `410 height-gone`, and `410 file-changed`: a file rewritten since T (`spends`, `generation-paths`), whose bytes of T
+  // are not kept, refused naming the latest height. Any other refusal naming a latest height is taken the same way.
   if (error.status === 410 || error.code === "height-gone" || error.latest !== null) return new TargetGone(target, error.latest ?? undefined, `height ${target}: ${error.message}`);
   return undefined;
 }

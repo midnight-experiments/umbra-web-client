@@ -134,7 +134,7 @@ export class StandInModule {
       else if (name === undefined) answer = new Response(JSON.stringify(await this.manifest(at)), { status: 200, headers: { "content-type": "application/json" } });
       else if (this.files[name] === undefined) answer = new Response(JSON.stringify({ error: { code: "not-found", message: path } }), { status: 404 });
       else if (this.currentOnly.has(name) && !sameBytes(this.files[name]!(at), this.files[name]!(this.height))) {
-        answer = refuse(410, "file-moved-on", `file/${name}'s bytes of height ${at} are no longer kept`);
+        answer = refuse(410, "file-changed", `file/${name} was rewritten since height ${at}, and its bytes of it are not kept`);
       } else {
         answer = await fileAnswer(this.files[name]!(at), request.range, request.ifMatch, { ...this.options, etag: (b) => this.etagOf(name, b), height: this.height });
         this.afterFileAnswer?.(++this.#fileAnswers);
