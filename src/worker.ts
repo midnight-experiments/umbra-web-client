@@ -7,8 +7,8 @@
 import type { PhaseCost } from "./net/meter.js";
 import { browserPlatform } from "./platform/browser.js";
 import type { Platform } from "./platform/types.js";
-import type { TransferStep } from "./send/transfer.js";
-import { type ScanMeasurement, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
+import type { TransferReview, TransferStep } from "./send/transfer.js";
+import { type OnSendStep, type ScanMeasurement, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
 
 export type Request =
   | { readonly method: "open"; readonly server: string; readonly secret: string; readonly options: WalletOptions; readonly persist: boolean; readonly scanner?: "auto" | "cpu" | "webgpu" }
@@ -29,8 +29,12 @@ export type Request =
    * (coins, change, fee); the checks (root, proofs, node's verdict) then run on their own and end in `send-checked`.
    */
   | { readonly method: "prepare-send"; readonly type: string; readonly amount: string; readonly to: string }
-  /** Submits the prepared transfer to the node: this spends the coins. */
+  /**
+   * Submits the prepared transfer to the node: this spends the coins. One whose Dust spend's time has passed since
+   * its review is built and checked again first (`send-steps` follows it).
+   */
   | { readonly method: "submit-send" }
+  /** Drops the transfer under review; its checks stop before their next step. A submission that started goes on. */
   | { readonly method: "cancel-send" }
   | { readonly method: "close" }
   /**
@@ -56,8 +60,11 @@ export type Reply =
   /** Sent once, when the worker's modules are loaded and it takes requests. */
   | { readonly event: "ready" }
   | { readonly event: "phases"; readonly phases: readonly PhaseCost[] }
-  /** A transfer under review: the steps done and the one running. */
-  | { readonly event: "send-steps"; readonly steps: readonly TransferStep[]; readonly current: string }
+  /**
+   * A transfer under review or being sent: its steps, each with its state, and one note a build after the first.
+   * With the state when the review's figures changed (a build after an expired root).
+   */
+  | { readonly event: "send-steps"; readonly steps: readonly TransferStep[]; readonly notes: readonly string[]; readonly state?: State }
   /** A transfer being submitted: what the node last reported. */
   | { readonly event: "send-status"; readonly status: string }
   /** The checks of the transfer under review ended, passed or failed: the state holds the review. */
@@ -75,6 +82,17 @@ const state = (): State => {
   if (wallet === undefined) throw new Error("no wallet is open");
   return { view: wallet.view(), reports: wallet.reports, lastFull: wallet.lastFull ?? null, lastIncremental: wallet.lastIncremental ?? null, lastUpdate: wallet.lastUpdate ?? null, synced: wallet.synced, scanner: wallet.platform.scannerName, scanMeasurements: wallet.scanMeasurements };
 };
+
+/** Posts a transfer's steps as they change, with the state when its review is another one than at the last step. */
+function sendProgress(opened: Wallet): OnSendStep {
+  let last: TransferReview | null | undefined;
+  return (progress) => {
+    const review = opened.reviewed;
+    const changed = last !== undefined && last !== null && review !== null && review !== last;
+    last = review;
+    post({ event: "send-steps", steps: progress.steps.map((s) => ({ ...s })), notes: [...progress.notes], ...(changed && wallet === opened ? { state: state() } : {}) });
+  };
+}
 
 async function handle(request: Request): Promise<State | undefined> {
   switch (request.method) {
@@ -123,7 +141,7 @@ async function handle(request: Request): Promise<State | undefined> {
       return state();
     case "prepare-send": {
       const opened = wallet!;
-      const onStep = (steps: readonly TransferStep[], current: string): void => post({ event: "send-steps", steps: steps.map((s) => ({ ...s })), current });
+      const onStep = sendProgress(opened);
       await opened.reviewSend({ type: request.type, amount: BigInt(request.amount), to: request.to }, onStep);
       // The checks go on after this answer; a failed one is in the review, so this promise does not reject.
       void opened.checkSend(onStep).then(() => {
@@ -132,7 +150,7 @@ async function handle(request: Request): Promise<State | undefined> {
       return state();
     }
     case "submit-send":
-      await wallet!.submitSend((status) => post({ event: "send-status", status }));
+      await wallet!.submitSend((status) => post({ event: "send-status", status }), sendProgress(wallet!));
       return state();
     case "cancel-send":
       wallet!.cancelSend();

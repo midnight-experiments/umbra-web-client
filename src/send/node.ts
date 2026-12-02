@@ -9,7 +9,10 @@
  *   then reports the extrinsic's way into a block and to finality.
  * - **The node's verdict before submission** (`TaggedTransactionQueue_validate_transaction`, a read): the node checks
  *   the extrinsic against its newest state as its pool would, and takes nothing. It is the first check of the roots a
- *   spend states and of the fee against the chain itself.
+ *   spend states and of the fee against the chain itself. A verdict that names a state the chain has moved past
+ *   (`expiredReason`) is not a refusal of the transfer: it is built again from a new sync.
+ * - **A time for each answer** (`withNode`): a step that asks the node has 20 seconds, the opening of the connection
+ *   included; a submission, until the node's first status.
  */
 
 import { decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings";
@@ -115,6 +118,48 @@ export class NodeConnection {
   }
 }
 
+/** How long the node has to answer a step that asks it something, the opening of the connection included. */
+export const NODE_ANSWER_MS = 20_000;
+
+/**
+ * Opens a connection to the node at `url`, runs `body` with it, and closes it. When the node gives no answer within
+ * `answerMs` the connection is closed and this throws "the node at … did not answer in N s". `body` is handed a
+ * function that stops the time (a submission's first status), after which the node takes as long as it takes.
+ */
+export async function withNode<T>(
+  openSocket: (url: string) => SocketLike,
+  url: string,
+  body: (node: NodeConnection, answered: () => void) => Promise<T>,
+  answerMs = NODE_ANSWER_MS,
+): Promise<T> {
+  const words = `the node at ${url} did not answer in ${answerMs / 1000} s`;
+  let socket: SocketLike | undefined;
+  let node: NodeConnection | undefined;
+  let silent = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silence = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      silent = true;
+      // Open or still opening: the socket is closed either way.
+      socket?.close();
+      reject(new Error(words));
+    }, answerMs);
+  });
+  const work = (async (): Promise<T> => {
+    node = await NodeConnection.open((address) => (socket = openSocket(address)), url, answerMs);
+    if (silent) throw new Error(words);
+    return body(node, () => clearTimeout(timer));
+  })();
+  try {
+    return await Promise.race([work, silence]);
+  } finally {
+    clearTimeout(timer);
+    node?.close();
+    // Past its time the work ends on its own, when the closed connection fails its calls: that is said once, above.
+    work.catch(() => undefined);
+  }
+}
+
 export interface BlockRef {
   readonly hash: string;
   readonly height: number;
@@ -180,6 +225,33 @@ export async function nodeVerdict(node: NodeConnection, transaction: Uint8Array)
   const names = answer[1] === 0 ? INVALID : UNKNOWN;
   const name = names[answer[2] ?? -1] ?? `error ${answer[2]}`;
   return `${answer[1] === 0 ? "invalid" : "unknown"}: ${name}${name === "Custom" ? ` ${answer[3]}` : ""}`;
+}
+
+/** The node's verdict on a finished transaction, when it is a refusal: thrown by the step that asks for it. */
+export class WouldRefuse extends Error {
+  override readonly name = "WouldRefuse";
+  constructor(readonly verdict: string) {
+    super(`the node would refuse the transaction (${verdict})`);
+  }
+}
+
+/**
+ * The ledger's refusals that mean the transfer was built against a state the chain has moved past, by the number the
+ * node gives them as `Custom` (the node's ledger error table): 241 an unknown Merkle root, 171 a Dust spend outside
+ * its validity window, 242 and 228 an intent whose time to live has passed. (170, an invalid Dust spend proof, is a
+ * refusal of the transfer itself.)
+ */
+const EXPIRED: Readonly<Record<number, string>> = {
+  241: "the Zswap root its coins' paths lead to is not one the chain still takes",
+  171: "its Dust spend is outside the time the chain takes it",
+  242: "its intent's time to live has passed",
+  228: "its intent's time to live has passed",
+};
+
+/** Why a verdict (`nodeVerdict`'s words) means "built against a state the chain has moved past"; undefined for any other. */
+export function expiredReason(verdict: string): string | undefined {
+  const match = /^invalid: Custom (\d+)$/.exec(verdict.trim());
+  return match === null ? undefined : EXPIRED[Number(match[1])];
 }
 
 export interface Submission {

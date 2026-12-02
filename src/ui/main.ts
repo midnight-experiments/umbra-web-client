@@ -24,7 +24,10 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 import type { PhaseCost } from "../net/meter.js";
 import { defaultAddress, PUBLIC_NODE, PUBLIC_SERVER } from "../net/public.js";
 import type { Padding } from "../pir/reader.js";
-import type { TransferStep } from "../send/transfer.js";
+import { addressBookEntries } from "../send/address-book.js";
+import { amountTyped, parseUnits } from "../send/amount.js";
+import { keptText, outcomeText } from "../send/outcome.js";
+import type { TransferReview, TransferStep } from "../send/transfer.js";
 import type { ChainView, CoinView, SentTransfer, SyncReport, WalletOptions } from "../wallet.js";
 import type { Reply, Request, State } from "../worker.js";
 import { IndexedDbStorage } from "../storage/indexeddb.js";
@@ -131,18 +134,50 @@ let lastSync = 0;
  */
 interface SendState {
   phase: "form" | "preparing" | "review" | "sending" | "done";
+  /** Which opening of the sheet this form belongs to: a sync that ends after another opening changes nothing on it. */
+  opening: number;
   /** The form's values, kept across the sheet's redraws. */
   type: string;
   address: string;
   amount: string;
   problem: string;
+  /** The sync that opening Send started is running; what it failed with. */
+  syncing: boolean;
+  syncFailure: string;
+  /** Review was pressed during that sync: the form is read once it has ended. */
+  waiting: boolean;
+  /** The address book's list is shown in place of the form. */
+  book: boolean;
+  /** The transfer's steps, each with its state, and one note a build after the first. */
   steps: readonly TransferStep[];
-  current: string;
+  notes: readonly string[];
   /** What the node reported, in order. */
   statuses: string[];
+  /** The review being sent: the wallet no longer holds it once the node is handed the transaction. */
+  review: TransferReview | undefined;
+  /** Cancel was pressed while a transfer about to be sent was being built again. */
+  cancelling: boolean;
   result: SentTransfer | undefined;
 }
-const newSend = (): SendState => ({ phase: "form", type: "", address: "", amount: "", problem: "", steps: [], current: "", statuses: [], result: undefined });
+let openings = 0;
+const newSend = (): SendState => ({
+  phase: "form",
+  opening: ++openings,
+  type: "",
+  address: "",
+  amount: "",
+  problem: "",
+  syncing: false,
+  syncFailure: "",
+  waiting: false,
+  book: false,
+  steps: [],
+  notes: [],
+  statuses: [],
+  review: undefined,
+  cancelling: false,
+  result: undefined,
+});
 
 type Tab = "wallet" | "details" | "config";
 /** The three addresses of Config, each with a Test button. */
@@ -191,7 +226,9 @@ function onReply(reply: Reply): void {
     if (reply.event === "ready") return;
     if (reply.event === "send-steps") {
       ui.send.steps = reply.steps;
-      ui.send.current = reply.current;
+      ui.send.notes = reply.notes;
+      // A build after an expired root has other figures: the state brings its review.
+      if (reply.state !== undefined) ui.state = reply.state;
       drawSend();
       return;
     }
@@ -369,6 +406,7 @@ const PLUS = `<span class="plus" aria-hidden="true"><svg width="16" height="16" 
 const eyeIcon = (crossed: boolean): string =>
   `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${crossed ? `<path d="M4 4l16 16"/>` : ""}</svg>`;
 const EYE = eyeIcon(false);
+const BOOK = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C10.2 5.2 7.6 4.6 4 4.8v13c3.6-.2 6.2.4 8 1.7 1.8-1.3 4.4-1.9 8-1.7v-13c-3.6-.2-6.2.4-8 1.7Z"/><path d="M12 6.5v13"/></svg>`;
 const EYE_CROSSED = eyeIcon(true);
 const badge = (text: string, tone = ""): string => `<span class="badge ${tone}">${esc(text)}</span>`;
 
@@ -1397,15 +1435,6 @@ async function logout(): Promise<void> {
 
 // ── the sheets the bar opens ────────────────────────────────────────────────────────────────────────────────────
 
-/** A decimal amount as a token's base units; undefined for text that is no amount of that many decimals. */
-function parseUnits(text: string, decimals: number): bigint | undefined {
-  const match = /^(\d+)(?:\.(\d+))?$/.exec(text.trim().replace(/,/g, ""));
-  if (match === null) return undefined;
-  const fraction = match[2] ?? "";
-  if (fraction.length > decimals) return undefined;
-  return BigInt(match[1]! + fraction.padEnd(decimals, "0"));
-}
-
 /** Whether `text` is a shielded address of `network`: bech32m, the network's prefix, two 32-byte keys. */
 function shieldedAddressProblem(text: string, network: string): string | undefined {
   const prefix = network === "mainnet" ? "mn_shield-addr" : `mn_shield-addr_${network}`;
@@ -1520,10 +1549,37 @@ function spendableCoins(s: State, type: string): CoinView[] {
 
 const sum = (coins: readonly CoinView[]): bigint => coins.reduce((n, c) => n + BigInt(c.value), 0n);
 const shortAddress = (address: string): string => (address.length > 40 ? `${address.slice(0, 26)}…${address.slice(-8)}` : address);
-const stepLines = (steps: readonly TransferStep[], current: string): string =>
-  `<ol class="steps">${steps.map((step) => `<li><span class="step-name">${esc(step.step)}</span><span class="step-ms">${ms(step.ms)}</span><span class="step-note small dim">${esc(step.note)}</span></li>`).join("")}${
-    current === "" ? "" : `<li class="running"><span class="step-name">${esc(current)}</span><span class="step-ms">…</span></li>`
-  }</ol>`;
+const STEP_TONE: Readonly<Record<TransferStep["state"], string>> = { waiting: "", running: "accent", done: "success", failed: "warning", cancelled: "" };
+/** A transfer's steps as an open list: one row a step, its time once it ended, its state and its note. */
+const stepLines = (steps: readonly TransferStep[]): string =>
+  `<ol class="steps">${steps
+    .map(
+      (step) =>
+        `<li class="${step.state}"><span class="step-name">${esc(step.step)}</span><span class="step-ms">${step.state === "done" || step.state === "failed" ? `${ms(step.ms)} ` : ""}${badge(step.state, STEP_TONE[step.state])}</span>${
+          step.note === "" ? "" : `<span class="step-note small dim">${esc(step.note)}</span>`
+        }</li>`,
+    )
+    .join("")}</ol>`;
+/** One line a build after the first: why the transfer was built again. */
+const sendNotes = (notes: readonly string[]): string => notes.map((note) => `<p class="small send-note">${esc(note)}</p>`).join("");
+
+/** What the Send form says of the sync its opening started: that it runs, or what it failed with. */
+function sendSyncNote(): string {
+  if (ui.send.syncing) return `<p class="small dim sync-note"><span class="spin" aria-hidden="true"></span>Syncing: a transfer is built from what this sync reads, and Review waits for it.</p>`;
+  if (ui.send.syncFailure === "") return "";
+  return `<p class="bad small">The sync on opening Send failed: ${esc(ui.send.syncFailure)}. Review uses what the last sync read, and syncs again first when that is more than 3 minutes old.</p>`;
+}
+
+/** The address book's list, shown in place of the form: a choice puts its address in the field To. */
+function addressBookList(s: State): string {
+  const entries = addressBookEntries(s.view.addresses.shielded, s.view.network);
+  return `<h2>Address book</h2>
+    <ul class="book">${entries
+      .map((entry, i) => `<li><button type="button" class="book-row" data-action="address-pick" data-index="${i}"><span class="book-name">${esc(entry.name)}</span><span class="mono small dim">${esc(shortAddress(entry.address))}</span></button></li>`)
+      .join("")}</ul>
+    <p class="small dim">Named addresses that come with the wallet. A choice puts its whole address in the field To; none can be added or changed here.</p>
+    <div class="actions"><button type="button" data-action="address-book-close">Close</button></div>`;
+}
 
 function sendSheet(s: State): string {
   const v = s.view;
@@ -1533,7 +1589,7 @@ function sendSheet(s: State): string {
   if (send.phase === "preparing") {
     return `<h2>Preparing</h2>
       <p class="small dim">The coins and their paths, and the fee. Nothing reaches the chain yet.</p>
-      ${stepLines(send.steps, send.current || "Starting")}`;
+      ${stepLines(send.steps.length === 0 ? [{ step: "Starting", state: "running", ms: 0, note: "" }] : send.steps)}`;
   }
 
   if (send.phase === "review" && prepared !== null) {
@@ -1541,8 +1597,8 @@ function sendSheet(s: State): string {
     // The checks run in the worker after the figures are shown: their steps arrive one by one until the review is final.
     const running = prepared.checks === "running";
     const failed = prepared.checks === "failed";
-    const steps = running ? send.steps : prepared.steps;
-    const did = (name: string): boolean => steps.some((step) => step.step === name);
+    const steps = send.steps;
+    const did = (name: string): boolean => steps.some((step) => step.step === name && step.state === "done");
     const pending = running ? "checking…" : `<span class="bad">not checked</span>`;
     const noNode = v.send.node === null;
     const button = running
@@ -1561,24 +1617,39 @@ function sendSheet(s: State): string {
         ["Node's verdict", noNode ? "not asked: no node is set" : did("Node's verdict") ? "it would take it now" : pending],
         ["Good until", new Date(prepared.goodUntil).toLocaleTimeString()],
       ])}
-      ${failed ? `<p class="bad small" id="send-problem">${esc(prepared.problem ?? "A check failed.")} Nothing was sent.</p>` : ""}
-      <details id="send-how"><summary>${
-        running
-          ? `Checks running${send.current === "" ? "" : `: ${esc(send.current)}`}`
-          : `${failed ? "How far it got" : "How it was prepared"} (${ms(steps.reduce((n, x) => n + x.ms, 0))}${prepared.bytes === null ? "" : `, ${int(prepared.bytes)} bytes`})`
-      }</summary>${stepLines(steps, running ? send.current : "")}</details>
-      <p class="small dim">Sending submits the transaction to the chain. It cannot be undone.</p>
+      ${failed ? `<p class="bad small" id="send-problem">${esc(prepared.problem ?? "A check failed. Nothing was submitted.")}</p>` : ""}
+      ${sendNotes(send.notes)}
       <div class="actions">
         ${button}
-        <button type="button" data-action="send-cancel">Cancel</button>
+        <button type="button" data-action="send-cancel">${running ? "Cancel" : "Back to the form"}</button>
       </div>
-      ${!running && !failed && noNode ? `<p class="bad small">No node is set in Config: the transfer is prepared and checked, and cannot be submitted.</p>` : ""}`;
+      <p class="small dim">Send now submits the transaction to ${noNode ? "the node" : `<span class="mono break">${esc(v.send.node!)}</span>`}. Once the node takes it, it cannot be undone.</p>
+      ${!running && !failed && noNode ? `<p class="bad small">No node is set in Config: the transfer is prepared and checked, and cannot be submitted.</p>` : ""}
+      <h3>Steps</h3>
+      ${stepLines(steps)}
+      ${running || failed ? "" : `<p class="small dim">Prepared in ${ms(steps.reduce((n, x) => n + x.ms, 0))}${prepared.bytes === null ? "" : `, ${int(prepared.bytes)} bytes`}.</p>`}`;
   }
 
   if (send.phase === "sending") {
+    const r = send.review;
+    const t = r === undefined ? undefined : tokenOf(r.type);
+    // Until the node is handed the transaction (the step Submit) the transfer can still be stopped: that is so only
+    // while one whose time had passed is built again.
+    const submitting = send.steps.some((step) => step.step === "Submit");
     return `<h2>Sending</h2>
-      <p class="small dim">The transaction is with the node. Keep this page open until it is in a block.</p>
-      <ol class="steps">${send.statuses.map((status) => `<li><span class="step-name">${esc(status)}</span></li>`).join("")}<li class="running"><span class="step-name">Waiting for the node</span><span class="step-ms">…</span></li></ol>`;
+      ${r === undefined || t === undefined ? "" : `<div class="send-figure"><span class="value">${units(r.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>`}
+      ${sendNotes(send.notes)}
+      <h3>Steps</h3>
+      ${stepLines(send.steps)}
+      ${r === undefined ? "" : pairs([["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`], ...(r.hash === null ? [] : [["Transaction hash", `<span class="mono break">${esc(r.hash)}</span>`] as const])])}
+      ${
+        send.cancelling
+          ? `<p class="small dim" id="send-cancelling">Cancelling: the transfer stops before its next step.</p>`
+          : submitting
+            ? ""
+            : `<div class="actions"><button type="button" data-action="send-cancel">Cancel</button></div>`
+      }
+      <p class="small dim">The sheet stays open while the transfer runs.</p>`;
   }
 
   if (send.phase === "done" && send.result !== undefined) {
@@ -1588,37 +1659,108 @@ function sendSheet(s: State): string {
     const title = r.status === "finalized" ? "Sent" : r.status === "in block" ? "In a block" : r.status === "refused" ? "Not sent" : "Not confirmed";
     return `<h2>${title}</h2>
       ${ok ? `<div class="send-figure"><span class="value">${units(r.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>` : ""}
-      ${r.error === undefined ? "" : `<p class="bad small">${esc(r.error)}</p>`}
-      ${r.status === "refused" ? `<p class="small dim">The node refused the transaction: nothing was spent.</p>` : ""}
-      ${r.status === "submitted" || r.status === "unknown" ? `<p class="small dim">The node took the transaction, and this page did not see it in a block. The coins stay set aside until a sync sees them spent, or until ${esc(new Date(r.goodUntil).toLocaleTimeString())}, when the chain no longer takes it.</p>` : ""}
+      <p class="small ${ok || (r.status === "submitted" && r.error === undefined) ? "" : "bad"}" id="send-outcome">${esc(outcomeText(r))}</p>
+      ${sendNotes(send.notes)}
+      <h3>Steps</h3>
+      ${stepLines(send.steps)}
       ${pairs([
         ["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`],
         ["Fee", `${units(r.fee, 15)} DUST${ok && feeRate(s, r) > 0n ? `, gained back in ${seconds(BigInt(r.fee), feeRate(s, r))}` : ""}`],
         ...(r.finalized !== undefined ? [["Finalized in block", int(r.finalized.height)] as const] : r.inBlock !== undefined ? [["In block", int(r.inBlock.height)] as const] : []),
         ...(r.toFinalizedMs !== undefined ? [["Time to finality", ms(r.toFinalizedMs)] as const] : []),
-        ["Transaction", `<span class="mono break">${esc(r.hash)}</span>`],
+        ...(r.status === "submitted" || r.status === "unknown" ? [["Good until", new Date(r.goodUntil).toLocaleTimeString()] as const] : []),
+        ["Transaction hash", `<span class="mono break">${esc(r.hash)}</span>`],
       ])}
-      <div class="actions"><button class="primary" type="button" data-action="sheet-close">Done</button></div>`;
+      <p class="small dim" id="send-kept">${esc(keptText(r))}</p>
+      <div class="actions"><button class="primary" type="button" data-action="sheet-close">Done</button><button type="button" data-action="send-again">Back to the form</button></div>`;
   }
 
+  if (send.book) return addressBookList(s);
   const types = [...new Set(v.shielded.coins.filter((c) => !c.spent).map((c) => c.type))];
-  if (types.length === 0) return `<h2>Send</h2><p class="dim">This wallet holds no shielded token to send.</p>`;
+  if (types.length === 0) return `<h2>Send</h2><div id="send-sync">${sendSyncNote()}</div><p class="dim">This wallet holds no shielded token to send.</p>`;
   const chosen = types.includes(send.type) ? send.type : types[0]!;
+  const book = addressBookEntries(v.addresses.shielded, v.network);
   return `<h2>Send</h2>
+    <div id="send-sync">${sendSyncNote()}</div>
     <label for="send-token">Token</label>
-    <select id="send-token">${types
-      .map((type) => {
-        const t = tokenOf(type);
-        return `<option value="${esc(type)}" ${type === chosen ? "selected" : ""}>${esc(t.symbol)}: ${units(sum(spendableCoins(s, type)).toString(), t.decimals)} available</option>`;
-      })
-      .join("")}</select>
+    <select id="send-token">${tokenOptions(s, types, chosen)}</select>
     <label for="send-address">To (a shielded address)</label>
-    <textarea id="send-address" class="mono" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mn_shield-addr_${esc(v.network)}1…">${esc(send.address)}</textarea>
+    <div class="address-row"><textarea id="send-address" class="mono" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mn_shield-addr_${esc(v.network)}1…">${esc(send.address)}</textarea>${
+      book.length === 0 ? "" : `<button class="small" type="button" data-action="address-book" aria-label="Address book" title="Address book">${BOOK}</button>`
+    }</div>
     <label for="send-amount">Amount</label>
     <div class="amount-row"><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(send.amount)}" /><button class="small" type="button" data-action="send-max">Max</button></div>
-    <div class="actions"><button class="primary" type="button" data-action="send">Review</button></div>
+    <div class="actions"><button class="primary" type="button" id="send-review" data-action="send" ${send.waiting ? "disabled" : ""}>${send.waiting ? "Review, after the sync…" : "Review"}</button></div>
     <p class="small dim">Review prepares the transfer and shows its fee. Nothing is sent before you confirm.</p>
     ${send.problem === "" ? "" : `<p class="bad small" id="send-problem">${esc(send.problem)}</p>`}`;
+}
+
+/** The Send form's tokens, each with what the wallet can send of it now. */
+function tokenOptions(s: State, types: readonly string[], chosen: string): string {
+  return types
+    .map((type) => {
+      const t = tokenOf(type);
+      return `<option value="${esc(type)}" ${type === chosen ? "selected" : ""}>${esc(t.symbol)}: ${units(sum(spendableCoins(s, type)).toString(), t.decimals)} available</option>`;
+    })
+    .join("");
+}
+
+/** Keeps what is typed in the Send form, where it is on screen, across a redraw of the sheet. */
+function keepSendForm(): void {
+  const token = document.getElementById("send-token") as HTMLSelectElement | null;
+  if (token === null || ui.sheet !== "send") return;
+  ui.send.type = token.value;
+  ui.send.address = (document.getElementById("send-address") as HTMLTextAreaElement).value;
+  ui.send.amount = (document.getElementById("send-amount") as HTMLInputElement).value;
+}
+
+/**
+ * Draws what the opening sync changes on the Send form, leaving its fields as they are (what is typed, the caret):
+ * the line that says the sync runs or failed, the Review button, and what each token has available.
+ */
+function drawSendSync(): void {
+  const s = ui.state;
+  const body = document.querySelector<HTMLElement>("#sheet .panel-body");
+  if (body === null || ui.sheet !== "send" || s === undefined || ui.send.phase !== "form" || ui.send.book) return;
+  const token = body.querySelector<HTMLSelectElement>("#send-token");
+  const types = [...new Set(s.view.shielded.coins.filter((c) => !c.spent).map((c) => c.type))];
+  // The form came or went with the sync's coins: nothing is typed in the one drawn, so it is drawn whole.
+  if ((token === null) !== (types.length === 0)) {
+    drawSend();
+    return;
+  }
+  const note = body.querySelector("#send-sync");
+  if (note !== null) note.innerHTML = sendSyncNote();
+  if (token !== null) token.innerHTML = tokenOptions(s, types, types.includes(token.value) ? token.value : types[0]!);
+  const review = body.querySelector<HTMLButtonElement>("#send-review");
+  if (review !== null) {
+    review.disabled = ui.send.waiting;
+    review.textContent = ui.send.waiting ? "Review, after the sync…" : "Review";
+  }
+  const problem = body.querySelector("#send-problem");
+  if (problem !== null && ui.send.problem === "") problem.remove();
+}
+
+/**
+ * Opening Send starts a sync, not while another request runs: a transfer is priced and proved from what it reads. The
+ * form says so while it runs, and says what it failed with. A transfer being prepared goes on as it was.
+ */
+function openSend(): void {
+  if (ui.send.phase !== "form" || ui.busy !== "" || ui.state === undefined) return;
+  const opening = ui.send.opening;
+  ui.send.syncing = true;
+  ui.send.syncFailure = "";
+  drawSendSync();
+  void run("Syncing…", { method: "sync" }).then(() => {
+    if (ui.send.opening !== opening) return;
+    ui.send.syncing = false;
+    ui.send.syncFailure = ui.error;
+    const waiting = ui.send.waiting;
+    ui.send.waiting = false;
+    drawSendSync();
+    // Review was pressed during the sync: the form is read now, against what that sync read.
+    if (waiting && ui.sheet === "send" && ui.send.phase === "form" && !ui.send.book) void prepareSend();
+  });
 }
 
 /** Reads the Send form and says what is wrong with it, or returns the transfer it asks for (the amount in base units). */
@@ -1645,11 +1787,11 @@ function readSendForm(s: State): { type: string; amount: string; to: string } | 
 function drawSend(): void {
   const body = document.querySelector<HTMLElement>("#sheet .panel-body");
   if (body === null || ui.sheet !== "send" || ui.state === undefined) return;
-  // The list of steps stays open across the redraws its own progress causes.
-  const open = body.querySelector<HTMLDetailsElement>("#send-how")?.open === true;
+  if (ui.send.phase === "form" && !ui.send.book) keepSendForm();
   body.innerHTML = sendSheet(ui.state);
-  const how = body.querySelector<HTMLDetailsElement>("#send-how");
-  if (how !== null) how.open = open;
+  // The sheet stays open while a transfer is being sent: a second one cannot start, and its outcome is not missed.
+  const close = document.querySelector<HTMLButtonElement>("#sheet .close");
+  if (close !== null) close.disabled = ui.send.phase === "sending";
 }
 
 /**
@@ -1659,13 +1801,21 @@ function drawSend(): void {
 async function prepareSend(): Promise<void> {
   const s = ui.state;
   if (s === undefined || ui.send.phase !== "form") return;
+  // During the sync its opening started, the form is read only once that sync has ended: the amounts it is compared
+  // with are that sync's.
+  if (ui.send.syncing) {
+    ui.send.waiting = true;
+    ui.send.problem = "";
+    drawSendSync();
+    return;
+  }
   const request = readSendForm(s);
   if (typeof request === "string") {
     ui.send.problem = request;
     drawSend();
     return;
   }
-  ui.send = { ...ui.send, phase: "preparing", problem: "", steps: [], current: "", statuses: [], result: undefined };
+  ui.send = { ...ui.send, phase: "preparing", problem: "", steps: [], notes: [], statuses: [], review: undefined, cancelling: false, result: undefined };
   drawSend();
   const mine = session;
   try {
@@ -1682,12 +1832,21 @@ async function prepareSend(): Promise<void> {
   render();
 }
 
-/** Send now: submits the prepared transfer, follows it to a block, then syncs until the wallet sees it. */
+/**
+ * Send now: submits the prepared transfer, follows it to a block, then syncs until the wallet sees it. The sheet
+ * stays open until the submission ends. A transfer that was not submitted (built again after its time passed, and
+ * that failed or was cancelled) returns to the form with what happened.
+ */
 async function confirmSend(): Promise<void> {
-  if (ui.send.phase !== "review" || ui.state?.view.send.prepared?.checks !== "passed") return;
+  const prepared = ui.state?.view.send.prepared;
+  if (ui.send.phase !== "review" || prepared === undefined || prepared === null || prepared.checks !== "passed") return;
   ui.send.phase = "sending";
+  ui.send.review = prepared;
+  ui.send.cancelling = false;
   ui.send.statuses = [];
   drawSend();
+  // Config's Logout is not offered while a transfer is being sent.
+  render();
   const mine = session;
   try {
     const state = await call({ method: "submit-send" });
@@ -1735,7 +1894,7 @@ function renderBar(redrawSheet = false): void {
     sheet.classList.remove("closing");
     sheet.innerHTML = `<div class="scrim" data-action="sheet-close"></div>
       <section class="panel" role="dialog" aria-modal="true" aria-label="${SHEET_NAME[ui.sheet]}">
-        <button class="close ghost small" type="button" data-action="sheet-close" aria-label="Close">${PLUS}</button>
+        <button class="close ghost small" type="button" data-action="sheet-close" aria-label="Close" ${ui.sheet === "send" && ui.send.phase === "sending" ? "disabled" : ""}>${PLUS}</button>
         <div class="panel-body">${ui.sheet === "receive" ? receiveSheet(s) : ui.sheet === "send" ? sendSheet(s) : ui.sheet === "syncs" ? syncsSheet(s) : framesSheet(s)}</div>
       </section>`;
   } else if (ui.sheet === "frames" || ui.sheet === "syncs") {
@@ -1748,6 +1907,9 @@ function renderBar(redrawSheet = false): void {
 function closeSheet(): void {
   const sheet = document.getElementById("sheet")!;
   if (ui.sheet === "") return;
+  // The Send sheet stays open while a transfer is being sent: its Close button, the scrim, Escape and a change of
+  // screen leave it.
+  if (ui.sheet === "send" && ui.send.phase === "sending") return;
   ui.sheet = "";
   // A transfer that reached a block: its fee is played on the Dust line once the sheet is out of the way.
   const paid = ui.send.phase === "done" && (ui.send.result?.status === "finalized" || ui.send.result?.status === "in block") ? ui.send.result : undefined;
@@ -1755,7 +1917,7 @@ function closeSheet(): void {
     const rate = feeRate(ui.state, paid);
     setTimeout(() => playDip(BigInt(paid.fee), rate), 350);
   }
-  // A transfer being prepared or submitted goes on, and shows again when Send is opened; anything else starts afresh.
+  // A transfer being prepared goes on, and shows again when Send is opened; anything else starts afresh.
   if (ui.send.phase === "review" && ui.state !== undefined) {
     void call({ method: "cancel-send" })
       .then((state) => (ui.state = state ?? ui.state))
@@ -1907,10 +2069,11 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       switchTab(target.dataset.tab as Tab);
       return;
     case "sheet":
+      // The Send sheet stays as it is while a transfer is being sent.
+      if (ui.sheet === "send" && ui.send.phase === "sending") return;
       ui.sheet = target.dataset.sheet === "send" ? "send" : target.dataset.sheet === "frames" ? "frames" : target.dataset.sheet === "syncs" ? "syncs" : "receive";
       renderBar(true);
-      // Opening Send asks for a sync: a transfer is priced and proved from what it reads. The sheet is not drawn again.
-      if (ui.sheet === "send" && ui.busy === "" && ui.state !== undefined) void run("Syncing…", { method: "sync" });
+      if (ui.sheet === "send") openSend();
       return;
     case "sheet-close":
       closeSheet();
@@ -1928,10 +2091,38 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       await confirmSend();
       return;
     case "send-cancel":
+      // While a transfer about to be sent is built again: it stops before its next step, and the submission's own
+      // end says so on the form.
+      if (ui.send.phase === "sending") {
+        ui.send.cancelling = true;
+        drawSend();
+        await call({ method: "cancel-send" }).catch(() => undefined);
+        return;
+      }
       ui.state = (await call({ method: "cancel-send" }).catch(() => undefined)) ?? ui.state;
       ui.send = { ...newSend(), type: ui.send.type, address: ui.send.address, amount: ui.send.amount };
       drawSend();
       return;
+    case "send-again":
+      ui.send = newSend();
+      drawSend();
+      return;
+    case "address-book":
+      keepSendForm();
+      ui.send.book = true;
+      drawSend();
+      return;
+    case "address-book-close":
+      ui.send.book = false;
+      drawSend();
+      return;
+    case "address-pick": {
+      const entry = ui.state === undefined ? undefined : addressBookEntries(ui.state.view.addresses.shielded, ui.state.view.network)[Number(target.dataset.index)];
+      if (entry !== undefined) ui.send.address = entry.address;
+      ui.send.book = false;
+      drawSend();
+      return;
+    }
     case "open": {
       const field = document.getElementById("secret") as HTMLTextAreaElement;
       const secret = field.value;
@@ -2067,6 +2258,15 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// A comma typed or pasted in Send's amount is written as a dot at once, the caret where it was.
+document.addEventListener("input", (event) => {
+  const field = event.target;
+  if (!(field instanceof HTMLInputElement) || field.id !== "send-amount" || !field.value.includes(",")) return;
+  const caret = field.selectionStart;
+  field.value = amountTyped(field.value);
+  if (caret !== null) field.setSelectionRange(caret, caret);
+});
+
 // A network picked in Config brings its genesis with it.
 document.addEventListener("change", (event) => {
   const el = event.target as HTMLElement;
@@ -2141,7 +2341,18 @@ render(true);
     }
   },
   /** Where the Send sheet is, and what it shows of a prepared or sent transfer: public values only. */
-  send: () => ({ phase: ui.send.phase, problem: ui.send.problem, steps: ui.send.steps, statuses: ui.send.statuses, result: ui.send.result ?? null, prepared: ui.state?.view.send.prepared ?? null }),
+  send: () => ({
+    phase: ui.send.phase,
+    problem: ui.send.problem,
+    syncing: ui.send.syncing,
+    syncFailure: ui.send.syncFailure,
+    waiting: ui.send.waiting,
+    steps: ui.send.steps,
+    notes: ui.send.notes,
+    statuses: ui.send.statuses,
+    result: ui.send.result ?? null,
+    prepared: ui.state?.view.send.prepared ?? null,
+  }),
   /** Shows a tab and, when asked, opens every row of the Wallet tab: for a picture of the page. */
   show: (tab: Tab, openRows = false) => {
     // Every row of the Wallet tab, and in Details one phase and one table, as examples of an open row.

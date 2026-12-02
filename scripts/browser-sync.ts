@@ -157,7 +157,7 @@ try {
     // now is never pressed here: nothing reaches the chain.
     if (values["send-to"] !== undefined) {
       type Review = { checks: string; problem: string | null; hash: string | null; amount: string; fee: string; inputs: unknown[]; change: string | null; bytes: number | null; rootChecked: boolean; nodeAccepts: boolean; steps: { step: string; ms: number }[] };
-      type SendHook = { __wallet: { send(): { phase: string; problem: string; prepared: Review | null } } };
+      type SendHook = { __wallet: { send(): { phase: string; problem: string; syncing: boolean; waiting: boolean; prepared: Review | null } } };
       const button = () =>
         page.evaluate(() => {
           const b = document.querySelector<HTMLButtonElement>("#send-confirm");
@@ -171,7 +171,15 @@ try {
       await page.type("#send-amount", values["send-amount"]);
       const pressed = Date.now();
       await page.click('[data-action="send"]');
-      await page.waitForFunction(() => (window as unknown as SendHook).__wallet.send().phase !== "preparing", { timeout: 180_000 });
+      // Review pressed during the sync that opening Send started waits for it, then prepares; a refusal of the form
+      // or of the preparation leaves the form with its text.
+      await page.waitForFunction(
+        () => {
+          const send = (window as unknown as SendHook).__wallet.send();
+          return send.phase === "review" || (send.phase === "form" && !send.syncing && !send.waiting && send.problem !== "");
+        },
+        { timeout: 180_000 },
+      );
       const shown = Date.now() - pressed;
       const early = await page.evaluate(() => (window as unknown as SendHook).__wallet.send());
       const earlyButton = await button();
