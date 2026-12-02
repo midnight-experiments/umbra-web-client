@@ -178,8 +178,10 @@ const ui = {
   /** The last test of each address in Config. */
   tests: {} as Partial<Record<UrlKey, UrlTest>>,
   notice: "",
-  /** The sheet over the screen: the wallet's addresses to receive at, or the form of a send. */
-  sheet: "" as "" | "receive" | "send" | "frames",
+  /** The sheet over the screen: the wallet's addresses to receive at, the form of a send, or a list of Details. */
+  sheet: "" as "" | "receive" | "send" | "frames" | "syncs",
+  /** Whether the status's list, under the header's dot and height, is open. */
+  statusOpen: false,
   /** The Send sheet: where a transfer is between its form and the chain. */
   send: newSend(),
 };
@@ -290,6 +292,8 @@ function walletOptions(config: Config): WalletOptions {
 
 async function openWallet(secret: string): Promise<void> {
   const c = ui.config;
+  // Every section and row is folded again when a wallet is opened.
+  ui.open.clear();
   const opened = await run("Deriving the keys…", { method: "open", server: c.server.trim(), secret, persist: c.persist, scanner: c.scanner, options: walletOptions(c) });
   if (!opened || ui.state === undefined) return;
   await run("Syncing…", { method: "sync" });
@@ -514,59 +518,92 @@ function chainRows(chains: readonly ChainView[]): string {
   );
 }
 
+/** Bytes as kilobytes of 1,000 with one decimal, rounded to the nearest tenth: 482,650 is "482.7". */
+const kilobytes = (n: number): string => {
+  const tenths = Math.floor((n + 50) / 100);
+  return `${int(Math.floor(tenths / 10))}.${tenths % 10}`;
+};
+
 /**
- * The sync's status, in the header's top right on every tab: a dot and the height the wallet's files are at. Its
- * details (the last sync, the following of new heights, a problem, and the sync's button) show under it while the
- * pointer is on it or it has the focus.
+ * The sync's status, in the header's top right on every tab: a dot and the height the wallet's files are at. A click
+ * (or Enter on it) opens a list of eight rows, a name and its value each, then a problem's message when there is one
+ * and three buttons: Incremental Sync, Full Sync and Details. A click outside it, Escape, or one of its buttons closes
+ * it.
  */
 function syncStatus(s: State): string {
   const v = s.view;
-  // The last sync proper: a read of where coins were spent is a report too, and not a sync.
-  const last = s.reports.findLast((r) => (r.kind === "first" || r.kind === "incremental") && r.shielded !== undefined);
   const running = ui.busy !== "";
-  const phase = ui.phases.at(-1);
   const follow = v.following;
   const height = follow?.shieldedHeight ?? v.shielded.height;
-  const status = running
-    ? `${esc(ui.busy)}${phase === undefined ? "" : ` <span class="dim">${esc(phase.phase)}${phase.note ? ` · ${esc(phase.note.slice(0, 60))}` : ""}</span>`}`
-    : v.shielded.height === null
-      ? "Not synced yet"
-      : `Synced to height ${int(v.shielded.height)}`;
+  // The last sync that passed, full or incremental: when it ended, how long it took, what it sent and received.
+  const last = [s.lastFull, s.lastIncremental].filter((r): r is SyncReport => r !== null && r.error === undefined).sort((x, y) => x.startedAt.localeCompare(y.startedAt)).at(-1);
+  const update = s.lastUpdate;
+  const coins = v.shielded.pending;
+  const dust = v.dust?.pending ?? 0;
+  const rows: readonly (readonly [string, string, string])[] = [
+    ["last-sync", "Last sync", ui.running === "sync" ? esc(syncProgress(ui.phases, v.dust !== null).step) : last === undefined ? "Not synced yet" : `${clock(endedAt(last))}, ${ms(last.wallMs)}`],
+    ["up", "KB up", last === undefined ? "–" : kilobytes(last.totals.bytesUp)],
+    ["down", "KB down", last === undefined ? "–" : kilobytes(last.totals.bytesDown)],
+    ["socket", "WebSocket enabled", follow === null ? "No" : follow.connected ? "Yes, connected" : "Yes, connecting"],
+    [
+      "files",
+      "Files",
+      follow === null
+        ? v.socket?.state === "stopped"
+          ? "As the last sync left them"
+          : "Read by syncs only"
+        : follow.connected
+          ? follow.inStep
+            ? "In step with the WebSocket"
+            : "Being put in step"
+          : "Tails read every 10&nbsp;s",
+    ],
+    ["height", "Files' last height", height === null ? "–" : int(height)],
+    ["incoming", "Incoming", coins + dust === 0 ? "None" : [coins > 0 ? plural(coins, "coin") : "", dust > 0 ? plural(dust, "Dust coin") : ""].filter((t) => t !== "").join(", ")],
+    [
+      "update",
+      "Last update",
+      update === null
+        ? "None yet"
+        : `${clock(endedAt(update))}, ${update.error !== undefined ? "failed" : `${plural(update.totals.requests, "request")}${update.totals.calls > 0 ? ` (${plural(update.totals.calls, "call")})` : ""}, ${kilobytes(update.totals.bytesDown)}&nbsp;KB down`}`,
+    ],
+  ];
   // The dot: filled while new heights arrive, hollow when they do not, beating during a sync, and the problem's colour.
   const dot = ui.error ? "danger" : running ? "busy" : follow?.connected && follow.inStep ? "live" : follow !== null ? "waiting" : "off";
-  const about = ui.error ? "a problem" : running ? "syncing" : follow?.connected ? (follow.inStep ? "following new heights" : "putting the files in step") : follow !== null ? "not connected" : "not following";
+  const about = ui.error ? "a problem" : running ? "syncing" : follow?.connected ? (follow.inStep ? "following new heights" : "putting the files in step") : follow !== null ? "not connected, reading the files' tails" : "not following";
   return `<span class="sync-dot ${dot}"></span><span class="sync-height">${height === null ? "–" : int(height)}</span><span class="sr-only">, ${about}</span>
-    <div class="sync-pop">
-      <div>${status}</div>
-      ${last === undefined || running ? "" : `<div class="small dim">Last sync ${ms(last.totals.ms)}, ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down</div>`}
-      ${
-        follow === null
-          ? ""
-          : `<div><span class="badge dot ${follow.connected && follow.inStep ? "success" : ""}">${
-              follow.connected
-                ? follow.inStep
-                  ? `Following new heights, files at ${follow.shieldedHeight === null ? "–" : int(follow.shieldedHeight)}`
-                  : "Following: putting the files in step"
-                : "Following: not connected, reading the files' tails"
-            }</span></div>`
-      }
-      ${follow === null && v.socket?.state === "stopped" ? `<div><span class="badge dot">WebSocket stopped</span></div>` : ""}
-      ${ui.error ? `<div class="bad small">${esc(ui.error)}</div>` : ""}
-      <div class="actions"><button class="primary small" type="button" data-action="sync" ${running ? "disabled" : ""}>Sync now</button>
-      <button class="small" type="button" data-action="tab" data-tab="details">Details →</button></div>
+    <div class="sync-pop" role="group" aria-label="The sync's status">
+      <dl class="status-rows">${rows.map(([id, name, value]) => `<div id="status-${id}"><dt>${name}</dt><dd>${value}</dd></div>`).join("")}</dl>
+      ${ui.error ? `<div class="bad small break" id="status-problem">${esc(ui.error)}</div>` : ""}
+      <div class="actions stack">
+        <button class="primary small" type="button" data-action="sync" ${running ? "disabled" : ""}>Incremental Sync</button>
+        <button class="small" type="button" data-action="full-sync" ${running ? "disabled" : ""}>Full Sync</button>
+        <p class="small dim">Deletes what is synced in this browser, keeps the key, and reads everything again</p>
+        <button class="small" type="button" data-action="tab" data-tab="details">Details</button>
+      </div>
     </div>`;
 }
 
-/** What the header's status drew last: it is drawn again only when it changes, so the pointer on it keeps its place. */
+/** What the header's status drew last: it is drawn again only when it changes, so an open list keeps its place. */
 let statusDrawn = "";
 function drawSyncStatus(): void {
   const el = document.getElementById("sync-status");
   if (el === null) return;
   const html = ui.state === undefined ? "" : syncStatus(ui.state);
   el.hidden = ui.state === undefined;
+  if (ui.state === undefined) ui.statusOpen = false;
+  el.classList.toggle("open", ui.statusOpen);
+  el.setAttribute("aria-expanded", String(ui.statusOpen));
   if (html === statusDrawn) return;
   statusDrawn = html;
   el.innerHTML = html;
+}
+
+/** Opens or closes the status's list. */
+function setStatusOpen(open: boolean): void {
+  if (ui.statusOpen === open) return;
+  ui.statusOpen = open;
+  drawSyncStatus();
 }
 
 /**
@@ -700,15 +737,125 @@ function reportSummary(r: SyncReport): string {
   );
 }
 
-/** What a report is of: a sync, the read of where coins were spent, the topic's tail reads, or files put in step. */
+/** What a report is of: a sync, the read of where coins were spent, or an update (one that made calls read privately). */
 const reportKind = (r: SyncReport): string =>
-  r.phases.some((p) => p.phase.startsWith("history")) ? "read of where coins were spent" : r.kind === "update" ? "update" : `${r.kind} sync`;
+  r.phases.some((p) => p.phase.startsWith("history")) ? "read of where coins were spent" : r.kind === "update" ? (r.totals.calls > 0 ? "update, read privately" : "update") : `${r.kind} sync`;
+
+/** A report among the reports: its kind and when it started. */
+const reportId = (r: SyncReport): string => `${r.kind}:${r.startedAt}`;
+/** A time of day, UTC, from an ISO date. */
+const clock = (at: string): string => `${esc(at.slice(11, 19))} UTC`;
+/** When a report ended: its start and its own time. */
+const endedAt = (r: SyncReport): string => new Date(Date.parse(r.startedAt) + r.wallMs).toISOString();
 
 function requestsTable(r: SyncReport): string {
   return table(
     [["Phase"], ["Request"], ["Status", true], ["Up", true], ["Down", true], ["Time", true]],
     r.requests.map((q) => [`<span class="small">${esc(q.phase)}</span>`, `<span class="mono break">${esc(q.method)} /${esc(q.path)}</span>`, String(q.status), bytes(q.bytesUp), bytes(q.bytesDown), ms(q.ms)]),
   );
+}
+
+/**
+ * A section of Details: its header alone, with a line under its name, until a click opens it. It stays as it was left
+ * while the wallet is open, also across the other screens; every section is folded again when a wallet is opened.
+ */
+function section(key: string, title: string, under: string, body: () => string): string {
+  const open = ui.open.has(`section:${key}`);
+  return `<section class="card section" id="section-${esc(key)}">
+    <h2><button class="row-button" type="button" data-action="toggle" data-key="section:${esc(key)}" aria-expanded="${open}">
+      <span class="row-main"><span>${title}</span>${under === "" ? "" : `<span class="section-under">${under}</span>`}</span>${PLUS}
+    </button></h2>
+    ${open ? `<div class="section-body">${body()}</div>` : ""}
+  </section>`;
+}
+
+/** A line that opens on a click, inside a section: the requests a sync sent. */
+function foldLine(key: string, title: string, body: () => string): string {
+  const open = ui.open.has(key);
+  return `<div class="folds"><div class="fold">
+    <button class="row-button" type="button" data-action="toggle" data-key="${esc(key)}" aria-expanded="${open}"><span class="fold-title">${title}</span><span class="fold-value"></span>${PLUS}</button>
+    ${open ? `<div class="detail">${body()}</div>` : ""}
+  </div></div>`;
+}
+
+/** A report's phases with their totals, its log and the requests the server received. */
+function reportBody(r: SyncReport, key: string): string {
+  return `${phasesTable(r.phases, r.totals, `phase:${key}`)}
+    ${r.log.length === 0 ? "" : `<p class="small">${r.log.map(esc).join("<br>")}</p>`}
+    ${foldLine(`requests:${key}`, `The ${plural(r.requests.length, "request")} the server received`, () => requestsTable(r))}`;
+}
+
+/**
+ * "Last full sync" (the wallet's first, or the first after its data was deleted) or "Last incremental sync": always
+ * there, the last of its kind however many syncs and updates came after it. While a sync runs, its phases show in the
+ * section of its kind.
+ */
+function syncSection(s: State, full: boolean): string {
+  const r = full ? s.lastFull : s.lastIncremental;
+  const key = full ? "last-full" : "last-incremental";
+  const live = ui.running === "sync" && ui.phases.length > 0 && full === !s.synced;
+  const under = [r === null ? "None yet" : clock(r.startedAt), r?.error === undefined ? "" : `<span class="bad">failed: ${esc(r.error)}</span>`, live ? "Syncing…" : ""].filter((t) => t !== "").join(" · ");
+  return section(
+    key,
+    `${full ? "Last full sync" : "Last incremental sync"}${r === null ? "" : `, ${ms(r.wallMs)}`}`,
+    under,
+    () => `${live ? `<h3 class="overline">Syncing…</h3>${phasesTable(ui.phases, undefined, "phase:live")}` : ""}
+      ${
+        r === null
+          ? live
+            ? ""
+            : `<p class="dim small">None yet</p>`
+          : `<p class="small dim">${reportSummary(r)}</p>${reportBody(r, key)}
+      <p class="small dim">${plural(r.totals.requests, "request")}: ${bytes(r.totals.bytesUp)} up, ${bytes(r.totals.bytesDown)} down, of which ${plural(r.totals.calls, "PIR call")}. The files and masks are the same for every wallet, read by ranges that follow from the manifests alone. Each call carries encrypted requests the server cannot read, the wallet's own padded with dummies (${esc(s.view.padding)}): the server sees how many requests each table got, never which rows.</p>`
+      }`,
+  );
+}
+
+/** "Last update": the last update between syncs, in memory only. */
+function updateSection(s: State): string {
+  const r = s.lastUpdate;
+  const under = r === null ? "None yet" : `${esc(reportKind(r))}, ${clock(r.startedAt)}${r.error === undefined ? "" : ` · <span class="bad">failed: ${esc(r.error)}</span>`}`;
+  return section("last-update", `Last update${r === null ? "" : `, ${ms(r.wallMs)}`}`, under, () =>
+    r === null
+      ? `<p class="dim small">None yet</p>`
+      : `<p class="small dim">${
+          r.totals.calls > 0
+            ? "Every file's new bytes as of one height, the scan, then the private read of what it found once the delay passed, at that height: what a sync sends."
+            : "Every file's new bytes as of one height (a topic message's, else the server's), and the scan: nothing found to read privately, no manifest, no mask, no call."
+        }</p>
+      ${reportBody(r, "update")}
+      <p class="small dim">${plural(r.totals.requests, "request")}: ${bytes(r.totals.bytesUp)} up, ${bytes(r.totals.bytesDown)} down, of which ${plural(r.totals.calls, "PIR call")}. An update runs on a return after a minute away, after a height the WebSocket missed, about every 10 seconds while it is down, and after a topic message that held something of this wallet's.</p>`,
+  );
+}
+
+/** How many earlier reports Details lists; the rest are in the sheet its button opens. */
+const EARLIER_SHOWN = 4;
+
+/** The reports that are not at the top of Details, newest first: syncs, updates and reads of where coins were spent. */
+function earlierReports(s: State): SyncReport[] {
+  const top = new Set([s.lastFull, s.lastIncremental, s.lastUpdate].filter((r): r is SyncReport => r !== null).map(reportId));
+  return s.reports.filter((r) => !top.has(reportId(r))).reverse();
+}
+
+/** An earlier report, one line: its kind and time over what it took and sent; its summary and phases on a click. */
+function earlierRow(r: SyncReport): string {
+  const key = `report:${reportId(r)}`;
+  const open = ui.open.has(key);
+  return `<div class="fold">
+    <button class="row-button" type="button" data-action="toggle" data-key="${esc(key)}" aria-expanded="${open}">
+      <span class="fold-title">${esc(reportKind(r))}, ${clock(r.startedAt)}</span><span class="fold-value">${ms(r.wallMs)}</span>${PLUS}
+      <span class="fold-sub">${plural(r.totals.calls, "call")}, ${bytes(r.totals.bytesUp)} up, ${bytes(r.totals.bytesDown)} down${r.error === undefined ? "" : ` · <span class="bad">failed</span>`}</span>
+    </button>
+    ${open ? `<div class="detail"><p class="small dim">${reportSummary(r)}${r.error === undefined ? "" : ` <span class="bad">${esc(r.error)}</span>`}</p>${phasesTable(r.phases, r.totals, `phase:${reportId(r)}`)}</div>` : ""}
+  </div>`;
+}
+
+/** The sheet with every earlier report, drawn again as syncs end. */
+function syncsSheet(s: State): string {
+  const all = earlierReports(s);
+  return `<h2>Earlier syncs</h2>
+    <p class="small dim">${plural(all.length, "earlier sync")}, newest first. The wallet keeps its last 60 reports, and its last full sync apart from them.</p>
+    <div class="folds">${all.map(earlierRow).join("")}</div>`;
 }
 
 /** How many frames the WebSocket's card lists; the rest are in the sheet its button opens. */
@@ -728,7 +875,14 @@ function frameRows(k: NonNullable<State["view"]["socket"]>): FoldedRow[] {
         return [[`${topic}: result`, esc(m.outcome)], ...Object.entries(m.entries).map(([name, size]): [string, string] => [`${topic}: ${name}`, size === 0 ? "empty" : bytes(size)])];
       }),
       ...(f.messages.length === 0
-        ? { note: f.type === "subscribed" ? "The server took the subscription. A height that follows the files' applies; files out of step are put in step by one manifest." : "A frame with no topic message." }
+        ? {
+            note:
+              f.type === "subscribed"
+                ? "The server took the subscription. A height that follows the files' applies; files out of step are put in step by one manifest."
+                : f.type === "unreadable"
+                  ? "A frame that breaks the topic's schema: nothing of it was applied, and an update at the server's height puts the files back in step."
+                  : "A frame with no topic message.",
+          }
         : {}),
     };
   });
@@ -748,12 +902,12 @@ function framesSheet(s: State): string {
  * and its two buttons. Stopped, the wallet hears of no new height until Resync, which syncs what is missing by byte
  * ranges and opens the socket again.
  */
-function socketCard(s: State): string {
+function socketSection(s: State): string {
   const k = s.view.socket;
   const off = ui.busy !== "" ? "disabled" : "";
   const state = k?.state ?? "stopped";
   const label = k === null ? "Not open" : state === "connected" ? "Connected" : state === "connecting" ? "Connecting…" : "Stopped";
-  const tone = state === "connected" ? "success" : state === "connecting" ? "warning" : "";
+  const tone = k === null ? "" : state === "connected" ? "success" : state === "connecting" ? "warning" : "";
   const button =
     state === "stopped"
       ? `<button class="primary" type="button" data-action="socket-resync" ${off}>Resync</button>`
@@ -764,17 +918,10 @@ function socketCard(s: State): string {
       : state === "stopped"
         ? "Stopped: no new height reaches the wallet. Resync reads what is missing from the files by byte ranges, then opens the WebSocket again."
         : "In step, each new height's public entries arrive here, are appended to the files held and scanned; a height with nothing of the wallet's sends nothing, one with something of its own is read by an update after the delay. A missed height (a gap, a reconnect) runs an update: the files' missing bytes, the scan, a manifest to put them back in step, and the masks and calls only if the scan found something. While the socket is down, an update about every 10 seconds.";
-  if (k === null)
-    return `<section class="card">
-    <h2>WebSocket <span class="badge dot">${label}</span></h2>
-    <p class="small dim">${note}</p>
-    <div class="actions">${button}</div>
-  </section>`;
-  const clock = (at: string): string => `${esc(at.slice(11, 19))} UTC`;
-  const frames = frameRows(k);
-  return `<section class="card">
-    <h2>WebSocket <span class="badge dot ${tone}">${label}</span></h2>
-    ${pairs([
+  return section("socket", "WebSocket", `<span class="badge dot ${tone}">${label}</span>`, () => {
+    if (k === null) return `<p class="small dim">${note}</p><div class="actions">${button}</div>`;
+    const frames = frameRows(k);
+    return `${pairs([
       ["Address", `<span class="mono break">${esc(k.url)}</span>`],
       ["Topics", k.topics.length === 0 ? "–" : k.topics.map(esc).join("<br>")],
       [`${label} since`, clock(k.since)],
@@ -783,15 +930,67 @@ function socketCard(s: State): string {
       ["Files at height", `shielded ${k.shieldedHeight === null ? "–" : int(k.shieldedHeight)}, Dust ${k.dustHeight === null ? "–" : int(k.dustHeight)}`],
       ["Files", k.inStep ? "in step: the next height applies" : "out of step: read by their tails, or put in step by a manifest"],
       ["Gaps", int(k.gaps)],
-      ["Updates", int(k.updates)],
+      // Two counts: the updates run while the socket was down, and those run with it up to put the files back in step.
+      ["Updates while down, to get in step", `${int(k.tailReads)}, ${int(k.steps)}`],
       ["Delay before reading what the scan finds", plural(k.delayBlocks, "block")],
     ])}
     <p class="small dim">${note}</p>
     <div class="actions">${button}</div>
     ${frames.length === 0 ? `<p class="small dim">No frame received yet.</p>` : `<h3 class="overline">The last ${plural(Math.min(frames.length, FRAMES_SHOWN), "frame")}, newest first</h3>${foldedTable(frames.slice(0, FRAMES_SHOWN))}`}
     ${frames.length > FRAMES_SHOWN ? `<div class="actions"><button type="button" data-action="sheet" data-sheet="frames">See all ${int(frames.length)} frames</button></div>` : ""}
-    ${k.lastFrame === "" ? "" : `<details><summary>The last frame as received</summary><pre class="mono break small frame-raw">${esc(k.lastFrame)}</pre></details>`}
-  </section>`;
+    ${k.lastFrame === "" ? "" : `<details><summary>The last frame as received</summary><pre class="mono break small frame-raw">${esc(k.lastFrame)}</pre></details>`}`;
+  });
+}
+
+/** A sent transfer's state, as its badge says it. */
+const TRANSFER_STATE: Readonly<Record<SentTransfer["status"], readonly [string, string]>> = {
+  finalized: ["finalized", "success"],
+  "in block": ["in block", "success"],
+  submitted: ["submitted", "warning"],
+  refused: ["refused", ""],
+  unknown: ["no answer", "warning"],
+};
+
+/** What the syncs since a transfer found of its coins; empty for one that marked no coin. */
+function settledText(r: SentTransfer): string {
+  if (r.settled === "spent") return "A sync saw its coins spent.";
+  if (r.settled === "expired") return "Not seen spent before the chain stopped taking it: its coins are free again.";
+  return r.status === "refused" || (r.status === "unknown" && r.inBlock === undefined) ? "" : "Its coins show as sent until a sync sees them spent.";
+}
+
+/** "Transfers sent", there whether or not one was: each with the node's verdict, the coins it spends and what the syncs since found. */
+function transfersSection(s: State): string {
+  const sent = s.view.send.sent;
+  return section("transfers", "Transfers sent", sent.length === 0 ? "None yet" : plural(sent.length, "transfer"), () =>
+    sent.length === 0
+      ? `<p class="small dim" id="transfers-none">None yet: a transfer sent from the Send sheet is kept here, with the node's verdict.</p>`
+      : `<div class="folds">${[...sent]
+          .reverse()
+          .map((r, i) => {
+            const t = tokenOf(r.type);
+            const key = `sent:${sent.length - 1 - i}`;
+            const open = ui.open.has(key);
+            const [state, tone] = TRANSFER_STATE[r.status];
+            const height = r.finalized ?? r.inBlock;
+            const rows: [string, string][] = [
+              ["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`],
+              ["Fee", `${units(r.fee, 15)} DUST`],
+              ["Height", height === undefined ? "none" : `${int(height.height)}${r.toInBlockMs === undefined ? "" : `, in a block after ${ms(r.toInBlockMs)}`}${r.toFinalizedMs === undefined ? "" : `, final after ${ms(r.toFinalizedMs)}`}`],
+              ["Coins it spends", r.positions === undefined ? "not kept" : `${r.positions.map(int).join(", ")}${r.change === undefined || r.change === null ? "" : `; change ${units(r.change, t.decimals)}`}`],
+              ["Sent", `${esc(r.at.slice(0, 19).replace("T", " "))} UTC`],
+              ["Transaction hash", `<span class="mono break">${esc(r.hash)}</span>`],
+            ];
+            const settled = settledText(r);
+            return `<div class="fold">
+              <button class="row-button" type="button" data-action="toggle" data-key="${esc(key)}" aria-expanded="${open}">
+                <span class="fold-title"><span class="ordinal">${esc(r.at.slice(11, 19))}</span>${units(r.amount, t.decimals)} ${esc(t.symbol)}</span><span class="fold-value">${badge(state, tone)}</span>${PLUS}
+              </button>
+              ${open ? `<div class="detail">${pairs(rows)}${settled === "" ? "" : `<p class="small">${settled}</p>`}${r.error === undefined ? "" : `<p class="small bad break">${esc(r.error)}</p>`}</div>` : ""}
+            </div>`;
+          })
+          .join("")}</div>
+        <p class="small dim">A transfer is built from what the last sync holds, with no request to the private-sync server: the coins' paths, and a Dust coin's two paths for the fee. Its proofs are made at the proof server set in Config; the node receives the finished transaction.</p>`,
+  );
 }
 
 function detailsTab(): string {
@@ -799,27 +998,9 @@ function detailsTab(): string {
   if (s === undefined) return `<section class="card"><p class="dim">Open a wallet first: the details of each sync show here.</p></section>`;
   const v = s.view;
   const running = ui.busy !== "";
-  // The last sync or read of spends; the updates are with the earlier reports.
-  const last = s.reports.findLast((r) => r.kind === "first" || r.kind === "incremental") ?? s.reports.at(-1);
-  const live = running && ui.phases.length > 0;
   const p = v.parameters;
 
-  const lastCard = `<section class="card">
-    <h2>${live ? "Syncing…" : last === undefined ? "No sync yet" : `Last ${esc(reportKind(last))}, ${ms(last.totals.ms)}`}${last?.error !== undefined && !live ? ` <span class="bad">failed: ${esc(last.error)}</span>` : ""}</h2>
-    ${last === undefined || live ? "" : `<p class="small dim">${esc(last.startedAt)}. ${reportSummary(last)}</p>`}
-    ${live ? phasesTable(ui.phases, undefined, "phase:live") : last === undefined ? "" : phasesTable(last.phases, last.totals, `phase:${s.reports.length - 1}`)}
-    ${last === undefined || live || last.log.length === 0 ? "" : `<p class="small">${last.log.map(esc).join("<br>")}</p>`}
-    ${
-      last === undefined || live
-        ? ""
-        : `<details><summary>The ${plural(last.requests.length, "request")} the server received</summary>${requestsTable(last)}</details>
-      <p class="small dim">${plural(last.totals.requests, "request")}: ${bytes(last.totals.bytesUp)} up, ${bytes(last.totals.bytesDown)} down, of which ${plural(last.totals.calls, "PIR call")}. The files and masks are the same for every wallet, read by ranges that follow from the manifests alone. Each call carries encrypted requests the server cannot read, the wallet's own padded with dummies (${esc(v.padding)}): the server sees how many requests each table got, never which rows.</p>`
-    }
-  </section>`;
-
-  const sizes = `<section class="card">
-    <h2>Sizes</h2>
-    ${
+  const sizes = section("sizes", "Sizes", "", () => `${
       v.tables.length === 0
         ? `<p class="dim small">Known after the first sync.</p>`
         : foldedTable(
@@ -839,12 +1020,9 @@ function detailsTab(): string {
           )
     }
     <h3>Held in this ${ui.config.persist ? "browser" : "session"}</h3>
-    ${pairs([...v.held.map((h): [string, string] => [esc(h.what), bytes(h.bytes)]), ["Total", bytes(v.held.reduce((n, h) => n + h.bytes, 0))]], true)}
-  </section>`;
+    ${pairs([...v.held.map((h): [string, string] => [esc(h.what), bytes(h.bytes)]), ["Total", bytes(v.held.reduce((n, h) => n + h.bytes, 0))]], true)}`);
 
-  const scan = `<section class="card">
-    <h2>The scan on this device</h2>
-    <p class="small dim">Times the test of the commitments file held, repeated to 75,000, 250,000 and 1,000,000 entries, with this wallet's key. Nothing is sent. The CPU's threads are timed up to 100,000 entries. Last scan: ${esc(s.scanner)}.</p>
+  const scan = section("scan", "The scan on this device", "", () => `<p class="small dim">Times the test of the commitments file held, repeated to 75,000, 250,000 and 1,000,000 entries, with this wallet's key. Nothing is sent. The CPU's threads are timed up to 100,000 entries. Last scan: ${esc(s.scanner)}.</p>
     <div class="actions"><button type="button" data-action="measure" ${running ? "disabled" : ""}>Measure the scan</button></div>
     ${
       s.scanMeasurements.length === 0
@@ -853,60 +1031,32 @@ function detailsTab(): string {
             [["Scanner"], ["Entries", true], ["Time", true], ["Per entry", true], ["Matches", true]],
             s.scanMeasurements.map((m) => [esc(m.scanner), int(m.entries), ms(m.ms), `${m.microsecondsPerEntry.toFixed(2)} µs`, String(m.matches)]),
           )
-    }
-  </section>`;
+    }`);
 
-  const parameters =
+  const parameters = section("parameters", "Ledger parameters of the last sync", "", () =>
     p === null
-      ? ""
-      : `<section class="card"><h2>Ledger parameters of the last sync</h2>
-      ${table(
-        [["Parameter"], ["Value"]],
-        [
-          ["Height", esc(p.height)],
-          ["A shielded path's root stays accepted", `${esc(p.shieldedRootTtl)} s`],
-          ["globalTtl", `${esc(p.globalTtl)} s`],
-          ["Dust", `<span class="mono break">${esc(JSON.stringify(p.dust))}</span>`],
-          ["Fee prices", `<span class="mono break">${esc(JSON.stringify(p.feePrices))}</span>`],
-        ],
-      )}</section>`;
+      ? `<p class="dim small">Read with a sync's private read.</p>`
+      : table(
+          [["Parameter"], ["Value"]],
+          [
+            ["Height", esc(p.height)],
+            ["A shielded path's root stays accepted", `${esc(p.shieldedRootTtl)} s`],
+            ["globalTtl", `${esc(p.globalTtl)} s`],
+            ["Dust", `<span class="mono break">${esc(JSON.stringify(p.dust))}</span>`],
+            ["Fee prices", `<span class="mono break">${esc(JSON.stringify(p.feePrices))}</span>`],
+          ],
+        ),
+  );
 
-  const earlier =
-    s.reports.length < 2
-      ? ""
-      : `<section class="card"><h2>Earlier syncs and updates</h2>${[...s.reports]
-          .filter((r) => r !== last)
-          .reverse()
-          .map(
-            (r) => `<details><summary>${esc(reportKind(r))}, ${esc(r.startedAt.slice(11, 19))} UTC: ${ms(r.totals.ms)}, ${plural(r.totals.calls, "call")}, ${bytes(r.totals.bytesUp)} up, ${bytes(r.totals.bytesDown)} down${r.error === undefined ? "" : ` <span class="bad">failed</span>`}</summary>
-          <p class="small dim">${reportSummary(r)}${r.error === undefined ? "" : ` <span class="bad">${esc(r.error)}</span>`}</p>${phasesTable(r.phases, r.totals, `phase:${s.reports.indexOf(r)}`)}</details>`,
-          )
-          .join("")}</section>`;
+  const all = earlierReports(s);
+  const earlier = section("earlier", "Earlier syncs", all.length === 0 ? "None yet" : `${int(all.length)} kept`, () =>
+    all.length === 0
+      ? `<p class="dim small">None yet: syncs, updates and reads of where coins were spent that are not at the top of this screen.</p>`
+      : `<div class="folds">${all.slice(0, EARLIER_SHOWN).map(earlierRow).join("")}</div>
+        ${all.length > EARLIER_SHOWN ? `<div class="actions"><button type="button" data-action="sheet" data-sheet="syncs">See all ${plural(all.length, "sync")}</button></div>` : ""}`,
+  );
 
-  const transfers =
-    v.send.sent.length === 0
-      ? ""
-      : `<section class="card"><h2>Transfers sent</h2>${foldedTable(
-          [...v.send.sent].reverse().map((r, i): FoldedRow => {
-            const t = tokenOf(r.type);
-            return {
-              key: `sent:${v.send.sent.length - 1 - i}`,
-              title: `<span class="ordinal">${esc(r.at.slice(11, 19))}</span>${units(r.amount, t.decimals)} ${esc(t.symbol)}`,
-              value: esc(r.finalized !== undefined ? `final at ${int(r.finalized.height)}` : r.status),
-              cells: [
-                ["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`],
-                ["Fee", `${units(r.fee, 15)} DUST`],
-                ["In block", r.inBlock === undefined ? "0" : `${int(r.inBlock.height)}${r.toInBlockMs === undefined ? "" : `, after ${ms(r.toInBlockMs)}`}`],
-                ["Final", r.finalized === undefined ? "0" : `${int(r.finalized.height)}${r.toFinalizedMs === undefined ? "" : `, after ${ms(r.toFinalizedMs)}`}`],
-                ["Transaction", `<span class="mono break">${esc(r.hash)}</span>`],
-              ],
-              ...(r.error === undefined ? {} : { note: r.error }),
-            };
-          }),
-        )}
-        <p class="small dim">A transfer is built from what the last sync holds, with no request to the private-sync server: the coins' paths, and a Dust coin's two paths for the fee. Its proofs are made at the proof server set in Config; the node receives the finished transaction.</p></section>`;
-
-  return lastCard + socketCard(s) + transfers + sizes + scan + parameters + earlier;
+  return syncSection(s, true) + syncSection(s, false) + updateSection(s) + socketSection(s) + transfersSection(s) + sizes + scan + parameters + earlier;
 }
 
 // ── the Config tab ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -1472,6 +1622,8 @@ async function confirmSend(): Promise<void> {
   }
 }
 
+const SHEET_NAME = { receive: "Receive", send: "Send", frames: "WebSocket frames", syncs: "Earlier syncs", "": "" } as const;
+
 /**
  * Draws the bar's two entries that open a sheet (Receive and Send, there only while a wallet is open) and, when one is
  * open, its sheet. The sheet is drawn once when it opens, so what is typed in it stays.
@@ -1491,14 +1643,14 @@ function renderBar(redrawSheet = false): void {
     sheet.hidden = false;
     sheet.classList.remove("closing");
     sheet.innerHTML = `<div class="scrim" data-action="sheet-close"></div>
-      <section class="panel" role="dialog" aria-modal="true" aria-label="${ui.sheet === "receive" ? "Receive" : ui.sheet === "send" ? "Send" : "WebSocket frames"}">
+      <section class="panel" role="dialog" aria-modal="true" aria-label="${SHEET_NAME[ui.sheet]}">
         <button class="close ghost small" type="button" data-action="sheet-close" aria-label="Close">${PLUS}</button>
-        <div class="panel-body">${ui.sheet === "receive" ? receiveSheet(s) : ui.sheet === "send" ? sendSheet(s) : framesSheet(s)}</div>
+        <div class="panel-body">${ui.sheet === "receive" ? receiveSheet(s) : ui.sheet === "send" ? sendSheet(s) : ui.sheet === "syncs" ? syncsSheet(s) : framesSheet(s)}</div>
       </section>`;
-  } else if (ui.sheet === "frames") {
-    // The frames' sheet follows the socket: its body alone is drawn again, so the sheet does not slide in twice.
+  } else if (ui.sheet === "frames" || ui.sheet === "syncs") {
+    // These sheets follow the wallet: the body alone is drawn again, so the sheet does not slide in twice.
     const body = sheet.querySelector(".panel-body");
-    if (body !== null) body.innerHTML = framesSheet(s);
+    if (body !== null) body.innerHTML = ui.sheet === "frames" ? framesSheet(s) : syncsSheet(s);
   }
 }
 
@@ -1660,7 +1812,7 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       switchTab(target.dataset.tab as Tab);
       return;
     case "sheet":
-      ui.sheet = target.dataset.sheet === "send" ? "send" : target.dataset.sheet === "frames" ? "frames" : "receive";
+      ui.sheet = target.dataset.sheet === "send" ? "send" : target.dataset.sheet === "frames" ? "frames" : target.dataset.sheet === "syncs" ? "syncs" : "receive";
       renderBar(true);
       // Opening Send asks for a sync: a transfer is priced and proved from what it reads. The sheet is not drawn again.
       if (ui.sheet === "send" && ui.busy === "" && ui.state !== undefined) void run("Syncing…", { method: "sync" });
@@ -1745,6 +1897,17 @@ async function act(action: string, target: HTMLElement): Promise<void> {
     case "sync":
       await run("Syncing…", { method: "sync" });
       return;
+    case "full-sync": {
+      if (ui.state === undefined) return;
+      // Everything synced for this wallet is deleted, from every server it was synced from; the key stays and the
+      // wallet stays open. If it followed new heights before, it follows again, whatever the sync's outcome.
+      const followed = ui.state.view.following !== null;
+      ui.syncFailure = "";
+      if (!(await run("Deleting what was synced…", { method: "forget", everywhere: true }))) return;
+      await run("Syncing…", { method: "sync" });
+      if (followed) await run("", { method: "follow" });
+      return;
+    }
     case "history":
       await run("Reading where coins were spent…", { method: "history" });
       return;
@@ -1789,14 +1952,29 @@ async function act(action: string, target: HTMLElement): Promise<void> {
 }
 
 document.addEventListener("click", (event) => {
-  const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
+  const el = event.target as HTMLElement;
+  const target = el.closest<HTMLElement>("[data-action]");
+  // The status's list: a click on the dot or the height opens or closes it; one inside the list leaves it open; one
+  // of its buttons, or a click anywhere else, closes it.
+  const status = document.getElementById("sync-status");
+  if (status?.contains(el) === true && target === null) {
+    if (el.closest(".sync-pop") === null) setStatusOpen(!ui.statusOpen);
+  } else setStatusOpen(false);
   if (target === null) return;
   event.preventDefault();
   void act(target.dataset.action ?? "", target);
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeSheet();
+  if (event.key === "Escape") {
+    setStatusOpen(false);
+    closeSheet();
+  }
+  // The status is a button for the keyboard: Enter or Space on it opens or closes its list.
+  if ((event.key === "Enter" || event.key === " ") && event.target === document.getElementById("sync-status")) {
+    event.preventDefault();
+    setStatusOpen(!ui.statusOpen);
+  }
 });
 
 // A network picked in Config brings its genesis with it.
@@ -1873,7 +2051,9 @@ render(true);
   /** Shows a tab and, when asked, opens every row of the Wallet tab: for a picture of the page. */
   show: (tab: Tab, openRows = false) => {
     // Every row of the Wallet tab, and in Details one phase and one table, as examples of an open row.
-    ui.open = openRows && ui.state !== undefined ? new Set(["dust", ...ui.state.view.shielded.coins.map((c) => c.type), `phase:${ui.state.reports.length - 1}:4`, "size:mod-dust/paths"]) : new Set();
+    // Every section of Details too, with one phase and one table as examples of an open row.
+    const sections = ["last-full", "last-incremental", "last-update", "socket", "transfers", "sizes", "scan", "parameters", "earlier"].map((key) => `section:${key}`);
+    ui.open = openRows && ui.state !== undefined ? new Set(["dust", ...ui.state.view.shielded.coins.map((c) => c.type), ...sections, "phase:last-incremental:4", "size:mod-dust/paths"]) : new Set();
     switchTab(tab, false);
     render(true);
   },

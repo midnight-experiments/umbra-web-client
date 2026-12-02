@@ -122,7 +122,7 @@ if (Number(values.follow) > 0 && !failed) {
   const incoming = { shielded: wallet.view().shielded.pending, dust: wallet.view().dust?.pending ?? 0 };
   wallet.stopFollowing();
   process.stdout.write(
-    `\nfollowed for ${values.follow} s: ${JSON.stringify(status)}; ${socket?.updates ?? 0} updates, delay ${socket?.delayBlocks ?? 0} blocks; ` +
+    `\nfollowed for ${values.follow} s: ${JSON.stringify(status)}; ${socket?.tailReads ?? 0} updates while down, ${socket?.steps ?? 0} to get in step, delay ${socket?.delayBlocks ?? 0} blocks; ` +
       `${wallet.reports.length - before} reports; incoming: ${JSON.stringify(incoming)}\n`,
   );
   for (const report of wallet.reports.slice(before)) {

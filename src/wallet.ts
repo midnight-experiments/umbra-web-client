@@ -77,6 +77,22 @@ export interface SentTransfer {
   toInBlockMs?: number;
   toFinalizedMs?: number;
   error?: string;
+  /** The positions of the coins it spends. Absent in a record stored before they were kept. */
+  readonly positions?: readonly number[];
+  /** The change back to this wallet, in base units; null for none. Absent in a record stored before it was kept. */
+  readonly change?: string | null;
+  /**
+   * What the syncs since found, the first finding: a sync saw its coins spent, or the chain stopped taking it before
+   * one did and its coins are free again. Absent until either.
+   */
+  settled?: "spent" | "expired";
+}
+
+/** The last full and incremental syncs' reports as stored with the wallet's data; one of another format counts as none. */
+interface SavedReports {
+  readonly format: 1;
+  readonly full?: SyncReport;
+  readonly incremental?: SyncReport;
 }
 
 /** How old the last sync may be for a transfer to be prepared from it without syncing again. */
@@ -89,6 +105,8 @@ const SYNC_FRESH_MS = 3 * 60 * 1000;
  */
 export interface SyncReport {
   readonly startedAt: string;
+  /** Its own time from start to end, in ms: its two halves run at once, so the phases' times add up to more. */
+  readonly wallMs: number;
   readonly kind: "first" | "incremental" | "update";
   readonly scanner: string;
   readonly phases: readonly PhaseCost[];
@@ -262,8 +280,10 @@ export interface SocketView {
   readonly dustHeight: number | null;
   /** Whether the files are at a known height that the topic's next message follows: then the wallet sends nothing. */
   readonly inStep: boolean;
-  /** Updates run while the socket was down, after a missed height, and for something a message brought that came due. */
-  readonly updates: number;
+  /** Updates run while the socket was down: the files' tails, about every 10 seconds. */
+  readonly tailReads: number;
+  /** Updates run with the socket up to put the files back in step. A private read made in step counts in neither. */
+  readonly steps: number;
   /** Blocks the wallet waits before reading what the scan found. */
   readonly delayBlocks: number;
   /** The last frames, oldest first. */
@@ -290,6 +310,15 @@ export class Wallet {
   readonly shielded: ShieldedWallet;
   readonly dust: DustWallet | undefined;
   readonly reports: SyncReport[] = [];
+  /**
+   * The last sync of kind `first` (the wallet's first, or the first after its data was deleted), the last of kind
+   * `incremental` (a read of where coins were spent is not one), and the last update: kept apart from the last 60
+   * reports, which an update about every 10 seconds fills in ten minutes. The two syncs' are stored with the wallet's
+   * data.
+   */
+  lastFull: SyncReport | undefined;
+  lastIncremental: SyncReport | undefined;
+  lastUpdate: SyncReport | undefined;
   parameters: Record<string, unknown> | null = null;
   readonly options: SyncOptions;
   readonly network: string;
@@ -358,6 +387,12 @@ export class Wallet {
     await wallet.shielded.load();
     await wallet.dust?.load();
     wallet.transfers = (await platform.storage.get<SentTransfer[]>(`${prefix}/transfers`)) ?? [];
+    // The last syncs' reports, shown before this session's first sync ends: none for a value this build cannot read.
+    const saved = await platform.storage.get<SavedReports>(`${prefix}/reports`).catch(() => undefined);
+    if (saved?.format === 1) {
+      wallet.lastFull = saved.full;
+      wallet.lastIncremental = saved.incremental;
+    }
     return wallet;
   }
 
@@ -458,6 +493,7 @@ export class Wallet {
     const meter = new Meter(this.platform.now);
     const log: string[] = [];
     const startedAt = new Date().toISOString();
+    const started = this.platform.now();
     const reportKind: SyncReport["kind"] = kind === "update" ? "update" : this.synced ? "incremental" : "first";
     let shielded: ModuleUpdate<ShieldedSummary> | undefined;
     let dust: ModuleUpdate<DustSummary> | undefined;
@@ -550,6 +586,7 @@ export class Wallet {
     }
     const report: SyncReport = {
       startedAt,
+      wallMs: this.platform.now() - started,
       kind: reportKind,
       scanner: this.platform.scannerName,
       phases: meter.phases,
@@ -560,15 +597,28 @@ export class Wallet {
       log,
       ...(error === undefined ? {} : { error }),
     };
-    this.#keep(report);
+    await this.#keep(report);
     onPhase?.(meter.phases);
     return report;
   }
 
-  /** Keeps a report, and only the last {@link SYNC_REPORTS_KEPT}: a wallet that syncs at every height makes one every few seconds. */
-  #keep(report: SyncReport): void {
+  /**
+   * Keeps a report, and only the last {@link SYNC_REPORTS_KEPT}: a wallet that syncs at every height makes one every
+   * few seconds. A sync's or an update's (`sync`; not a read of where coins were spent) is kept apart too, as the last
+   * of its kind, and a sync's is saved with the wallet's data: a write that fails is not the sync's failure.
+   */
+  async #keep(report: SyncReport, sync = true): Promise<void> {
     this.reports.push(report);
     if (this.reports.length > SYNC_REPORTS_KEPT) this.reports.splice(0, this.reports.length - SYNC_REPORTS_KEPT);
+    if (!sync) return;
+    if (report.kind === "update") {
+      this.lastUpdate = report;
+      return;
+    }
+    if (report.kind === "first") this.lastFull = report;
+    else this.lastIncremental = report;
+    const saved: SavedReports = { format: 1, ...(this.lastFull === undefined ? {} : { full: this.lastFull }), ...(this.lastIncremental === undefined ? {} : { incremental: this.lastIncremental }) };
+    await this.platform.storage.set(`${this.#prefix}/reports`, saved).catch(() => undefined);
   }
 
   /** Reads, on demand, where the spent coins were spent (the nullifier table). */
@@ -576,14 +626,15 @@ export class Wallet {
     const meter = new Meter(this.platform.now);
     const log: string[] = [];
     const startedAt = new Date().toISOString();
+    const started = this.platform.now();
     let error: string | undefined;
     try {
       await readSpendPlaces(this.#context("mod-shielded", meter, log), this.shielded);
     } catch (e) {
       error = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     }
-    const report: SyncReport = { startedAt, kind: "incremental", scanner: this.platform.scannerName, phases: meter.phases, totals: meter.totals(), requests: meter.requests, log, ...(error === undefined ? {} : { error }) };
-    this.#keep(report);
+    const report: SyncReport = { startedAt, wallMs: this.platform.now() - started, kind: "incremental", scanner: this.platform.scannerName, phases: meter.phases, totals: meter.totals(), requests: meter.requests, log, ...(error === undefined ? {} : { error }) };
+    await this.#keep(report, false);
     return report;
   }
 
@@ -696,7 +747,7 @@ export class Wallet {
     const settings = this.#transferSettings();
     this.prepared = undefined;
     const r = prepared.review;
-    const record: SentTransfer = { hash: prepared.hash, at: new Date().toISOString(), type: r.type, amount: r.amount, to: r.to, fee: r.fee, feeChain: prepared.chainIndex, goodUntil: r.goodUntil, status: "unknown" };
+    const record: SentTransfer = { hash: prepared.hash, at: new Date().toISOString(), type: r.type, amount: r.amount, to: r.to, fee: r.fee, feeChain: prepared.chainIndex, goodUntil: r.goodUntil, status: "unknown", positions: [...prepared.positions], change: r.change };
     let taken = false;
     const mark = (hash: string | undefined) => {
       for (const coin of this.shielded.state.coins) if (prepared.positions.includes(coin.position)) hash === undefined ? delete coin.sentIn : (coin.sentIn = hash);
@@ -731,15 +782,21 @@ export class Wallet {
     return record;
   }
 
-  /** After a sync: a sent transfer whose coins are spent is settled; one the chain can no longer take frees its coins. */
+  /**
+   * After a sync: a sent transfer whose coins are spent is settled; one the chain can no longer take frees its coins.
+   * What was found is written in the record, the first finding only (a chain still marked after its coins were seen
+   * spent expires later), and the records are saved when one changed.
+   */
   async #settleSent(): Promise<void> {
     const now = Date.now();
     let changed = false;
+    let recordsChanged = false;
     for (const record of this.transfers) {
       const coins = this.shielded.state.coins.filter((c) => c.sentIn === record.hash);
       const chains = (this.dust?.state.chains ?? []).filter((c) => c.sentIn === record.hash);
       if (coins.length === 0 && chains.length === 0) continue;
       const expired = now > Date.parse(record.goodUntil);
+      const allSpent = coins.length > 0 && coins.every(isSpent);
       for (const coin of coins) {
         if (isSpent(coin) || expired) {
           delete coin.sentIn;
@@ -748,11 +805,17 @@ export class Wallet {
       }
       if (expired) for (const chain of chains) delete chain.sentIn;
       if (expired) changed = true;
+      const found = allSpent ? "spent" : expired ? "expired" : undefined;
+      if (found !== undefined && record.settled === undefined) {
+        record.settled = found;
+        recordsChanged = true;
+      }
     }
     if (changed) {
       await this.shielded.save();
       await this.dust?.save();
     }
+    if (recordsChanged) await this.platform.storage.set(`${this.#prefix}/transfers`, this.transfers);
   }
 
   /** The wallet as the page shows it; `now` is the time the Dust is valued at. */
@@ -918,14 +981,27 @@ export class Wallet {
     clearKeys(this.keys);
   }
 
-  /** Drops everything this wallet stored for this server. */
-  async forget(): Promise<void> {
+  /**
+   * Drops everything this wallet stored for this server: the files, what was found, the transfers sent (their records
+   * would mark coins of a state no longer held) and the last syncs' reports. With `everywhere`, also what it stored
+   * for every other server it was synced from: every key under `wallet/<wallet identifier>/`. The keys stay, and the
+   * wallet stays open: its next sync is a first sync.
+   */
+  async forget(everywhere = false): Promise<void> {
     this.stopFollowing();
     this.cancelSend();
     this.transfers = [];
     await this.platform.storage.delete(`${this.#prefix}/transfers`);
+    await this.platform.storage.delete(`${this.#prefix}/reports`);
+    this.lastFull = undefined;
+    this.lastIncremental = undefined;
+    this.lastUpdate = undefined;
+    this.#syncedAt = undefined;
+    this.filesAt.shielded = null;
+    this.filesAt.dust = null;
     await this.shielded.drop();
     await this.dust?.drop();
+    if (everywhere) for (const key of await this.platform.storage.keys(`wallet/${this.keys.walletId}/`)) await this.platform.storage.delete(key);
   }
 }
 
@@ -1032,7 +1108,9 @@ class Follow {
   #retry: ReturnType<typeof setTimeout> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
-  #updates = 0;
+  /** Updates run while the socket was down, and those run with it up to put the files back in step. */
+  #tailReads = 0;
+  #steps = 0;
   /**
    * The height of the latest message not applied while the socket is up (one past the next height, or any message while
    * the files are at no known height): the update it starts reads every file as of it (a height the modules have
@@ -1110,7 +1188,8 @@ class Follow {
     if (this.#stopped) return;
     // A sync or an update already waiting or running ends with `afterWork`, which schedules the next one.
     if (this.wallet.busy) return;
-    this.#updates++;
+    if (this.#connected) this.#steps++;
+    else this.#tailReads++;
     const height = this.#connected ? this.#gapHeight : undefined;
     this.#gapHeight = undefined;
     try {
@@ -1125,7 +1204,6 @@ class Follow {
   /** What a message in step brought of the wallet's is read once the delay has passed: an update with no tail read. */
   #readIfDue(height: number): void {
     if (this.#stopped || !this.wallet.due(height)) return;
-    this.#updates++;
     void this.wallet
       .update({ tails: false, height })
       .catch(() => undefined)
@@ -1159,7 +1237,8 @@ class Follow {
       shieldedHeight: this.#at.shielded,
       dustHeight: this.#at.dust,
       inStep: this.inStep,
-      updates: this.#updates,
+      tailReads: this.#tailReads,
+      steps: this.#steps,
       delayBlocks: this.wallet.delayBlocks,
       log: this.#log.map((frame) => ({ ...frame, messages: frame.messages.map((m) => ({ ...m })) })),
       lastFrame: this.#lastFrame,

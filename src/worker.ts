@@ -33,11 +33,19 @@ export type Request =
   | { readonly method: "submit-send" }
   | { readonly method: "cancel-send" }
   | { readonly method: "close" }
-  | { readonly method: "forget" };
+  /**
+   * Drops what the wallet stored for the server in use; with `everywhere`, for every server it was synced from. The
+   * wallet stays open with its keys.
+   */
+  | { readonly method: "forget"; readonly everywhere?: boolean };
 
 export interface State {
   readonly view: WalletView;
   readonly reports: readonly SyncReport[];
+  /** The last full sync, the last incremental sync and the last update, kept apart from `reports`; null for none. */
+  readonly lastFull: SyncReport | null;
+  readonly lastIncremental: SyncReport | null;
+  readonly lastUpdate: SyncReport | null;
   readonly synced: boolean;
   readonly scanner: string;
   readonly scanMeasurements: readonly ScanMeasurement[];
@@ -65,7 +73,7 @@ const post = (reply: Reply): void => (self as unknown as Worker).postMessage(rep
 
 const state = (): State => {
   if (wallet === undefined) throw new Error("no wallet is open");
-  return { view: wallet.view(), reports: wallet.reports, synced: wallet.synced, scanner: wallet.platform.scannerName, scanMeasurements: wallet.scanMeasurements };
+  return { view: wallet.view(), reports: wallet.reports, lastFull: wallet.lastFull ?? null, lastIncremental: wallet.lastIncremental ?? null, lastUpdate: wallet.lastUpdate ?? null, synced: wallet.synced, scanner: wallet.platform.scannerName, scanMeasurements: wallet.scanMeasurements };
 };
 
 async function handle(request: Request): Promise<State | undefined> {
@@ -130,7 +138,7 @@ async function handle(request: Request): Promise<State | undefined> {
       wallet!.cancelSend();
       return state();
     case "forget":
-      await wallet!.forget();
+      await wallet!.forget(request.everywhere === true);
       return state();
     case "close":
       wallet?.close();
