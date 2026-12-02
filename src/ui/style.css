@@ -1062,16 +1062,23 @@ summary:hover {
 .book li {
   border-bottom: var(--border-w) solid var(--border-subtle);
 }
-.book .book-row {
+/* `button.book-row`, so the rule stands against the pill every other button is drawn as. */
+.book button.book-row {
   display: grid;
+  justify-content: stretch;
   gap: 2px;
   width: 100%;
   padding: var(--space-3) 0;
   border: 0;
   border-radius: 0;
   background: none;
+  line-height: var(--leading-body);
   text-align: left;
+  white-space: normal;
   cursor: pointer;
+}
+.book button.book-row:hover:not(:disabled) {
+  background: var(--tint-hover);
 }
 .book .book-name {
   color: var(--text-primary);
