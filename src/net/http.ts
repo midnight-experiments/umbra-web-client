@@ -1,8 +1,14 @@
 /**
- * The wallet's requests to one sync module of an UmbraDB server: the manifest routes, the file routes by byte range
- * with `If-Match`, the masks route and the query route, with the refusals each gives. Every request is counted by the
- * meter. No request carries a key, a position or an index: a route names a module, a height, a name, a table and a
- * block, and a file read names a byte range that depends on the manifests alone.
+ * The wallet's requests to one sync module of an UmbraDB server: the manifest routes, the file routes by byte range,
+ * the masks route and the query route, with the refusals each gives. Every request is counted by the meter. No request
+ * carries a key, a position or an index: a route names a module, a height, a name, a table and a block, and a file
+ * read names a byte range that depends on the bytes the wallet holds and on the manifests alone.
+ *
+ * A file is read by its tail (`docs/private-sync/common/public-files.md`, "Reading a file's tail"): `Range:
+ * bytes=<held>-` with no `If-Match`, `Content-Range` read on every `206`, again from the byte after the last received
+ * until an answer reaches the file's end. `spends`, whose last chunk is rewritten, names the first answer's `ETag` in
+ * `If-Match` on the further ranges of one read; `generation-paths`, changed in place, is read with the manifest's
+ * `etag` in `If-Match` (`fileRange`).
  */
 
 import { IPIR_SP_1, type Manifest, parseManifest, type SyncModule } from "../lib/umbradb.js";
@@ -11,11 +17,27 @@ import type { Meter } from "./meter.js";
 /** The most bytes a file route of a sync module answers at once (`FILE_READ_BYTES`). */
 export const FILE_READ_BYTES = 8 * 1024 * 1024;
 
-/** A file read answered `412`: the file moved on since the manifest whose `etag` the read named. */
+/** A file read answered `412`: the file moved on since the `ETag` the read named in `If-Match`. */
 export class MovedOn extends Error {
   override readonly name = "MovedOn";
   constructor(readonly file: string) {
-    super(`${file} moved on since the manifest read`);
+    super(`${file} moved on since the etag the read named`);
+  }
+}
+
+/**
+ * A file shorter than the bytes the wallet holds: a `416` whose `Content-Range` gives a size below the byte asked, or
+ * an answer that ends the file there. The file is not the one the wallet holds (another chain, a new ledger era, a
+ * server behind another): nothing is appended, and the wallet reads the manifest.
+ */
+export class FileShrank extends Error {
+  override readonly name = "FileShrank";
+  constructor(
+    readonly file: string,
+    readonly held: number,
+    readonly size: number,
+  ) {
+    super(`file/${file} holds ${size} bytes, fewer than the ${held} the wallet holds`);
   }
 }
 
@@ -44,6 +66,64 @@ export class ServerError extends Error {
   ) {
     super(`${status} ${code}: ${message}`);
   }
+}
+
+/** What a tail read brought. */
+export interface Tail {
+  /** The byte of the file the read began at. */
+  readonly from: number;
+  /** The bytes from `from` to the file's end (or to `to` for a closed read); none when there was nothing new. */
+  readonly bytes: Uint8Array;
+  /** The file's size, from the last answer's `Content-Range`, or the length of a `200`. */
+  readonly size: number;
+  /** The last answer's `ETag`, without its quotes; undefined when it gave none, or a weak one. */
+  readonly etag: string | undefined;
+  /** Whether the last answer reached the file's end: then `etag` is the `ETag` of the file as the wallet's copy ends. */
+  readonly reachedEnd: boolean;
+  /** The requests it took. */
+  readonly answers: number;
+}
+
+export interface TailOptions {
+  /** The file's entry size: the bytes a read brings, all its answers together, are whole entries or none is kept. */
+  readonly align?: number;
+  /** A closed read: the bytes up to `to` (excluded) and no further, for a file brought to a manifest's counts. */
+  readonly to?: number;
+  /** `spends`: each range after the first names the first answer's `ETag` in `If-Match`; a `412` throws {@link MovedOn}. */
+  readonly pinAfterFirst?: boolean;
+}
+
+/** An entity tag as a header gives it: the opaque tag of a strong one, undefined for a weak one or none. */
+export function strongTag(header: string | null): string | undefined {
+  const match = header === null ? null : /^\s*"([^"]*)"\s*$/.exec(header);
+  return match === null ? undefined : match[1];
+}
+
+/** `bytes <first>-<last>/<size>` of a `206`, or undefined for any other form. */
+export function partialRange(header: string | null): { first: number; last: number; size: number } | undefined {
+  const match = header === null ? null : /^\s*bytes\s+(\d+)-(\d+)\/(\d+)\s*$/.exec(header);
+  if (match === null) return undefined;
+  const [first, last, size] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (![first, last, size].every(Number.isSafeInteger) || last < first || last >= size) return undefined;
+  return { first, last, size };
+}
+
+/** The size a `416`'s `Content-Range` gives (`bytes`, a star, a slash and the size), or undefined for any other form. */
+export function unsatisfiedSize(header: string | null): number | undefined {
+  const match = header === null ? null : /^\s*bytes\s+\*\/(\d+)\s*$/.exec(header);
+  const size = match === null ? Number.NaN : Number(match[1]);
+  return Number.isSafeInteger(size) ? size : undefined;
+}
+
+function concat(parts: readonly Uint8Array[]): Uint8Array {
+  if (parts.length === 1) return parts[0]!;
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
 }
 
 async function failure(response: Response, what: string): Promise<Error> {
@@ -184,18 +264,108 @@ export class ModuleClient {
       parts.push(bytes);
       if (bytes.byteLength < FILE_READ_BYTES) break;
     }
-    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-    let at = 0;
-    for (const p of parts) {
-      out.set(p, at);
-      at += p.length;
-    }
-    return out;
+    return concat(parts);
   }
 
   /** A whole file whose entries vary in size (the date map), as the manifest whose `etag` is given describes it. */
   fileWhole(name: string, etag: string): Promise<Uint8Array> {
     return this.#bytes("GET", `${this.module}/file/${name}`, { headers: { "if-match": `"${etag}"` } }, [200], `file/${name}`);
+  }
+
+  /**
+   * The tail of `file/<name>` from byte `from`: `Range: bytes=<from>-` (or `bytes=<from>-<to − 1>` for a closed read),
+   * no `If-Match`, again from the byte after the last received until an answer reaches the file's end (or `to`).
+   *
+   * - `206`: `Content-Range` gives what the answer holds and the file's size; an answer that does not begin where it
+   *   was asked, or whose length is not its range's, is refused.
+   * - `200` (a server or a cache that ignored the range): the whole file, of which the bytes from the byte asked on
+   *   are taken.
+   * - `416`, whose `Content-Range` gives the file's size after `bytes *` and a slash: a size equal to the byte asked is nothing new; a smaller one throws
+   *   {@link FileShrank}.
+   * - With `pinAfterFirst` (`spends`), each further range names the first answer's `ETag` in `If-Match`, and a `412`
+   *   throws {@link MovedOn}: a block landed between two answers and rewrote the chunk still filling.
+   *
+   * The bytes of all answers together must be whole entries of `align` bytes; otherwise nothing is returned.
+   */
+  async tail(name: string, from: number, options: TailOptions = {}): Promise<Tail> {
+    const align = options.align ?? 1;
+    const to = options.to;
+    const path = `${this.module}/file/${name}`;
+    const what = `file/${name}`;
+    const parts: Uint8Array[] = [];
+    let at = from;
+    let first: string | undefined;
+    let etag: string | undefined;
+    let size = from;
+    let reachedEnd = false;
+    let answers = 0;
+    while (to === undefined || at < to) {
+      const headers: Record<string, string> = { range: to === undefined ? `bytes=${at}-` : `bytes=${at}-${to - 1}` };
+      if (options.pinAfterFirst === true && answers > 0) {
+        if (first === undefined) throw new ServerError(206, "no-etag", `${what}: the first answer gave no ETag to name in If-Match`);
+        headers["if-match"] = `"${first}"`;
+      }
+      const { response, started } = await this.#send("GET", path, { headers });
+      answers++;
+      const tag = strongTag(response.headers.get("etag"));
+      if (response.status === 416) {
+        await response.arrayBuffer();
+        this.#count("GET", path, 416, 0, 0, started);
+        const s = unsatisfiedSize(response.headers.get("content-range"));
+        if (s === undefined) throw new ServerError(416, "no-content-range", `${what}: a 416 to bytes ${at} on with no Content-Range: bytes */<size>`);
+        if (s < at) throw new FileShrank(name, at, s);
+        if (s > at) throw new ServerError(416, "wrong-range", `${what}: bytes ${at} on refused, though the file holds ${s} bytes`);
+        // Nothing at or after the byte asked: the file ends there.
+        if (to !== undefined) throw new ServerError(416, "short-file", `${what} holds ${s} bytes, fewer than the ${to} the manifest names`);
+        size = s;
+        etag = tag;
+        reachedEnd = true;
+        break;
+      }
+      if (response.status === 412) {
+        await response.arrayBuffer();
+        this.#count("GET", path, 412, 0, 0, started);
+        throw new MovedOn(what);
+      }
+      if (response.status !== 206 && response.status !== 200) {
+        const error = await failure(response, what);
+        this.#count("GET", path, response.status, 0, 0, started);
+        throw error;
+      }
+      const body = new Uint8Array(await response.arrayBuffer());
+      this.#count("GET", path, response.status, 0, body.byteLength, started);
+      first ??= tag;
+      etag = tag;
+      if (response.status === 200) {
+        // The whole file, whatever was asked: the bytes from `at` on (to `to` for a closed read).
+        size = body.length;
+        if (size < at) throw new FileShrank(name, at, size);
+        const end = to === undefined ? size : to;
+        if (end > size) throw new ServerError(200, "short-file", `${what} holds ${size} bytes, fewer than the ${end} the manifest names`);
+        parts.push(body.subarray(at, end));
+        at = end;
+        reachedEnd = end === size;
+        break;
+      }
+      const range = partialRange(response.headers.get("content-range"));
+      if (range === undefined || range.first !== at || range.last - range.first + 1 !== body.length) {
+        throw new ServerError(206, "wrong-range", `${what}: asked bytes ${at} on, got ${body.length} bytes as ${response.headers.get("content-range") ?? "no Content-Range"}`);
+      }
+      if (to !== undefined && range.last >= to) throw new ServerError(206, "wrong-range", `${what}: asked bytes ${at} to ${to - 1}, got up to ${range.last}`);
+      parts.push(body);
+      size = range.size;
+      at = range.last + 1;
+      reachedEnd = at === range.size;
+      if (reachedEnd) {
+        if (to !== undefined && at < to) throw new ServerError(206, "short-file", `${what} holds ${range.size} bytes, fewer than the ${to} the manifest names`);
+        break;
+      }
+    }
+    const bytes = concat(parts);
+    if (bytes.length % align !== 0) {
+      throw new ServerError(206, "not-whole-entries", `${what}: ${bytes.length} bytes from byte ${from} are not whole entries of ${align} bytes`);
+    }
+    return { from, bytes, size, etag, reachedEnd, answers };
   }
 
   /** One column block's masks at a height (no `If-Match`: the route has no `ETag`). */
