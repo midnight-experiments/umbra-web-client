@@ -7,12 +7,12 @@ test covers. The figures the tests gave are in [measured.md](measured.md).
 
 | Kind | Command | Needs |
 |---|---|---|
-| The unit tests, 89 in 13 files | `npm test` | Node 24; nothing running |
+| The unit tests, 101 in 14 files | `npm test` | Node 24; nothing running |
 | The types | `npm run typecheck` | Node 24 |
 | A wallet synced in Node against a real server | `scripts/headless-sync.ts` | An UmbraDB server; a test wallet's words |
-| The page in headless Chrome against a real server | `scripts/browser-sync.ts` | The dev server running, Chrome, an UmbraDB server; a test wallet's words; for a transfer's review, a proof server and a node |
+| The page in headless Chrome against a real server | `scripts/browser-sync.ts` | The dev server running, Chrome, an UmbraDB server; a test wallet's words; for a transfer proved in the page, a node and the proving material's source |
 | A wallet's reading against a reference wallet's | `scripts/compare-reference.ts` | A reading written by `headless-sync.ts --out` and a reference reading of the same wallet |
-| A transfer prepared and checked, submitted only with `--submit` | `scripts/send.ts` | An UmbraDB server, a proof server, a node; a test wallet's words |
+| A transfer prepared and checked in Node, submitted only with `--submit` | `scripts/send.ts` | An UmbraDB server, a proof server (Node has no prover of its own), a node; a test wallet's words |
 | The IPIR+SP client's round trip, in Node and Chrome | `scripts/test.sh` | The Rust repository beside this one, for its test server |
 
 ## The unit tests
@@ -36,6 +36,7 @@ socket, with the routes as of a height, whose files grow with UmbraDB's fixture 
 | `public.test.ts` | 4 | An address's default in Config: the public one, the given one, or the page's forwarded path |
 | `send.test.ts` | 3 | A path's root from collapsed updates alone; the SCALE compact integers; the choice of coins |
 | `send-steps.test.ts` | 16 | A node that does not answer in its time; the four codes of a state the chain has moved past; what is said of a transfer that failed, was cancelled or was submitted; an amount as typed; the address book |
+| `prover.test.ts` | 12 | The proving material: the ledger's 12 files; a download checked, kept with its source and resumed; a file missing, cut short, too long or of another hash names itself and keeps nothing; a file read by a prover is checked again and deleted when it no longer matches. The prover's worker, against a stand-in: started at the first proof, one proof at a time, given the material it asks for, ended by a stop or an error, started anew for another pool size. The estimate from the last proof of each circuit |
 
 ## Against a real server
 
@@ -59,7 +60,8 @@ node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --measure --
 # a transfer prepared and checked, not submitted (add --submit to send it); --amount is in base units
 node --env-file=<secrets file> --import tsx scripts/send.ts --to <shielded address> --token <64 hex> --amount 1 \
      --prover http://127.0.0.1:10573 --node ws://<node>:9944
-# the same through the page's Send sheet, up to the review (Send now is never pressed)
+# the page's Send sheet up to its review (Send now is never pressed), then the same transfer built, proved in the
+# page and checked through the page's hook: the node's verdict is asked and nothing is submitted
 node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --screenshot results/page.png \
      --send-to <shielded address> --send-token <64 hex> --send-amount 1
 # a fee played on the Dust line, as after a transfer (nothing is sent); the fee in specks
@@ -85,27 +87,47 @@ scripts/test.sh                                                        # builds 
 
 ## Checked by hand in a browser
 
-2026-12-02, headless Chrome and the page's hook, test wallet A on Preprod.
+2026-12-02, headless Chrome and the page's hook, test wallet A on Preprod, the page on `http://localhost:10572`
+syncing from the public Preprod server. Scripts written for the checks, not kept in the repository, drove the page.
 
-- **Send now, against a stand-in node.** A script written for the check, not kept in the repository, forwarded reads
-  to the Preprod node and answered the verdict and the submission itself, so nothing reached the chain. A verdict of
-  `Custom 241` once and then accepted: one note, a new sync, a second build, the sheet held open through Escape, a
-  click beside it and a change of screen, Logout disabled, then the outcome and where the record is kept. A submission
-  never answered: "no answer" after 20 s. A node that answers nothing: the root's step fails after 20 s and the review
-  cannot be sent. Cancel during the proofs: back to the form with its values, and no verdict asked.
+- **The prover in the page.** The proving material downloaded through the page (12 files, each checked); the two test
+  transactions proved, with 8 threads and with 2, from the dev server and from a production build served by
+  `vite preview`. The Zswap test transfer as proved was given to the ledger package in Node, outside the page: accepted
+  and applied, its hash the one the page showed, and all 65 copies with one byte changed refused. A material source
+  that answers every path with a page of its own: the first file named with its size, nothing kept.
+- **A real transfer proved in the page, not submitted.** Through the page's hook: 1 base unit of pssUSD built, its
+  root checked with the public node, its 4 proofs made in the page, checked, and the node's verdict asked: the node
+  would take it. The same with an external proof server chosen: the same verdict.
+- **Send now, against a stand-in node.** A script forwarded reads to the Preprod node and answered the verdict and
+  the submission itself, so nothing reached the chain. With the page's prover: Review shows at once and makes no
+  request; with no proving material held, its download from the review and Send now disabled until it is held; the
+  proofs counted as they are made; the sheet held open through Escape and a click beside it, its Close button
+  disabled; the outcome and where the record is kept. Cancel during the proofs: the transfer ends cancelled with its
+  steps, the proofs' as cancelled, nothing submitted, and Back to the form keeps what was typed. With a proof server
+  chosen: a verdict of `Custom 241` once and then accepted (one note, a new sync, a second build); a submission never
+  answered ("no answer" after 20 s).
 - **The form.** The line of the opening sync, and its failure's text with a server that cannot be reached (a wallet
-  of a random seed); the address
-  book without the wallet's own address, a second choice replacing the first; "1,0" shown as "1.0".
-- **The public defaults.** With no address given to the dev server, the page on `http://localhost:10572` syncs from
-  the public Preprod server called directly, and its review's checks pass against the public node.
-- **Logout** with nothing running, during a sync, and with a server that never answers.
+  of a random seed); the address book without the wallet's own address, a second choice replacing the first; "1,0"
+  shown as "1.0".
+- **Config.** The prover's choice shows the proving material's source and the threads, or the proof server's
+  address. With no address given to the dev server, the page syncs from the public Preprod server called directly,
+  cross-origin isolated.
+- **Logout** with nothing running, during a sync, and with a server that never answers (checked before the prover
+  was added; not again since).
 
 ## Not covered
 
-- **A transfer submitted from the page** to a real node. `scripts/send.ts --submit` submitted one with the same code.
-- **The whole loop of a transfer** (the builds after an expired root, the rebuild at Send now once the Dust spend's
-  time has passed, Cancel during that rebuild) has no unit test: `test/` has no stand-in proof server or node.
+- **A transfer submitted from the page** to a real node. `scripts/send.ts --submit` submitted one with the same code,
+  proved at a proof server.
+- **The whole loop of a transfer** (the builds after an expired root, Cancel at each step, the submission) has no unit
+  test: `test/` has no stand-in proof server or node. The prover's own WebAssembly runs in no unit test: `test/`
+  drives its manager against a stand-in worker.
 - **The Dust half's put-back after a failed pass**, and its calls made once a sync: `test/` has no stand-in `mod-dust`.
+- **The prover's limits**: a page short of memory (the prover reports an error and is ended; not provoked here), a
+  proof that runs past 15 minutes, a material file that changes in the store between two transfers (covered by a
+  unit test of the store, not in a page).
+- **Logout while a proof runs**, and a page that is not cross-origin isolated (the texts are written; neither was
+  opened in a browser).
 - **On a page**: the incoming banner's texts, a sent transfer's rows in Details, the status's rows while an update
   runs.
 - **Browsers other than Chrome on macOS**, and any phone.
