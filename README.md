@@ -317,7 +317,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `src/net/` | The requests to a module, their refusals, and the meter of bytes, calls and time |
 | `src/scan/` | The scan: a pool of workers over the CPU kernel, and the check a GPU passes before the WebGPU scan is used |
 | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads) |
-| `vendor/umbradb/` | UmbraDB's client-side library (the table layer, the Merkle library, the IPIR+SP client's TypeScript layer) and the vectors, copied unchanged from `ea2d629b` by `scripts/vendor-umbradb.sh` (Apache-2.0) |
+| `vendor/umbradb/` | UmbraDB's client-side library (the table layer, the Merkle library, the IPIR+SP client's TypeScript layer) and the vectors, copied unchanged from `ee3a27cb` by `scripts/vendor-umbradb.sh` (Apache-2.0). The IPIR+SP layer names UmbraDB's own build of its WebAssembly; the wallet gives every load the digest of the one it ships (`IPIR_CLIENT_WASM` in `src/lib/umbradb.ts`) |
 | `public/` | The page's icon: `favicon.svg`, and PNG copies of it for browsers that take no SVG icon |
 | `vendor/universal-client/` | What [`universal-gpu-reinspire-client`](https://github.com/midnight-experiments/universal-gpu-reinspire-client) builds for the Web, copied unchanged by `scripts/import-universal-client.sh`: the IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, and the WebGPU scan; `COMMIT` names the commit |
 | `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |

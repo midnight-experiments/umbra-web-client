@@ -3,7 +3,7 @@ REQUEST
 GET /mod-dust/file/first-coins-changes HTTP/1.1
 Host: umbradb.example
 Range: bytes=16-39
-If-Match: "41b6a4626f16895a61d8f1bcff21950b0f3869c6ec9e1c15b83978ef67c95e73"
+If-Match: "beb1537422c6ff215b81730beb0d5247f0f4c35c605c5be57d3b6b5cd7318dfa"
 
 BODY 0
 RESPONSE
@@ -16,7 +16,7 @@ X-Umbra-View: finalized
 X-Umbra-Height: 7
 X-Umbra-Hash: 0xabababababababababababababababababababababababababababababababab
 accept-ranges: bytes
-etag: "41b6a4626f16895a61d8f1bcff21950b0f3869c6ec9e1c15b83978ef67c95e73"
+etag: "beb1537422c6ff215b81730beb0d5247f0f4c35c605c5be57d3b6b5cd7318dfa"
 content-type: application/octet-stream
 content-range: bytes 16-39/56
 Connection: keep-alive

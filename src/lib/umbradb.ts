@@ -26,3 +26,11 @@ export {
   type IpirTableClient,
   IPIR_CLIENT_WASM_SHA256,
 } from "../../vendor/umbradb/src/private-sync/ipir-sp/client/index.js";
+
+/**
+ * The SHA-256 of the IPIR+SP client's WebAssembly this wallet ships (`vendor/universal-client/ipir-sp-client.wasm`, as
+ * `universal-gpu-reinspire-client` builds it), given to every load in place of the client layer's own digest
+ * ({@link IPIR_CLIENT_WASM_SHA256}, the WebAssembly UmbraDB commits): the two are the same code, in another order of
+ * functions. A load refuses any other bytes; `scripts/import-universal-client.sh` checks a new build against it.
+ */
+export const IPIR_CLIENT_WASM = "1d01ff7e4462e3d6feeef9040d848e7d16a9c58e2195034b83efe416eb102f39";

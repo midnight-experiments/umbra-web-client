@@ -5,7 +5,7 @@ import * as ledger from "@midnightntwrk/ledger-v9";
 import kernelUrl from "../../vendor/universal-client/pss-kernel.wasm?url";
 import ipirUrl from "../../vendor/universal-client/ipir-sp-client.wasm?url";
 import { compileKernel, Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
-import { instantiateIpirClient } from "../lib/umbradb.js";
+import { instantiateIpirClient, IPIR_CLIENT_WASM } from "../lib/umbradb.js";
 import { gpuScan } from "../scan/gpu.js";
 import { scanPool } from "../scan/pool.js";
 import { IndexedDbStorage } from "../storage/indexeddb.js";
@@ -28,8 +28,8 @@ export interface BrowserPlatformOptions {
 export async function browserPlatform(options: BrowserPlatformOptions): Promise<Platform> {
   const module = await compileKernel(await bytesOf(kernelUrl));
   const kernel = new Kernel(module);
-  // The bytes are checked against the digest compiled into the client layer, not one fetched with them.
-  const ipir = await instantiateIpirClient(await bytesOf(ipirUrl));
+  // The bytes are checked against a digest compiled into the wallet's code, not one fetched with them.
+  const ipir = await instantiateIpirClient(await bytesOf(ipirUrl), { sha256: IPIR_CLIENT_WASM });
   let storage: Storage;
   try {
     storage = options.persist ? await IndexedDbStorage.open() : new MemoryStorage();

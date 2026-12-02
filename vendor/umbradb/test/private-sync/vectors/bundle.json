@@ -34,7 +34,8 @@
       "item": 5,
       "words": "Scan inputs and the entries that match",
       "folders": [
-        "commitments-file"
+        "commitments-file",
+        "poseidon"
       ]
     },
     {
@@ -62,11 +63,6 @@
         "ipir-sp",
         "ipir-sp-client"
       ]
-    },
-    {
-      "item": 9,
-      "words": "A known Preprod wallet and its coins",
-      "pending": "No Preprod wallet whose seed may be published is chosen yet, nor funded: a project decision. The sync modules' tests use a generated test chain and a generated Dust world, whose wallets stand in for it."
     }
   ],
   "folders": [
@@ -263,7 +259,7 @@
       ],
       "documents": [
         "docs/private-sync/shielded/commitments-file.md#test-vectors",
-        "docs/private-sync/shielded/scan.md#test-vector"
+        "docs/private-sync/shielded/scan.md#test-vectors"
       ],
       "readers": [
         "test/private-sync/tables/shielded.test.ts",
@@ -288,8 +284,8 @@
         },
         {
           "path": "fixture-chain.json",
-          "bytes": 6597,
-          "sha256": "b917a9cf784ada0112eff491880316825508f0b1a1078e01008e1bce6093d21f"
+          "bytes": 6811,
+          "sha256": "d442a4a204b4e005a7cc3e5ee602d95f708ef64a125420a5faef57514622d825"
         },
         {
           "path": "preprod-0-10000.json",
@@ -298,8 +294,8 @@
         },
         {
           "path": "scan.json",
-          "bytes": 5037,
-          "sha256": "d6354dc758e1d055e7cce1ca2b82f3a84be8ef70ba2cd4c627bc83c69b89f64a"
+          "bytes": 5343,
+          "sha256": "3e596a2e7cd2ef736b830b02976ec76b23886f29c0dbe2df2230558352453826"
         }
       ]
     },
@@ -378,7 +374,7 @@
         {
           "path": "groups.json",
           "bytes": 83788,
-          "sha256": "769ef6535ec24e8ed304801998dae2c75fd37bf69c711cffd52bdf9333a8a07c"
+          "sha256": "1b1d25e17e49761fa6fe5f57efe7bea023b0c1c6dad35b9f5a2ab06ca96c371d"
         },
         {
           "path": "write-vectors.ts",
@@ -436,12 +432,12 @@
         {
           "path": "groups.json",
           "bytes": 188345,
-          "sha256": "82e9decad0ebc4f31445ef4e80cf7f00195ff910c61474c264a6347e6e003da1"
+          "sha256": "a49268a7e8f0f0c37a8fbc7c0d9e9cf638b21a0b1c438404ca0e85b2f2fb10b3"
         },
         {
           "path": "refresh.json",
           "bytes": 534,
-          "sha256": "bb514af48ca9c5f168c8c18cb9df5fe1a3c2908183a04735ce032498151c04fa"
+          "sha256": "72fd79e47ab44a5efeb1a538c567b4aa7801628a2c9fe7548f7b4466a305fe20"
         },
         {
           "path": "write-vectors.ts",
@@ -471,7 +467,7 @@
         {
           "path": "era.json",
           "bytes": 8289,
-          "sha256": "ab6ac6fd1278bcec05b5095cdfbc72cbcc7b0b9cd192a25cade07da8a8d8447d"
+          "sha256": "ba3988b5391ef4a144b2bd0184a9484cc51f802d1b389692b36319e1d9251803"
         }
       ]
     },
@@ -512,8 +508,8 @@
         },
         {
           "path": "file.json",
-          "bytes": 6269,
-          "sha256": "8989464cca009163a56f7898d2568a42f88b75f08aa0795df634d64d0343621b"
+          "bytes": 7174,
+          "sha256": "8ebacadc739a3be0111d2c949993944b068ad7dbea96e0660c9bb3b114e88ac5"
         },
         {
           "path": "ranges.json",
@@ -524,6 +520,31 @@
           "path": "walk.json",
           "bytes": 2414,
           "sha256": "d16d5af8e6ed1d638faec9a4e80acfc7d4b536ddf8df5dbb2aee5d686b232318"
+        }
+      ]
+    },
+    {
+      "folder": "file-etag",
+      "about": "A public file's etag for every file name of both modules: its genesis, era, bytes, content hash, the bytes hashed and the etag, and rows that differ from another in one field",
+      "items": [],
+      "documents": [
+        "docs/private-sync/common/public-files.md#vectors"
+      ],
+      "readers": [
+        "test/private-sync/tables/files/etag.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/tables/files/etag.test.ts"
+        }
+      ],
+      "checked": "Its test, run without the variable, gives the set again from the code and compares it with the committed files; each row's bytes hashed are also written again field by field, apart from the server's function",
+      "files": [
+        {
+          "path": "etags.json",
+          "bytes": 13954,
+          "sha256": "419ac034237eb8d9cb2f1147b591cbbdf2f4073de7c2b9c6324c70d95531ea00"
         }
       ]
     },
@@ -560,22 +581,22 @@
         {
           "path": "changes-range.txt",
           "bytes": 886,
-          "sha256": "d35710f0adc76022712d7c3ed25503f4d8d9509e3b581ce621f8156901c04972"
+          "sha256": "3a30060ca75c12500dccb56cf080d769acb3e54a5da474b250f2230025478d1a"
         },
         {
           "path": "fixture-world.json",
-          "bytes": 8316,
-          "sha256": "facff8225d2cd803da9c4f3d49739e32fa6807493523db30b965abe1892fb165"
+          "bytes": 8495,
+          "sha256": "559805867d1257142f1bb12915df4efcef110fd6f31b5afea25852efebbc6641"
         },
         {
           "path": "map-moved-on.txt",
           "bytes": 900,
-          "sha256": "207a837dfd4ac9da82fc21a9aa48458972486460950de7af5651fdf46315e3b1"
+          "sha256": "ac474a8d9467cf44d34b1c908e7916378dfe3a90744e8ebcb743ee391d6cfc0f"
         },
         {
           "path": "map-range.txt",
           "bytes": 856,
-          "sha256": "16cfaa0d7693d944a29a2bc55a5564e7a59cef19911542d993f46f931beecf8b"
+          "sha256": "a8874f50bb4bdb1c149cbd62075850f178d5bebc97269a672cae7295d0cae134"
         },
         {
           "path": "records.json",
@@ -616,7 +637,7 @@
         {
           "path": "timeline.json",
           "bytes": 39169,
-          "sha256": "ead0500325bc79c3d648314515ba546253de3115610023d5f1191b9bb24a9aa5"
+          "sha256": "6f7714aa39f5344070e385b813bd708c80735827046184dbcd0a9d2768ba6349"
         }
       ]
     },
@@ -923,8 +944,8 @@
       "files": [
         {
           "path": "entries.json",
-          "bytes": 3861,
-          "sha256": "61fd7c75a48ff43f87866162933ba16ee6aba9b587e023fe87b396e2d6074208"
+          "bytes": 3941,
+          "sha256": "ab45c6fc6d5e97d12b320a41fc1dcdc80f0e0e10d6c0dfaa0d62646f67a5ba1a"
         }
       ]
     },
@@ -979,6 +1000,42 @@
       ]
     },
     {
+      "folder": "poseidon",
+      "about": "The Poseidon permutation of the ledger's hash of two elements (its shape, MDS matrix and round constants), hashes of pairs, whole permutations, and the scan's key and pads for a wallet of the scan's vector",
+      "items": [
+        5
+      ],
+      "documents": [
+        "docs/private-sync/shielded/scan.md#test-vectors"
+      ],
+      "readers": [
+        "test/private-sync/poseidon-vector.test.ts"
+      ],
+      "writers": [
+        {
+          "kind": "recorded",
+          "by": "parameters.json from midnight-circuits 7.3.0 (src/hash/poseidon/constants/blstrs.rs), the version the vendored ledger pins, named in the file's source field"
+        },
+        {
+          "kind": "write-mode",
+          "by": "UMBRADB_WRITE_VECTORS=1 npx vitest run test/private-sync/poseidon-vector.test.ts (hashes.json)"
+        }
+      ],
+      "checked": "Its test builds a plain permutation from parameters.json alone; it and the vendored package's hash both give every output of hashes.json, which written again gives the same bytes",
+      "files": [
+        {
+          "path": "hashes.json",
+          "bytes": 4639,
+          "sha256": "659471b8ea0df35889abcf5f151ef13e7793d8f1fe65dd5fbd0a045e8add02bf"
+        },
+        {
+          "path": "parameters.json",
+          "bytes": 18077,
+          "sha256": "778ac29b062965bcb1c83944a7291dbb54dba0471bbc235d0c46e306e799f82f"
+        }
+      ]
+    },
+    {
       "folder": "read-record",
       "about": "Read records of a recorded tape's outputs and of a test chain's, two wallets' decryptions, and a table row with the record cut from it",
       "items": [],
@@ -1004,17 +1061,17 @@
         {
           "path": "decrypt.json",
           "bytes": 30387,
-          "sha256": "a713275f488f04808cfa1c53d13dae5546cbeedbfb5614cfa456a273ba6c7482"
+          "sha256": "19cbf42c7a84e2c43e0d6f40aa00999591d21b1e0e6bf127ca0afc97faff096c"
         },
         {
           "path": "records.json",
           "bytes": 46615,
-          "sha256": "ecb15b1ad0de17a8e8a6147167188a3488ca9dab90efdd2dbcab9e8aa614de3f"
+          "sha256": "299cf0729f2c4ad0f9b4c0dbe4c36c2bfe1cb0bc9ccf2dc016b84caa523a865b"
         },
         {
           "path": "rows.json",
           "bytes": 10232,
-          "sha256": "f48fbc34fdd3402ae1d67bb0ae4f8b940ba5caa41ab38950ab0826e0bab8e07c"
+          "sha256": "e90f5ad1f72479a3ef3b5c1674f07d29a66e14cea3e6bd5bb8a7e59b63d9e68c"
         }
       ]
     },
@@ -1067,7 +1124,7 @@
         {
           "path": "groups.json",
           "bytes": 83592,
-          "sha256": "4b898b4740beaaa79f81299629340848c0f410eea60e426e7171ad3e68cc222c"
+          "sha256": "be7ef7574c81078758a772641d0d72984b218c2ef15015ea0e5efe93992f7bba"
         },
         {
           "path": "write-vectors.ts",

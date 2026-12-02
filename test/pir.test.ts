@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
 import { fromHex, sha256Hex, toHex } from "../src/lib/bytes.js";
-import { instantiateIpirClient } from "../src/lib/umbradb.js";
+import { instantiateIpirClient, IPIR_CLIENT_WASM } from "../src/lib/umbradb.js";
 import { BLOCK_MASKS_BYTES, masksFile, setupIdentifier } from "../src/pir/masks.js";
 import { vectorBytes, vectorJson } from "./helpers.js";
 
@@ -12,6 +12,7 @@ async function seededClient() {
   const bytes = await readFile(new URL("../vendor/universal-client/ipir-sp-client.wasm", import.meta.url));
   const seed: { next: Uint8Array | undefined } = { next: undefined };
   const ipir = await instantiateIpirClient(bytes, {
+    sha256: IPIR_CLIENT_WASM,
     random: (target) => {
       if (seed.next !== undefined && target.length === 32) {
         target.set(seed.next);

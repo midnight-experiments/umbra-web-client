@@ -24,7 +24,8 @@
  *
  * A block's time is whole seconds since 1970-01-01 UTC, rounded down: a block time with a fraction of a second is given
  * without it. It follows from the chain alone, so every server writes the same bytes. The reader imports nothing of
- * Node.js, so a Web wallet can import this file as it is.
+ * Node.js and no package; this file imports only `checks.ts` and `leb128.ts` of its folder, which import nothing, so a
+ * Web wallet copies the three files as they are.
  */
 
 import { checkWhole } from "./checks.js";
@@ -191,5 +192,13 @@ export function dateMapDay(map: DateMap, date: number): number {
   return Math.min(Math.max(day, 0), map.pointers.length - 1);
 }
 
-/** The pointer for `date`: where a wallet of that date starts each file. */
-export const dateMapPointer = (map: DateMap, date: number): DateMapCounters => map.pointers[dateMapDay(map, date)] as DateMapCounters;
+/**
+ * The pointer for `date`, stepped back `stepBackDays` days: where a wallet of that date starts each file. The day is
+ * {@link dateMapDay}'s, less the step back, never below 0. The step back is a whole number from 0 (none by default),
+ * which a wallet draws afresh at each first sync, so the first byte it reads of a file does not give the server its
+ * date; this function draws nothing.
+ */
+export function dateMapPointer(map: DateMap, date: number, stepBackDays = 0): DateMapCounters {
+  checkWhole(stepBackDays, "a step back in days");
+  return map.pointers[Math.max(0, dateMapDay(map, date) - stepBackDays)] as DateMapCounters;
+}

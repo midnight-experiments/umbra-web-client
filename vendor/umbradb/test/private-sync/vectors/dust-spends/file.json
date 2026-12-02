@@ -1,6 +1,7 @@
 {
- "about": "The Dust spend file and its index spends-chunks at each height of a generated chain whose era begins at block 2: two full chunks and one still filling by block 9. Per height: the spends before the block (the date map's first counter), the file's entries, size, etag (SHA-256) and mark (where its full chunks end), the index's bytes, and each chunk's byte range (inclusive, as Range writes it), first entry, count, first height and SHA-256. The spends are the test generator's (test/features/mod-dust-spends/stored-spends.ts, GeneratedDust with this stream and these counts per block). Written by test/features/mod-dust-spends/vectors.test.ts.",
+ "about": "The Dust spend file and its index spends-chunks at each height of a generated chain whose era begins at block 2: two full chunks and one still filling by block 9. Per height: the spends before the block (the date map's first counter), the file's entries, size, content hash (the SHA-256 of its bytes), etag (docs/private-sync/common/public-files.md: of the genesis below, era eraFirstHeight, mod-dust and spends) and mark (where its full chunks end), the index's bytes, and each chunk's byte range (inclusive, as Range writes it), first entry, count, first height and SHA-256. The spends are the test generator's (test/features/mod-dust-spends/stored-spends.ts, GeneratedDust with this stream and these counts per block). Written by test/features/mod-dust-spends/vectors.test.ts.",
  "stream": "spend file vector",
+ "genesis": "0000000000000000000000000000000000000000000000000000000000000000",
  "eraFirstHeight": 2,
  "spendsAt": {
   "2": 3,
@@ -17,7 +18,8 @@
    "spendsBefore": 0,
    "entries": 3,
    "bytes": 67,
-   "etag": "20e48340bb9a34406804c6ff33262be1777b9bf61fd7bae7c8f7ebd2aa200c28",
+   "contentHash": "20e48340bb9a34406804c6ff33262be1777b9bf61fd7bae7c8f7ebd2aa200c28",
+   "etag": "204f0d17c6bcdc2f563b2826e52f42179be4b3d58a93762c7da26cf5d40f3276",
    "mark": 0,
    "index": "0000000000000000",
    "chunks": [
@@ -38,7 +40,8 @@
    "spendsBefore": 3,
    "entries": 5,
    "bytes": 94,
-   "etag": "a118d52b1560c119fe07d8dfbacd4af9c1ec97b603e427a859726d561cf97d2f",
+   "contentHash": "a118d52b1560c119fe07d8dfbacd4af9c1ec97b603e427a859726d561cf97d2f",
+   "etag": "d18c6cede0c324883862bf369c1f8e0e7ad7913921b0711cf72a6ad751e18af7",
    "mark": 0,
    "index": "0000000000000000",
    "chunks": [
@@ -59,7 +62,8 @@
    "spendsBefore": 5,
    "entries": 4098,
    "bytes": 48142,
-   "etag": "9804e40fe0254e9fec3b82da93d2f780f5696a0df66d388aaec6e1ba4c71e5b1",
+   "contentHash": "9804e40fe0254e9fec3b82da93d2f780f5696a0df66d388aaec6e1ba4c71e5b1",
+   "etag": "4483570ad5c3c5bfe5d3d3f8b7f2d408fc43321b9a4efb6d191abe81ddd8bcf7",
    "mark": 48093,
    "index": "0000000000000000ddbb000000000000",
    "chunks": [
@@ -90,7 +94,8 @@
    "spendsBefore": 4098,
    "entries": 4098,
    "bytes": 48142,
-   "etag": "9804e40fe0254e9fec3b82da93d2f780f5696a0df66d388aaec6e1ba4c71e5b1",
+   "contentHash": "9804e40fe0254e9fec3b82da93d2f780f5696a0df66d388aaec6e1ba4c71e5b1",
+   "etag": "4483570ad5c3c5bfe5d3d3f8b7f2d408fc43321b9a4efb6d191abe81ddd8bcf7",
    "mark": 48093,
    "index": "0000000000000000ddbb000000000000",
    "chunks": [
@@ -121,7 +126,8 @@
    "spendsBefore": 4098,
    "entries": 4100,
    "bytes": 48164,
-   "etag": "4f5d4b6967791cef6394d1cd002871144f2de3ea1d4ff131cd42ce88991a00e2",
+   "contentHash": "4f5d4b6967791cef6394d1cd002871144f2de3ea1d4ff131cd42ce88991a00e2",
+   "etag": "e23e8682ea3be9e75ecb4c6ce25a7c6161445a48c99336f2a4df412194a64d25",
    "mark": 48093,
    "index": "0000000000000000ddbb000000000000",
    "chunks": [
@@ -152,7 +158,8 @@
    "spendsBefore": 4100,
    "entries": 8194,
    "bytes": 96470,
-   "etag": "d3c2ef6270327b0d76d4356b111f1b34bfb6b5d9ac6e1dcd12a5f588a0912c39",
+   "contentHash": "d3c2ef6270327b0d76d4356b111f1b34bfb6b5d9ac6e1dcd12a5f588a0912c39",
+   "etag": "450c6cc4fe764978902a718abb56df0df3904f3aa36e30bf4be77407341ac2c0",
    "mark": 96417,
    "index": "0000000000000000ddbb000000000000a178010000000000",
    "chunks": [
@@ -193,7 +200,8 @@
    "spendsBefore": 8194,
    "entries": 8195,
    "bytes": 96485,
-   "etag": "8d7e6839bbdacf47369c491e4cc839e625ed12ed729910aeb0aebe1b6ec762cb",
+   "contentHash": "8d7e6839bbdacf47369c491e4cc839e625ed12ed729910aeb0aebe1b6ec762cb",
+   "etag": "ceab0873769cc2cdf6ed2f1740ef450edf778661c1a53cf6d67174f263302b31",
    "mark": 96417,
    "index": "0000000000000000ddbb000000000000a178010000000000",
    "chunks": [
@@ -234,7 +242,8 @@
    "spendsBefore": 8195,
    "entries": 8202,
    "bytes": 96575,
-   "etag": "858a4c7f7e109190881c4807a42cae8f92a719687fdea2fcbf91e075b52f7d7d",
+   "contentHash": "858a4c7f7e109190881c4807a42cae8f92a719687fdea2fcbf91e075b52f7d7d",
+   "etag": "e45d83fd776d0a0d80f6856559faa27fbb7d98eb9833731f129273134d024a49",
    "mark": 96417,
    "index": "0000000000000000ddbb000000000000a178010000000000",
    "chunks": [
