@@ -1,0 +1,30 @@
+umbra-web-client
+Copyright (c) 2026 The umbra-web-client contributors
+
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+This repository holds work of others:
+
+- vendor/umbradb/: UmbraDB's client-side library (src/) and the test vectors of its private sync (test/), copied
+  unchanged from UmbraDB, https://github.com/midnightntwrk/umbradb, by scripts/vendor-umbradb.sh;
+  vendor/umbradb/COMMIT names the commit they were copied from. Licensed under the Apache License, Version 2.0; the
+  licence text is vendor/umbradb/LICENSE.
+- vendor/universal-client/: what https://github.com/midnight-experiments/universal-gpu-reinspire-client builds for
+  the Web (the IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, the WebGPU scan), copied
+  unchanged by scripts/import-universal-client.sh; vendor/universal-client/COMMIT names the commit. Licensed under the
+  Apache License, Version 2.0. That repository's ORIGIN.md and NOTICE say where each part comes from (UmbraDB and its
+  earlier proof of concept); scan/webgpu/poseidon-constants.json holds constants of midnight-circuits 7.3.0, licensed
+  under the Apache License, Version 2.0.
+- vendor/midnight-design-system/: the Midnight design system's tokens, stylesheet and readme, copied unchanged from an
+  export of the design system; vendor/midnight-design-system/readme.md names the export. src/ui/style.css writes the
+  looks of its components from their values, and index.html and public/ hold its logo mark. The export states no
+  licence.
+
+The page loads work of others that this repository does not hold. npm installs each, under the licence its own
+package names:
+
+- @midnightntwrk/ledger-v9, the Midnight ledger built for WebAssembly. Its package names no licence; the ledger's
+  source, https://github.com/midnightntwrk/midnight-ledger, is licensed under the Apache License, Version 2.0.
+- @midnightntwrk/wallet-sdk-hd, the wallet SDK's key derivation, licensed under the Apache License, Version 2.0.
+- @polkadot-api/substrate-bindings, @scure/base, @scure/bip39 and zod, licensed under the MIT License.
+- @fontsource/outfit: the Outfit typeface, licensed under the SIL Open Font License, Version 1.1.
