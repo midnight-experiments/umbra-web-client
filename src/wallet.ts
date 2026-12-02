@@ -913,6 +913,11 @@ class Follow {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
   #updates = 0;
+  /**
+   * The height of the message that showed a missed height: the update it starts reads every file as of it (a height the
+   * modules have published), with no request for the server's height, which can be a committed one not published yet.
+   */
+  #gapHeight: number | undefined;
   /** Messages that arrived during a sync or an update, each with its line in the log. */
   #waiting: { readonly message: TopicMessage; readonly record: SocketMessageView }[] = [];
 
@@ -984,8 +989,10 @@ class Follow {
     // A sync or an update already waiting or running ends with `afterWork`, which schedules the next one.
     if (this.wallet.busy) return;
     this.#updates++;
+    const height = this.#connected ? this.#gapHeight : undefined;
+    this.#gapHeight = undefined;
     try {
-      await this.wallet.update();
+      await this.wallet.update(height === undefined ? {} : { height });
     } catch {
       // The report holds the error; the next tick tries again.
     } finally {
@@ -1114,7 +1121,9 @@ class Follow {
       this.#connected = true;
       this.#setState("connected");
       this.#record({ at, type, bytes: raw.length, height: null, messages: [] }, raw);
-      // A socket that connected again missed the heights published meanwhile: an update puts the files back in step.
+      // A socket that connected again missed the heights published meanwhile: an update puts the files back in step,
+      // as of the server's height.
+      this.#gapHeight = undefined;
       if (this.#subscribed) {
         this.#gaps++;
         this.#at.shielded = null;
@@ -1162,9 +1171,10 @@ class Follow {
     if (held === null) return "out of step";
     if (height <= held) return "already held";
     if (height > held + 1) {
-      // A missed height: the files are out of step until an update puts them back.
+      // A missed height: the files are out of step until an update puts them back, as of this message's height.
       this.#gaps++;
       this.#at[module] = null;
+      this.#gapHeight = Math.max(this.#gapHeight ?? 0, height);
       return "gap";
     }
     return undefined;

@@ -233,8 +233,9 @@ describe("one update path: what the scan finds is read after the delay, whatever
       quiet.module.height = 11;
       socket.deliver(frame(11));
       await until(() => quiet.wallet.filesAt.shielded === 11);
-      // Nothing found: the server's height and every file as of it; no manifest, no masks, no call. In step at 11.
-      expect(quiet.kinds(0).sort()).toEqual(["mod-shielded/11/file/commitments 206", "mod-shielded/11/file/nullifiers 206", "mod-shielded/file/commitments 416"]);
+      // Nothing found: every file as of the message's height, with no request for the server's height; no manifest, no
+      // masks, no call. In step at 11.
+      expect(quiet.kinds(0).sort()).toEqual(["mod-shielded/11/file/commitments 206", "mod-shielded/11/file/nullifiers 206"]);
     } finally {
       quiet.wallet.close();
     }
@@ -248,6 +249,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
       await until(() => found.wallet.filesAt.shielded === 13);
       expect(isRead(found.kinds(0))).toBe(true);
       expect(found.kinds(0)).toContain("mod-shielded/13/manifest 200");
+      expect(found.kinds(0).filter((l) => l.startsWith("mod-shielded/file/"))).toEqual([]);
       expect(found.candidates()).toEqual([19]);
       found.noLatestManifest();
     } finally {
