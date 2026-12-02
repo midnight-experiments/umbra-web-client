@@ -202,6 +202,12 @@ export interface WalletView {
   } | null;
   /** The WebSocket to the topics and what it brought: null until one is opened; kept, as stopped, after a stop. */
   readonly socket: SocketView | null;
+  /**
+   * Blocks left before an update reads privately what the scan found: the wallet's delay counted from the height the
+   * oldest of it was found at, against the last height the wallet saw; 0 when it is due. Null when nothing found waits
+   * for its delay (nothing is incoming, or what is was read once by a call and not settled).
+   */
+  readonly readIn: number | null;
 }
 
 /** What became of a topic's message. */
@@ -395,6 +401,13 @@ export class Wallet {
    */
   update(options: { readonly tails?: boolean; readonly height?: number } = {}, onPhase?: (phases: readonly PhaseCost[]) => void): Promise<SyncReport> {
     return this.#exclusive(() => this.#run("update", { tails: options.tails ?? true, ...(options.height === undefined ? {} : { height: options.height }) }, onPhase));
+  }
+
+  /** Blocks left before the private read of what was found (`WalletView.readIn`). */
+  get readIn(): number | null {
+    const found = [this.shielded.state.foundAt, this.dust?.state.foundAt].filter((height): height is number => height !== undefined);
+    if (found.length === 0) return null;
+    return this.height === undefined ? 0 : Math.max(0, Math.min(...found) + this.delayBlocks - this.height);
   }
 
   /** Whether something a module found is due to be read at `height`, after the wallet's delay. */
@@ -783,6 +796,7 @@ export class Wallet {
       padding: this.options.padding,
       following: this.#follow?.status() ?? null,
       socket: this.#follow?.socket() ?? this.#stoppedSocket ?? null,
+      readIn: this.readIn,
     };
   }
 

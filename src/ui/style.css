@@ -177,9 +177,14 @@ h1 {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* One bar of the screens and, while a wallet is open, of the two sheets: three entries, or five. */
 nav {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+.tab[hidden] {
+  display: none;
 }
 .tab {
   all: unset;
@@ -397,9 +402,49 @@ textarea.secret {
   font-size: var(--text-caption);
 }
 textarea.secret {
-  -webkit-text-security: disc;
   resize: vertical;
   min-height: 104px;
+}
+/* The words show as dots until the eye is pressed. */
+textarea.secret:not(.shown) {
+  -webkit-text-security: disc;
+}
+.secret-box {
+  position: relative;
+}
+.secret-box textarea.secret {
+  display: block;
+  width: 100%;
+  padding-right: 48px;
+}
+/* Over the buttons' own rule (`button.small:not(.tab)`), whose padding would leave the icon no room. */
+.secret-box button.small.eye {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+
+/* ── the first sync: a bar of its phases ended ───────────────────────────────────────────────────────────────── */
+.progress {
+  height: 6px;
+  margin: var(--space-4) 0 var(--space-3);
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+.progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-primary);
+}
+.one-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 input.inline {
   width: 76px;
@@ -846,23 +891,8 @@ summary:hover {
   font-weight: var(--weight-medium);
 }
 
-/* ── the bar at the foot: receive and send ───────────────────────────────────────────────────────────────────── */
-#bar {
-  flex: none;
-  display: flex;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
-  border-top: var(--border-w) solid var(--border-subtle);
-  transition: border-color var(--dur-slow) var(--ease-out);
-}
-#bar[hidden],
 #sheet[hidden] {
   display: none;
-}
-#bar button {
-  flex: 1 1 0;
-  padding-top: 15px;
-  padding-bottom: 15px;
 }
 
 /* ── a sheet over the screen: the system's overlay surface, rising from the foot ─────────────────────────────── */
