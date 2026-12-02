@@ -1125,7 +1125,7 @@ main:has(> .welcome-foot) {
   line-height: 1;
   color: var(--text-secondary);
   white-space: nowrap;
-  cursor: default;
+  cursor: pointer;
   outline: none;
   border-radius: var(--radius-pill);
 }
@@ -1169,17 +1169,20 @@ main:has(> .welcome-foot) {
   overflow: hidden;
   clip-path: inset(50%);
 }
-/* Placed against the header's row, so it keeps to the frame at any width; it leaves a moment after the pointer does,
-   which lets the pointer cross from the height to the buttons. */
+/* The status's list: placed against the header's row, so it keeps to the frame at any width; as tall as its rows up
+   to the window's height less the header's, and scrolling beyond. It opens on a click (`.open`, set by the page). */
 .sync-pop {
   position: absolute;
   top: 100%;
   right: 0;
   z-index: 5;
-  width: min(300px, 100%);
+  width: min(340px, 100%);
+  max-height: calc(100vh - 220px);
+  overflow: auto;
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
   padding: var(--space-4);
+  cursor: auto;
   font-size: var(--text-small);
   font-weight: var(--weight-regular);
   line-height: 1.4;
@@ -1195,15 +1198,57 @@ main:has(> .welcome-foot) {
     opacity var(--dur-fast) ease,
     visibility 0s linear 0.3s;
 }
-.sync-status:hover .sync-pop,
-.sync-status:focus-within .sync-pop,
-.sync-status:focus .sync-pop {
+.sync-status.open .sync-pop {
   visibility: visible;
   opacity: 1;
   transition-delay: 0s;
 }
 .sync-pop .actions {
-  margin-top: var(--space-1);
+  margin-top: 0;
+}
+.sync-pop .actions p {
+  margin: -2px 0 var(--space-1);
+}
+/* A name at the left and its value at the right; a value with no room beside its name goes under it. */
+.status-rows {
+  display: grid;
+  margin: 0;
+}
+.status-rows > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px var(--space-3);
+  padding: 7px 0;
+}
+.status-rows > div + div {
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+.status-rows dt {
+  color: var(--text-muted);
+}
+.status-rows dd {
+  margin: 0;
+  margin-left: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── a section of Details: its header alone until it is opened ───────────────────────────────────────────────── */
+.section h2 {
+  margin: 0;
+}
+.section h2 .row-button {
+  align-items: center;
+}
+.section-under {
+  font-size: var(--text-small);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.section-body {
+  margin-top: var(--space-4);
 }
 
 /* ── a token's coins: one line each, the amount and its state; a spent coin's amount is struck through ───────── */

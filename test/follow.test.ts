@@ -7,7 +7,7 @@ import { nodePlatform } from "../src/platform/node.js";
 import type { Platform, SocketLike } from "../src/platform/types.js";
 import { MemoryStorage } from "../src/storage/storage.js";
 import { isSpent } from "../src/sync/shielded.js";
-import { readFrame, Wallet } from "../src/wallet.js";
+import { readFrame, type SentTransfer, type SyncReport, Wallet } from "../src/wallet.js";
 import { vectorJson } from "./helpers.js";
 import { drawn, shieldedManifest, StandInModule } from "./stand-in.js";
 
@@ -119,7 +119,7 @@ async function setup(height: number, at: number, delayBlocks: number, options: {
   /** No request of an update or a sync goes to the latest manifest's route. */
   const noLatestManifest = () => expect(module.requests.filter((r) => r.path === "mod-shielded/manifest")).toEqual([]);
   const candidates = () => wallet.shielded.state.candidates.map((c) => c.position);
-  return { module, wallet, sockets, follow, kinds, candidates, noLatestManifest, storage };
+  return { module, wallet, sockets, follow, kinds, candidates, noLatestManifest, storage, platform };
 }
 
 /** A `height` frame of `mod-shielded.generations` with the entries given, as hex. */
@@ -305,6 +305,10 @@ describe("one update path: what the scan finds is read after the delay, whatever
       refusing = false;
       clearInterval(refuse);
       expect(sockets.length).toBeGreaterThan(5);
+      // Counted apart: the updates run while the socket is down, and none yet to get in step.
+      const down = wallet.view().socket!;
+      expect(down.tailReads).toBeGreaterThanOrEqual(3);
+      expect(down.steps).toBe(0);
       expect(kinds(cut).every((l) => l.includes("/file/"))).toBe(true);
       // Back: a socket that connected again is a missed height: tails, the manifest, in step; nothing more after.
       const opened = sockets.length;
@@ -317,6 +321,8 @@ describe("one update path: what the scan finds is read after the delay, whatever
       await until(() => wallet.filesAt.shielded === 11);
       // The files as of the server's height, nothing else: they are then in step at 11.
       expect(kinds(back).every((l) => l.includes("/file/"))).toBe(true);
+      // One update with the socket up, to get in step.
+      expect(wallet.view().socket!.steps).toBe(1);
       const settled = module.requests.length;
       socket.deliver(frame(11));
       await sleep(250);
@@ -517,6 +523,78 @@ describe("one update path: what the scan finds is read after the delay, whatever
       expect(candidates()).toEqual([19]);
       expect(wallet.filesAt.shielded).toBe(12);
       expect(((await stored())["shielded/commitments"] as Uint8Array).length).toBe(files.commitments(12).length);
+    } finally {
+      wallet.close();
+    }
+  });
+  it("keeps the last full sync, incremental sync and update apart from the last 60 reports, and saves the two syncs'", async () => {
+    const { module, wallet, storage, platform } = await setup(9, 9, 0);
+    const options = { expectedGenesis: GENESIS, dust: false, heightAheadMs: 10 };
+    const reportsKey = async () => (await storage.keys("wallet/")).find((key) => key.endsWith("/reports"));
+    try {
+      // A wallet that holds a synced state: its sync is incremental.
+      const incremental = await wallet.sync();
+      expect(incremental.kind).toBe("incremental");
+      expect(wallet.lastIncremental).toBe(incremental);
+      expect(wallet.lastFull).toBeUndefined();
+      expect(incremental.wallMs).toBeGreaterThan(0);
+      // What is synced deleted, the key kept: the next sync is a first sync, which reads the commitments file whole.
+      await wallet.forget();
+      expect([wallet.lastFull, wallet.lastIncremental, wallet.lastUpdate]).toEqual([undefined, undefined, undefined]);
+      expect(await storage.keys("wallet/")).toEqual([]);
+      const cut = module.requests.length;
+      const full = await wallet.sync();
+      expect(full.error).toBeUndefined();
+      expect(full.kind).toBe("first");
+      expect(module.requests.slice(cut).some((r) => r.path === "mod-shielded/9/file/commitments" && r.range === "bytes=0-")).toBe(true);
+      expect(wallet.lastFull).toBe(full);
+      expect(wallet.lastIncremental).toBeUndefined();
+      // 62 updates fill the list of 60: the full sync is no longer in it, and is still the last full sync.
+      let update: SyncReport | undefined;
+      for (let i = 0; i < 62; i++) update = await wallet.update();
+      expect(wallet.reports.length).toBe(60);
+      expect(wallet.reports.includes(full)).toBe(false);
+      expect(wallet.lastFull).toBe(full);
+      expect(wallet.lastUpdate).toBe(update);
+      // The wallet opened again from what is stored: the last full sync shows before any sync; an update's does not.
+      const again = await Wallet.withKeys(platform, "http://stand-in", wallet.keys, options);
+      expect(again.lastFull).toEqual(full);
+      expect(again.lastIncremental).toBeUndefined();
+      expect(again.lastUpdate).toBeUndefined();
+      // A value of another format counts as none.
+      const key = (await reportsKey())!;
+      await storage.set(key, { format: 2, full });
+      expect((await Wallet.withKeys(platform, "http://stand-in", wallet.keys, options)).lastFull).toBeUndefined();
+      // Everything synced, from every server it was synced from: no key of the wallet is left.
+      await storage.set(`wallet/${wallet.keys.walletId}/another-server/shielded/state`, { genesis: GENESIS });
+      await wallet.forget(true);
+      expect(await storage.keys(`wallet/${wallet.keys.walletId}/`)).toEqual([]);
+    } finally {
+      wallet.close();
+    }
+  });
+
+  it("writes in a sent transfer's record what the syncs since found: its coins spent, or the chain no longer taking it", async () => {
+    const { wallet, storage } = await setup(9, 9, 0);
+    try {
+      const coin = (position: number, sentIn: string, spentEntries: number[]) =>
+        ({ position, commitment: "00".repeat(32), type: "00".repeat(32), nonce: "00".repeat(32), value: 5n, nullifier: toHex(drawn(position + 40, 32)), foundAt: 7, spentEntries, sentIn }) as unknown as (typeof wallet.shielded.state.coins)[number];
+      const record = (hash: string, goodUntil: string): SentTransfer => ({ hash, at: "2026-12-01T00:00:00.000Z", type: "00".repeat(32), amount: "1", to: "mn_shield-addr_test1", fee: "1", goodUntil, status: "finalized", positions: [1], change: null });
+      const later = new Date(Date.now() + 3_600_000).toISOString();
+      const past = new Date(Date.now() - 3_600_000).toISOString();
+      // Three transfers: one whose coin a sync saw spent, one the chain stopped taking, one still waiting.
+      wallet.shielded.state.coins.push(coin(1, "aa", [3]), coin(2, "bb", []), coin(3, "cc", []));
+      wallet.transfers = [record("aa", later), record("bb", past), record("cc", later)];
+      const report = await wallet.sync();
+      expect(report.error).toBeUndefined();
+      expect(wallet.transfers.map((t) => t.settled)).toEqual(["spent", "expired", undefined]);
+      expect(wallet.shielded.state.coins.map((c) => c.sentIn)).toEqual([undefined, undefined, "cc"]);
+      const key = (await storage.keys("wallet/")).find((k) => k.endsWith("/transfers"))!;
+      expect((await storage.get<SentTransfer[]>(key))!.map((t) => t.settled)).toEqual(["spent", "expired", undefined]);
+      // The first finding stays.
+      wallet.shielded.state.coins[2]!.spentEntries.push(4);
+      await wallet.sync();
+      expect(wallet.transfers.map((t) => t.settled)).toEqual(["spent", "expired", "spent"]);
     } finally {
       wallet.close();
     }
