@@ -56,4 +56,18 @@ describe("the file etag against UmbraDB's vectors", () => {
     // An era past 2^32 is encoded in its 8 bytes.
     expect(await fileEtag({ ...context, era: 2 ** 32 }, hash)).not.toBe(await fileEtag(context, hash));
   });
+
+  it("gives the etag of every example manifest's file, the bytes of its label", async () => {
+    const examples = vectorJson<{ manifests: { file: string; module: string; genesis: string; era: number; etags: Record<string, { label: string; contentHash: string; etag: string }> }[] }>("manifest/etags.json");
+    let checked = 0;
+    for (const m of examples.manifests) {
+      for (const [name, e] of Object.entries(m.etags)) {
+        const context = { genesis: m.genesis, era: m.era, module: m.module, name };
+        expect(await etagOfBytes(context, new TextEncoder().encode(e.label)), `${m.file} ${name}`).toBe(e.etag);
+        expect(await fileEtag(context, fromHex(e.contentHash, 32)), `${m.file} ${name}`).toBe(e.etag);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(80);
+  });
 });

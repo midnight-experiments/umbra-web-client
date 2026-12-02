@@ -824,7 +824,7 @@
     },
     {
       "folder": "manifest",
-      "about": "The two Mainnet manifests, one at 50 million outputs and one whose first table holds a block of records more than the others, their derived values, the worked examples, what changed since a copy, and manifests a client refuses",
+      "about": "The two Mainnet manifests, one at 50 million outputs and one whose first table holds a block of records more than the others, their derived values, the worked examples, what changed since a copy, manifests a client refuses, and the label each etag is of",
       "items": [
         1
       ],
@@ -833,6 +833,7 @@
       ],
       "readers": [
         "test/private-sync/tables/manifest-vectors.test.ts",
+        "test/private-sync/tables/manifest-etags.test.ts",
         "test/private-sync/tables/manifests.ts",
         "test/private-sync/tables/derive.test.ts"
       ],
@@ -840,14 +841,18 @@
         {
           "kind": "recorded",
           "by": "Values the table layer gives, recorded with the design's worked examples; the date pointers and the nullifier entries' and records' bytes written by hand"
+        },
+        {
+          "kind": "script",
+          "by": "npx tsx test/private-sync/vectors/manifest/write-etags.ts (every etag of the manifests, from the labels of etags.json)"
         }
       ],
-      "checked": "Every value the library can give is computed again by it and compared; the manifests are parsed and written again in the canonical form",
+      "checked": "Every value the library can give is computed again by it and compared; the manifests are parsed and written again in the canonical form; every etag is computed again from the label etags.json gives it, and the script must write what is committed",
       "files": [
         {
           "path": "changes.json",
           "bytes": 88107,
-          "sha256": "26207e362277237cbaf8bb881682e0f51197269f2a9f403c7af72d73867d70cb"
+          "sha256": "0c257b5748f961d288af6330790a0050bd4fa57518ed386bcccfdf9dde4728b1"
         },
         {
           "path": "derived.json",
@@ -857,7 +862,12 @@
         {
           "path": "dust-mainnet.json",
           "bytes": 1713,
-          "sha256": "6b4125c3f307cea37aaaa778e455e9add5f8592d907c4daf40e71f20b4358ebe"
+          "sha256": "9a25c759e8b1d7329a571ff6d0f77ec50312f66bfdb3e2966edb1edfe796980d"
+        },
+        {
+          "path": "etags.json",
+          "bytes": 105588,
+          "sha256": "7d1d5acc95d1c46c1d67c4837ace603679fc6810bfcce562ea19451e3a1dfbe2"
         },
         {
           "path": "examples.json",
@@ -867,22 +877,27 @@
         {
           "path": "refusals.json",
           "bytes": 49387,
-          "sha256": "c11bedd052c07594a0d6c4595b5c829e7c1fb1f5e52862d05b2279578ff0d384"
+          "sha256": "1a44dba56c9f39b655ce4f47f54763bb4aca6bba7006ba741861d5fc4670ce54"
         },
         {
           "path": "shielded-50-million.json",
           "bytes": 1132,
-          "sha256": "01ea3942961b0b4ee90e5a0d835c9d3d6fee1a95f5ad67811bc6d8d0a310d406"
+          "sha256": "74794ccb97d96456722c67ebf560f0dfe3f6fa64480d7a9ca6a037aa3d7f002d"
         },
         {
           "path": "shielded-mainnet.json",
           "bytes": 1120,
-          "sha256": "9e9f52c308e3d31efa83fa489aec6b3a6ab8d2cbe3a3ad68c8897edda9be6b14"
+          "sha256": "a8d67bb010829c3e9b2cb1b5f11f60718b06e90bdb168eb20795f17486ee243c"
         },
         {
           "path": "shielded-table-0-ahead.json",
           "bytes": 1132,
-          "sha256": "dd3014046f72794ed0c4076e83ef86769b5f4eda2a55433c0373d65a0330d352"
+          "sha256": "7777a89e581a8e6607deed5e88f61e170ce8c130be8054ce4f809404da297ad8"
+        },
+        {
+          "path": "write-etags.ts",
+          "bytes": 11123,
+          "sha256": "85bed8c757e1a7e3d53c50eec252e32470e840beed7bcbd836119d0b4adef360"
         }
       ]
     },
