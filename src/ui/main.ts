@@ -26,6 +26,8 @@ import type { Padding } from "../pir/reader.js";
 import type { TransferStep } from "../send/transfer.js";
 import type { ChainView, CoinView, SentTransfer, SyncReport, WalletOptions } from "../wallet.js";
 import type { Reply, Request, State } from "../worker.js";
+import { IndexedDbStorage } from "../storage/indexeddb.js";
+import { deleteUnder } from "../storage/storage.js";
 import { syncProgress } from "./progress.js";
 
 /** The shielded test tokens of Preprod the page names; any other token type is shown by its first bytes, in base units. */
@@ -120,7 +122,16 @@ function saveConfig(): void {
   }
 }
 
-const worker = new Worker(new URL("../worker.ts", import.meta.url), { type: "module" });
+/**
+ * The wallet's worker and the scan's threads: started when the page loads, and again after a Logout, which ends them
+ * (their requests, their socket to the topics, their scan and any further write to storage stop at once).
+ */
+let worker: Worker;
+let scanners: Worker[] = [];
+/** Settled once the worker's modules are loaded and it takes requests. */
+let ready: Promise<void>;
+/** Rises at each Logout: a request of an earlier session changes nothing on the screens when it ends. */
+let session = 0;
 let nextId = 1;
 const waiting = new Map<number, { resolve: (state: State | undefined) => void; reject: (error: Error) => void }>();
 /** When the last sync ended, for the sync made on coming back to the page. */
@@ -186,18 +197,10 @@ const ui = {
   send: newSend(),
 };
 
-let workerReady: () => void = () => undefined;
-const ready = new Promise<void>((resolve) => {
-  workerReady = resolve;
-});
-
-worker.onmessage = (event: MessageEvent<Reply>) => {
-  const reply = event.data;
+/** What the worker says on its own, and its answers to the page's requests. */
+function onReply(reply: Reply): void {
   if ("event" in reply) {
-    if (reply.event === "ready") {
-      workerReady();
-      return;
-    }
+    if (reply.event === "ready") return;
     if (reply.event === "send-steps") {
       ui.send.steps = reply.steps;
       ui.send.current = reply.current;
@@ -223,31 +226,59 @@ worker.onmessage = (event: MessageEvent<Reply>) => {
   waiting.delete(reply.id);
   if (reply.error !== undefined) entry?.reject(new Error(reply.error));
   else entry?.resolve(reply.state);
-};
-
-async function call(request: Request, transfer: Transferable[] = []): Promise<State | undefined> {
-  await ready;
-  const id = nextId++;
-  return new Promise((resolve, reject) => {
-    waiting.set(id, { resolve, reject });
-    worker.postMessage({ id, request }, transfer);
-  });
 }
 
-// The scan's threads: workers made by the page, each reached by the wallet's worker over a port of its own.
-{
+/**
+ * Starts the wallet's worker and the scan's threads: workers made by the page, each reached by the wallet's worker
+ * over a port of its own.
+ */
+function startWorkers(): void {
+  const started = new Worker(new URL("../worker.ts", import.meta.url), { type: "module" });
+  worker = started;
+  ready = new Promise<void>((resolve) => {
+    started.onmessage = (event: MessageEvent<Reply>) => {
+      // A worker a Logout ended says nothing more.
+      if (started !== worker) return;
+      if ("event" in event.data && event.data.event === "ready") resolve();
+      onReply(event.data);
+    };
+  });
   const threads = Math.max(1, Math.min(8, (navigator.hardwareConcurrency ?? 2) - 1));
   const ports: MessagePort[] = [];
+  scanners = [];
   for (let i = 0; i < threads; i++) {
     const channel = new MessageChannel();
     const scanner = new Worker(new URL("../scan/scan-worker.ts", import.meta.url), { type: "module" });
     scanner.postMessage({ port: channel.port2 }, [channel.port2]);
+    scanners.push(scanner);
     ports.push(channel.port1);
   }
-  void call({ method: "scan-ports", ports }, ports);
+  void call({ method: "scan-ports", ports }, ports).catch(() => undefined);
+}
+
+/** Ends the workers at once, and every request that waited for an answer with them. */
+function stopWorkers(): void {
+  worker.terminate();
+  for (const scanner of scanners) scanner.terminate();
+  for (const entry of waiting.values()) entry.reject(new Error("the wallet was logged out"));
+  waiting.clear();
+}
+
+async function call(request: Request, transfer: Transferable[] = []): Promise<State | undefined> {
+  const asked = worker;
+  await ready;
+  if (asked !== worker) throw new Error("the wallet was logged out");
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    asked.postMessage({ id, request }, transfer);
+  });
 }
 
 async function run(what: string, request: Request): Promise<boolean> {
+  // A request that needs a wallet is not sent when none is open: a sequence of requests a Logout ended does not go on.
+  if (ui.state === undefined && request.method !== "open") return false;
+  const mine = session;
   ui.busy = what;
   ui.running = request.method;
   ui.error = "";
@@ -255,6 +286,8 @@ async function run(what: string, request: Request): Promise<boolean> {
   render(true);
   try {
     const state = await call(request);
+    // Under way when a Logout came: it changes nothing on the screens.
+    if (mine !== session) return false;
     ui.state = state;
     // A sync's or an update's own report: the topic's updates may have added theirs since.
     const last =
@@ -266,12 +299,15 @@ async function run(what: string, request: Request): Promise<boolean> {
     if (request.method === "sync" || request.method === "update") lastSync = Date.now();
     if (last?.error !== undefined && (request.method === "sync" || request.method === "update" || request.method === "history")) ui.error = last.error;
   } catch (error) {
+    if (mine !== session) return false;
     ui.error = (error as Error).message;
   } finally {
-    ui.busy = "";
-    ui.running = "";
-    if (request.method === "sync") ui.syncFailure = ui.error;
-    render(true);
+    if (mine === session) {
+      ui.busy = "";
+      ui.running = "";
+      if (request.method === "sync") ui.syncFailure = ui.error;
+      render(true);
+    }
   }
   return ui.error === "";
 }
@@ -1260,17 +1296,17 @@ function configTab(): string {
   };
   const testButton = (which: UrlKey): string => `<button class="small" type="button" data-action="test-url" data-which="${which}" ${ui.tests[which]?.state === "running" ? "disabled" : ""}>Test</button>`;
   return `<section class="card" id="config-form">
-    <h2>URLs</h2>
+    <h2>Addresses</h2>
     <div class="fields">
       <div class="field wide"><label for="c-server">UmbraDB server (base URL)</label>
         <div class="with-button"><input id="c-server" data-config="server" value="${esc(c.server)}" spellcheck="false" />${testButton("server")}</div>${tested("server")}
-        <p class="hint">A server on another origin answers this page only when its <span class="mono">apiCorsOrigins</span> setting allows <span class="mono break">${esc(location.origin)}</span>. For one that does not, <span class="mono break">${esc(PROXY.server)}</span> is this page's own proxy to the server.</p></div>
+        <p class="hint">The private-sync server the wallet syncs from. <span class="mono break">${esc(PROXY.server)}</span> is this page's own path to one: the dev server forwards it to the public Preprod server, unless it was started with another. A server of your own is typed here; one on another origin answers this page only when its <span class="mono">apiCorsOrigins</span> setting allows <span class="mono break">${esc(location.origin)}</span>.</p></div>
       <div class="field wide"><label for="c-prover">Proof server (base URL)</label>
         <div class="with-button"><input id="c-prover" data-config="prover" value="${esc(c.prover)}" spellcheck="false" />${testButton("prover")}</div>${tested("prover")}
         <p class="hint">A transfer's proofs are made from the coins' secret keys: the proof server must be your own. <span class="mono break">${esc(PROXY.prover)}</span> is this page's proxy to it.</p></div>
-      <div class="field wide"><label for="c-node">Node (WebSocket URL)</label>
+      <div class="field wide"><label for="c-node">Midnight Node RPC</label>
         <div class="with-button"><input id="c-node" data-config="node" value="${esc(c.node)}" spellcheck="false" />${testButton("node")}</div>${tested("node")}
-        <p class="hint">Where a transfer is submitted, and a second reading of the root it states. <span class="mono break">${esc(PROXY.node)}</span> is this page's proxy to the node the dev server was started with, for a node on another machine or one that refuses a browser's connection.</p></div>
+        <p class="hint">Where a transfer is submitted, after the node's verdict and a second reading of the root it states. Empty: no node, and nothing can be sent. <span class="mono break">${esc(PROXY.node)}</span> is this page's own path to one: the dev server forwards it to the public Preprod node, unless it was started with another.</p></div>
     </div>
     <h2>Network</h2>
     <div class="fields">
@@ -1291,25 +1327,84 @@ function configTab(): string {
       <div class="field"><label for="c-delay">Blocks to wait before reading what the scan found</label><input id="c-delay" type="number" min="0" max="1000" data-config="delay" value="${c.delay}" />
         <p class="hint">0, the default: at once. Whatever the scan finds of this wallet's (in a new height on the WebSocket, or in the files' missing bytes after a return, a missed height or a dropped socket) shows as incoming; this many blocks later the wallet reads it: the manifest, the masks that changed and the PIR calls of that module. A height with nothing of the wallet's sends nothing. Sync now, opening the wallet and opening Send read everything at once.</p></div>
     </div>
-    <div class="actions">
-      <button class="primary" type="button" data-action="apply" ${ui.busy ? "disabled" : ""}>${open ? "Save and sync" : "Save"}</button>
-      <button type="button" data-action="defaults" ${ui.busy ? "disabled" : ""}>Defaults</button>
-      <span class="small ${ui.error ? "bad" : "good"}">${esc(ui.busy || ui.error || ui.notice)}</span>
+    <div class="actions stack">
+      <button class="primary" type="button" data-action="apply" ${ui.busy ? "disabled" : ""}>${open ? "Save Changes and Sync" : "Save Changes"}</button>
+      <button type="button" data-action="defaults" ${ui.busy ? "disabled" : ""}>Restore Default Settings</button>
     </div>
+    <p class="small config-status ${ui.error ? "bad" : ui.busy ? "" : "good"}" id="config-status">${esc(ui.busy || ui.error || ui.notice)}</p>
   </section>
   ${
     open
       ? `<section class="card">
     <h2>This wallet</h2>
     <p class="dim small">Wallet ${esc(ui.state!.view.walletId)} on ${esc(ui.state!.view.server)}; genesis <span class="mono break">${esc(ui.state!.view.genesis ?? "not read yet")}</span>.</p>
-    <div class="actions">
-      <button class="danger" type="button" data-action="remove" ${ui.busy ? "disabled" : ""}>Remove key</button>
-      <button class="danger" type="button" data-action="forget" ${ui.busy ? "disabled" : ""}>Forget synced data</button>
+    <div class="actions stack">
+      <button class="danger" type="button" id="logout" data-action="logout" ${ui.send.phase === "sending" ? "disabled" : ""}>Logout</button>
     </div>
-    <p class="dim small"><strong>Remove key</strong> closes the wallet and forgets its keys; what was synced stays in this browser for the next time the words are typed. <strong>Forget synced data</strong> drops that too: the next sync reads everything again.</p>
+    <p class="dim small">Logout stops what the wallet is doing (a sync, an update), with no server waited for, closes this wallet and deletes from this browser its key and everything synced for it, from every server; the first screen returns, and the settings above stay. Opening the wallet again takes its words, and its first sync reads everything again.${ui.send.phase === "sending" ? " Not while a transfer is being submitted: it is followed to the node's answer first." : ""}</p>
   </section>`
       : ""
   }`;
+}
+
+/** Asks before a Logout; what runs is named, since the Logout stops it. */
+function confirmLogout(): void {
+  const dialog = document.getElementById("confirm") as HTMLDialogElement;
+  const running = ui.busy.replace(/[….]+$/, "");
+  dialog.innerHTML = `<h2 id="confirm-title">Log out of this wallet?</h2>
+    <p class="small">${running === "" ? "" : `${esc(running)} stops now, with no server waited for. `}Its key and everything synced for it are deleted from this browser. To open it again you need its words (or its Zswap seed): without them, this wallet cannot be opened.</p>
+    <div class="actions">
+      <button class="danger" type="button" data-action="logout-confirm">Logout</button>
+      <button type="button" data-action="logout-cancel" autofocus>Cancel</button>
+    </div>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+/** Deletes everything stored for a wallet in this browser, from every server it was synced from. */
+async function deleteStoredWallet(walletId: string): Promise<void> {
+  // A browser with no IndexedDB stored nothing of it.
+  if (typeof indexedDB === "undefined") return;
+  const storage = await IndexedDbStorage.open();
+  try {
+    await deleteUnder(storage, `wallet/${walletId}/`);
+  } finally {
+    storage.close();
+  }
+}
+
+/**
+ * Logout, whatever runs: the wallet's worker is ended (its requests, its socket, its scan, and any further write stop
+ * at once, with no server waited for), the first screen returns, and everything stored for the wallet is deleted from
+ * this browser's store, whatever "Keep what is synced" says now: an earlier session may have stored. The deletion runs
+ * after any write the ended worker had already started. A new worker takes the next wallet. Config's settings stay.
+ */
+async function logout(): Promise<void> {
+  const walletId = ui.state?.view.walletId;
+  if (walletId === undefined) return;
+  session++;
+  stopWorkers();
+  ui.state = undefined;
+  ui.busy = "";
+  ui.running = "";
+  ui.phases = [];
+  ui.error = "";
+  ui.notice = "";
+  ui.syncFailure = "";
+  ui.newWords = "";
+  ui.restoring = false;
+  ui.wordsHidden = true;
+  ui.open.clear();
+  ui.send = newSend();
+  lastSync = 0;
+  startWorkers();
+  switchTab("wallet", false);
+  render(true);
+  try {
+    await deleteStoredWallet(walletId);
+  } catch (error) {
+    ui.error = `The wallet is closed, but what it stored in this browser could not be deleted: ${(error as Error).message}`;
+    render(true);
+  }
 }
 
 // ── the sheets the bar opens ────────────────────────────────────────────────────────────────────────────────────
@@ -1584,10 +1679,14 @@ async function prepareSend(): Promise<void> {
   }
   ui.send = { ...ui.send, phase: "preparing", problem: "", steps: [], current: "", statuses: [], result: undefined };
   drawSend();
+  const mine = session;
   try {
-    ui.state = await call({ method: "prepare-send", ...request });
+    const state = await call({ method: "prepare-send", ...request });
+    if (mine !== session) return;
+    ui.state = state;
     ui.send.phase = "review";
   } catch (error) {
+    if (mine !== session) return;
     ui.send.phase = "form";
     ui.send.problem = (error as Error).message;
   }
@@ -1601,10 +1700,14 @@ async function confirmSend(): Promise<void> {
   ui.send.phase = "sending";
   ui.send.statuses = [];
   drawSend();
+  const mine = session;
   try {
-    ui.state = await call({ method: "submit-send" });
+    const state = await call({ method: "submit-send" });
+    if (mine !== session) return;
+    ui.state = state;
     ui.send.result = ui.state?.view.send.sent.at(-1);
   } catch (error) {
+    if (mine !== session) return;
     ui.send.result = undefined;
     ui.send.problem = (error as Error).message;
   }
@@ -1665,7 +1768,11 @@ function closeSheet(): void {
     setTimeout(() => playDip(BigInt(paid.fee), rate), 350);
   }
   // A transfer being prepared or submitted goes on, and shows again when Send is opened; anything else starts afresh.
-  if (ui.send.phase === "review") void call({ method: "cancel-send" }).then((state) => (ui.state = state ?? ui.state));
+  if (ui.send.phase === "review" && ui.state !== undefined) {
+    void call({ method: "cancel-send" })
+      .then((state) => (ui.state = state ?? ui.state))
+      .catch(() => undefined);
+  }
   if (ui.send.phase !== "preparing" && ui.send.phase !== "sending") ui.send = newSend();
   sheet.classList.add("closing");
   setTimeout(() => {
@@ -1833,7 +1940,7 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       await confirmSend();
       return;
     case "send-cancel":
-      ui.state = (await call({ method: "cancel-send" })) ?? ui.state;
+      ui.state = (await call({ method: "cancel-send" }).catch(() => undefined)) ?? ui.state;
       ui.send = { ...newSend(), type: ui.send.type, address: ui.send.address, amount: ui.send.amount };
       drawSend();
       return;
@@ -1930,23 +2037,18 @@ async function act(action: string, target: HTMLElement): Promise<void> {
     case "defaults":
       ui.config = defaultConfig();
       saveConfig();
-      ui.notice = "Defaults restored; an open wallet takes them at Save and sync.";
+      ui.notice = "Default settings restored; an open wallet takes them at Save Changes and Sync.";
       render(true);
       return;
-    case "remove":
-      await call({ method: "close" });
-      ui.state = undefined;
-      ui.syncFailure = "";
-      ui.newWords = "";
-      ui.restoring = false;
-      ui.open.clear();
-      switchTab("wallet");
-      render(true);
+    case "logout":
+      confirmLogout();
       return;
-    case "forget":
-      ui.syncFailure = "";
-      if (await run("Forgetting…", { method: "forget" })) ui.notice = "Synced data dropped: the next sync reads everything again.";
-      render(true);
+    case "logout-cancel":
+      (document.getElementById("confirm") as HTMLDialogElement).close();
+      return;
+    case "logout-confirm":
+      (document.getElementById("confirm") as HTMLDialogElement).close();
+      await logout();
       return;
   }
 }
@@ -1990,12 +2092,15 @@ document.addEventListener("change", (event) => {
 // The Dust balance grows with time: the view is asked again while a wallet is open and idle.
 setInterval(() => {
   if (ui.state === undefined || ui.busy !== "" || document.hidden || ui.tab !== "wallet") return;
-  void call({ method: "view" }).then((state) => {
-    if (state !== undefined && ui.busy === "" && ui.tab === "wallet") {
-      ui.state = state;
-      render();
-    }
-  });
+  const mine = session;
+  void call({ method: "view" })
+    .then((state) => {
+      if (mine === session && state !== undefined && ui.busy === "" && ui.tab === "wallet") {
+        ui.state = state;
+        render();
+      }
+    })
+    .catch(() => undefined);
 }, 5000);
 
 // Coming back to the page after a minute or more: an update, as for a height the topic missed, whether or not the
@@ -2016,6 +2121,7 @@ document.addEventListener("visibilitychange", () => {
   void run("Updating…", { method: "update" });
 });
 
+startWorkers();
 render(true);
 
 // For automated runs: the page's state, without any key (the worker never returns one).

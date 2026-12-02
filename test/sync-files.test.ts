@@ -8,7 +8,7 @@ import { ModuleClient } from "../src/net/http.js";
 import { Meter } from "../src/net/meter.js";
 import { nodePlatform } from "../src/platform/node.js";
 import type { Platform } from "../src/platform/types.js";
-import { MemoryStorage } from "../src/storage/storage.js";
+import { deleteUnder, MemoryStorage } from "../src/storage/storage.js";
 import { DEFAULT_OPTIONS, type SyncContext, TargetGone, type UpdateHow } from "../src/sync/common.js";
 import { ShieldedWallet, updateShielded } from "../src/sync/shielded.js";
 import { vectorJson } from "./helpers.js";
@@ -232,5 +232,14 @@ describe("the files of the update path, every file as of one target height, agai
     expect([await storage.get("a/one"), await storage.get("a/two"), await storage.get("a/three")]).toEqual([1, 2, undefined]);
     await storage.apply([{ key: "a/one", value: 10 }, { key: "a/two", deleted: true }]);
     expect([await storage.get("a/one"), await storage.get("a/two")]).toEqual([10, undefined]);
+  });
+  it("deletes everything stored for a wallet, from every server, and nothing of another wallet's", async () => {
+    const storage = new MemoryStorage();
+    for (const key of ["wallet/aa11/server-one/shielded/state", "wallet/aa11/server-one/reports", "wallet/aa11/server-two/dust/map", "wallet/aa1/server-one/shielded/state", "wallet/bb22/server-one/transfers"]) await storage.set(key, key);
+    await deleteUnder(storage, "wallet/aa11/");
+    expect((await storage.keys("wallet/")).sort()).toEqual(["wallet/aa1/server-one/shielded/state", "wallet/bb22/server-one/transfers"]);
+    // Nothing stored: nothing to do.
+    await deleteUnder(storage, "wallet/aa11/");
+    expect((await storage.keys("wallet/")).length).toBe(2);
   });
 });

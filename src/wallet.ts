@@ -32,6 +32,7 @@ import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
 import { appended, DEFAULT_OPTIONS, drawStepBack, due, type ModuleUpdate, type SyncContext, type SyncOptions, TargetGone, type UpdateHow } from "./sync/common.js";
 import { chainValue, dustParameters, type DustSummary, DustWallet, generationInfo, markFound as markFoundDust, updateDust, withChunks } from "./sync/dust.js";
+import { deleteUnder } from "./storage/storage.js";
 import { notTheFile } from "./sync/files.js";
 import { isSpent, markFound as markFoundShielded, readSpendPlaces, type ShieldedSummary, ShieldedWallet, updateShielded } from "./sync/shielded.js";
 import { feeChains } from "./send/dust.js";
@@ -1001,7 +1002,7 @@ export class Wallet {
     this.filesAt.dust = null;
     await this.shielded.drop();
     await this.dust?.drop();
-    if (everywhere) for (const key of await this.platform.storage.keys(`wallet/${this.keys.walletId}/`)) await this.platform.storage.delete(key);
+    if (everywhere) await deleteUnder(this.platform.storage, `wallet/${this.keys.walletId}/`);
   }
 }
 

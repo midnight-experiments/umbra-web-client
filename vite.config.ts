@@ -5,34 +5,34 @@ import wasm from "vite-plugin-wasm";
 // kept out of the dependency pre-bundle, which cannot load WebAssembly.
 // An UmbraDB server answers a page on another origin only when its `apiCorsOrigins` setting allows that origin. The
 // dev server forwards `/umbra/…` (HTTP and the topics' WebSocket) to the server UMBRA_SERVER names, so the page calls
-// its own origin and needs no such setting.
+// its own origin and needs no such setting. With no UMBRA_SERVER it forwards to the public Preprod server, so a
+// wallet syncs with no address typed.
 //
 // Sending goes the same way: `/prover/…` to the proof server PROOF_SERVER names (the user's own: it is given the
-// coins' secrets), and `/midnight-node`, a WebSocket, to the node MIDNIGHT_NODE names. The node is sent no `Origin` header,
-// which it would compare with its own list.
-const target = process.env.UMBRA_SERVER ?? "http://127.0.0.1:10540";
+// coins' secrets), and `/midnight-node`, a WebSocket, to the node MIDNIGHT_NODE names, by default the public Preprod
+// node. The node is sent no `Origin` header, which it would compare with its own list.
+const PUBLIC_SERVER = "https://preprod-umbradb.zkdojo.com";
+const PUBLIC_NODE = "wss://preprod-rpc.zkdojo.com";
+const target = process.env.UMBRA_SERVER ?? PUBLIC_SERVER;
 const prover = process.env.PROOF_SERVER ?? "http://127.0.0.1:10573";
-const node = process.env.MIDNIGHT_NODE;
+const node = process.env.MIDNIGHT_NODE ?? PUBLIC_NODE;
 type Proxied = { on(event: "proxyReqWs", handler: (request: { removeHeader(name: string): void }) => void): void };
 const proxy = {
   "/umbra": { target, changeOrigin: true, ws: true, rewrite: (path: string) => path.replace(/^\/umbra/, "") },
   "/prover": { target: prover, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/prover/, "") },
-  ...(node === undefined
-    ? {}
-    : {
-        "/midnight-node": {
-          target: node,
-          changeOrigin: true,
-          ws: true,
-          rewrite: (path: string) => path.replace(/^\/midnight-node/, ""),
-          configure: (proxied: Proxied) => proxied.on("proxyReqWs", (request) => request.removeHeader("origin")),
-        },
-      }),
+  "/midnight-node": {
+    target: node,
+    changeOrigin: true,
+    ws: true,
+    rewrite: (path: string) => path.replace(/^\/midnight-node/, ""),
+    configure: (proxied: Proxied) => proxied.on("proxyReqWs", (request) => request.removeHeader("origin")),
+  },
 };
 
 // The page's default addresses in Config are the three this server was started with, called directly when they are on
 // this machine: an UmbraDB server whose `apiCorsOrigins` allows the page, a proof server and a node that take a
-// browser's requests. One on another machine, or not given, leaves the page's default at its proxy path here.
+// browser's requests. One on another machine, or not given, leaves the page's default at its proxy path here: for the
+// UmbraDB server and the node, the path that reaches the public Preprod ones.
 const define = {
   __UMBRA_SERVER__: JSON.stringify(process.env.UMBRA_SERVER ?? ""),
   __PROOF_SERVER__: JSON.stringify(process.env.PROOF_SERVER ?? ""),
