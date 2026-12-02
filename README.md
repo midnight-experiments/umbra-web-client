@@ -53,19 +53,30 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   it has no Dust key and cannot pay a fee) and one row a shielded token with its unspent balance (a click opens its coins, one
   line each with the amount and spent or not; a click on a coin shows its position, where it was spent, its path and
   its commitment). The wallet's addresses are in **Receive**. The sync's status is in the header's top right on every tab: a dot
-  and the height the files are at; with the pointer or the focus on it, the last sync, the following of new heights
-  (in step with the topic, putting the files in step, or not connected) and **Sync now**. While the scan has found
+  and the height the files are at. A click on it opens a list of eight rows (the last sync and its kilobytes up and
+  down, whether the WebSocket is on, how the files are kept, their height, what is incoming, the last update), a
+  problem's message when there is one, and three buttons: **Incremental Sync**, **Full Sync** (deletes everything
+  synced for this wallet in this browser, from every server it was synced from, keeps the key, reads everything
+  again, and follows new heights again if it did) and **Details**. A click outside it, Escape or one of its buttons
+  closes it. While the scan has found
   coins no PIR call has read yet (a new height's entries, or the files' missing bytes, held an output of its own), a
   banner at the top shows them as incoming, with its own **Sync now**: an update reads them after the delay set in
   Config (at once by default), and **Sync now** at once. The banner counts the blocks left of that delay as the
   heights arrive.
-- **Details** tab. The last sync phase by phase (requests, PIR calls, bytes up and down, time), every request the
-  server received, the **WebSocket** to the topics (its state, the last 4 frames with each entry's size and what
-  became of it, a button that opens all 50 the log keeps, the last frame as received), the sizes (each table's records and shape, one request and one answer, what the browser holds), a
-  measurement of the scan, the ledger parameters, and the earlier syncs and updates. The WebSocket card also says
-  whether the files are in step with the topic, counts the updates and gives the delay. **Stop WebSocket** closes the socket: no new
-  height reaches the wallet. **Resync** then syncs what is missing by byte ranges from the counts held and opens the
-  socket again.
+- **Details** tab. Every section shows its header alone, with a line under its name, and opens on a click; a section
+  stays as it was left while the wallet is open, and all are folded again when a wallet is opened. At the top, always
+  there: the **last full sync** (the wallet's first, or the first after its data was deleted), the **last
+  incremental sync** and the **last update**, each phase by phase (requests, PIR calls, bytes up and down, time) with
+  every request the server received. The wallet keeps these three apart from its last 60 reports, and stores the two
+  syncs' with its data, so both show at the next opening before its own sync ends. Then the **WebSocket** to the
+  topics (its state, the last 4 frames with each entry's size and what became of it, a button that opens all 50 the
+  log keeps, the last frame as received; whether the files are in step with the topic, the updates run while it was
+  down and those run to get in step, counted apart, and the delay), the **transfers sent** (there with none sent
+  too: each with the node's verdict, the coins it spends, its change, and what the syncs since found of its coins),
+  the sizes (each table's records and shape, one request and one answer, what the browser holds), a measurement of
+  the scan, the ledger parameters, and the **earlier syncs**: the last 4 reports that are not at the top, and a
+  button that opens them all. **Stop WebSocket** closes the socket: no new height reaches the wallet. **Resync**
+  then syncs what is missing by byte ranges from the counts held and opens the socket again.
 - **Config** tab. First the three URLs, each with a **Test** button: the UmbraDB server, the proof server and the
   node (by default the addresses the dev server was started with; the page's own `/umbra`, `/prover` and
   `/midnight-node`, which the dev server forwards, for one it was not given). A test
@@ -389,7 +400,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `vendor/universal-client/` | What [`universal-gpu-reinspire-client`](https://github.com/midnight-experiments/universal-gpu-reinspire-client) builds for the Web, copied unchanged by `scripts/import-universal-client.sh`: the IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, and the WebGPU scan; `COMMIT` names the commit |
 | `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |
 | `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `send.ts`, `addresses.ts`, `vendor-umbradb.sh`, `import-universal-client.sh`; `test.sh` is the base's round trip |
-| `test/` | The documents' vectors against this client (the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths, the file `etag`); against a stand-in module and socket (`stand-in.ts`, with the routes as of a height): the tail read, every file as of one height and their checks, `409` and `410`, the spend file kept as bytes, the update path and the delay, the topic in and out of step, a missed height above the server's, a frame that breaks the schema, the private calls made once a sync, a failed half put back |
+| `test/` | The documents' vectors against this client (the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths, the file `etag`); against a stand-in module and socket (`stand-in.ts`, with the routes as of a height): the tail read, every file as of one height and their checks, `409` and `410`, the spend file kept as bytes, the update path and the delay, the topic in and out of step, a missed height above the server's, a frame that breaks the schema, the private calls made once a sync, a failed half put back, the last three reports kept apart and saved, a sent transfer's settling; the first sync's progress (`progress.test.ts`) |
 | `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the IPIR+SP client against the Rust repository's test server, on the same WebAssembly the wallet loads |
 
 ## Limits
