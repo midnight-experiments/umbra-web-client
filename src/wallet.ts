@@ -35,7 +35,11 @@ import { chainValue, dustParameters, type DustSummary, DustWallet, generationInf
 import { deleteUnder } from "./storage/storage.js";
 import { notTheFile } from "./sync/files.js";
 import { isSpent, markFound as markFoundShielded, readSpendPlaces, type ShieldedSummary, ShieldedWallet, updateShielded } from "./sync/shielded.js";
+import { MATERIAL_BYTES, MATERIAL_FILES, type MaterialStatus } from "./prove/material.js";
+import { ProofStopped } from "./prove/page-prover.js";
 import { feeChains } from "./send/dust.js";
+import type { ProofCall } from "./send/prove.js";
+import { chooseCoins, decodeShieldedAddress, spendable } from "./send/shielded.js";
 import { expiredReason, NodeRefusal, WouldRefuse } from "./send/node.js";
 import {
   draftTransfer,
@@ -60,8 +64,13 @@ export interface WalletOptions extends Partial<SyncOptions> {
   readonly network?: string;
   /** Whether to sync Dust (a wallet opened from a mnemonic does by default). */
   readonly dust?: boolean;
-  /** The proof server a transfer is proved at: the user's own, since it is given the coins' secrets. */
+  /**
+   * A proof server to prove a transfer at, in place of the prover in the page: the user's own, since it is given the
+   * coins' secrets. Without one a transfer is proved where the wallet runs (`Platform.prover`).
+   */
   readonly prover?: string;
+  /** The threads of the prover in the page; by default as many as it allows. */
+  readonly threads?: number;
   /** The node a transfer is submitted to, a WebSocket URL. */
   readonly node?: string;
   /**
@@ -115,6 +124,77 @@ const SYNC_FRESH_MS = 3 * 60 * 1000;
 const SEND_BUILDS = 3;
 /** Why a transfer whose Dust spend's time passed before its submission is built again, in the node's own reason's words. */
 const EXPIRED_DUST = "its Dust spend is outside the time the chain takes it";
+
+/** What a transfer would spend, from what the wallet holds now: worked out with no request and no proof. */
+export interface SendPlan {
+  readonly type: string;
+  readonly amount: string;
+  readonly to: string;
+  readonly inputs: readonly { readonly position: number; readonly value: string }[];
+  readonly change: string | null;
+  /** The height whose Zswap root the coins' paths lead to now; a sync before the transfer moves it. */
+  readonly rootHeight: number | null;
+  /**
+   * The proofs it needs, by the ledger's circuit: one Zswap spend a coin spent, one Zswap output a new coin (the
+   * payment, the change), one Dust spend for the fee.
+   */
+  readonly proofs: Readonly<Record<string, number>>;
+}
+
+/**
+ * How long the last proof of each circuit took in the page's prover, by the ledger's key location, with the threads
+ * and the time of the latest: an estimate of the next transfer's. Kept in the store.
+ */
+export interface LastProof {
+  readonly circuits: Readonly<Record<string, number>>;
+  readonly threads: number;
+  readonly at: string;
+}
+
+/** The time a transfer's proofs would take, from the last proof of each circuit; undefined when one was never made. */
+export function estimateProofs(last: LastProof | null, proofs: Readonly<Record<string, number>>): number | undefined {
+  if (last === null) return undefined;
+  let ms = 0;
+  for (const [circuit, count] of Object.entries(proofs)) {
+    const one = last.circuits[circuit];
+    if (one === undefined) return undefined;
+    ms += one * count;
+  }
+  return ms;
+}
+
+/** One of the Prover section's test transactions, of made-up keys. */
+export interface TestProof {
+  readonly name: string;
+  readonly label: string;
+  readonly state: "waiting" | "running" | "done" | "failed" | "stopped";
+  readonly proofs: number;
+  readonly ms: number;
+  readonly threads: number;
+  /** The prover's shared memory after it, in bytes. */
+  readonly memoryBytes: number;
+  readonly hash: string | null;
+  readonly bytes: number | null;
+  readonly error: string;
+}
+
+/** How a transfer is proved, for the page. */
+export interface ProvingView {
+  /** `page`: the prover in the page; `server`: the proof server set. */
+  readonly kind: "page" | "server";
+  readonly server: string | null;
+  /** Why the page cannot prove; null when it can. */
+  readonly unavailable: string | null;
+  readonly material: MaterialStatus & { readonly of: number; readonly total: number };
+  readonly threads: number;
+  readonly maxThreads: number;
+  readonly memoryBytes: number;
+  readonly last: LastProof | null;
+  readonly tests: readonly TestProof[];
+  readonly testing: boolean;
+}
+
+const LAST_PROOF = "prover/last";
 
 /** A transfer's steps so far, the sync before its draft first, and what was said of its builds. */
 export interface SendProgress {
@@ -255,6 +335,7 @@ export interface WalletView {
    */
   readonly send: {
     readonly prover: string | null;
+    readonly proving: ProvingView;
     readonly node: string | null;
     readonly prepared: TransferReview | null;
     readonly sent: readonly SentTransfer[];
@@ -374,6 +455,14 @@ export class Wallet {
   /** What `prepared` was built from: a submission whose Dust spend's time has passed builds it again. */
   #preparedFrom: Sending | undefined;
   transfers: SentTransfer[] = [];
+  /** Rises at each `cancelSend`: a transfer being sent in one call (`send`) sees that it was cancelled. */
+  #sendRun = 0;
+  /** The page's prover: its last proofs' time, and the test transactions' results. */
+  #lastProof: LastProof | null = null;
+  #tests: TestProof[] = [];
+  #testing = false;
+  /** The test transactions as proved and bound, by name: for a verifier outside the page. */
+  readonly testProved = new Map<string, Uint8Array>();
   #syncedAt: number | undefined;
   #prefix: string;
   #syncing: Promise<SyncReport> | undefined;
@@ -403,10 +492,11 @@ export class Wallet {
     this.delayBlocks = Math.max(0, Math.floor(options.delayBlocks ?? 0));
     this.prover = options.prover;
     this.node = options.node;
+    if (platform.prover !== undefined && options.threads !== undefined) platform.prover.threads = Math.max(1, Math.min(platform.prover.maxThreads, Math.round(options.threads)));
     this.#prefix = prefix;
     this.options = {
       ...DEFAULT_OPTIONS,
-      ...Object.fromEntries(Object.entries(options).filter(([k, v]) => v !== undefined && !["network", "dust", "prover", "node", "delayBlocks"].includes(k))),
+      ...Object.fromEntries(Object.entries(options).filter(([k, v]) => v !== undefined && !["network", "dust", "prover", "threads", "node", "delayBlocks"].includes(k))),
       // One step back for every file of both modules, drawn afresh for a first sync and never stored.
       stepBackDays: options.stepBackDays ?? (options.startDate === undefined ? 0 : drawStepBack()),
     };
@@ -436,6 +526,9 @@ export class Wallet {
       wallet.lastFull = saved.full;
       wallet.lastIncremental = saved.incremental;
     }
+    const last = await platform.storage.get<LastProof>(LAST_PROOF).catch(() => undefined);
+    wallet.#lastProof = last !== undefined && typeof last.circuits === "object" ? last : null;
+    await platform.prover?.material.refresh();
     return wallet;
   }
 
@@ -715,8 +808,131 @@ export class Wallet {
   scanMeasurements: ScanMeasurement[] = [];
 
   #transferSettings(): TransferSettings {
-    if (this.prover === undefined) throw new Error("no proof server is set");
-    return { network: this.network, prover: this.prover, ...(this.node === undefined ? {} : { node: this.node }) };
+    if (this.prover === undefined) {
+      const inPage = this.platform.prover;
+      if (inPage === undefined) throw new Error("no prover: this platform has none of its own, and no proof server is set");
+      if (inPage.unavailable !== undefined) throw new Error(inPage.unavailable);
+      if (!inPage.material.complete) throw new Error(`the prover needs its proving material: ${inPage.material.status.files} of ${MATERIAL_FILES.length} files are held`);
+    }
+    return { network: this.network, ...(this.prover === undefined ? {} : { prover: this.prover }), ...(this.node === undefined ? {} : { node: this.node }) };
+  }
+
+  /** How a transfer is proved: the prover in the page with its material and last proofs, or the proof server set. */
+  #proving(): ProvingView {
+    const inPage = this.platform.prover;
+    const status: MaterialStatus = inPage?.material.status ?? { files: 0, bytes: 0, source: null, downloading: null, problem: "" };
+    return {
+      kind: this.prover === undefined ? "page" : "server",
+      server: this.prover ?? null,
+      unavailable: inPage === undefined ? "this platform has no prover of its own" : (inPage.unavailable ?? null),
+      material: { ...status, of: MATERIAL_FILES.length, total: MATERIAL_BYTES },
+      threads: inPage?.threads ?? 0,
+      maxThreads: inPage?.maxThreads ?? 0,
+      memoryBytes: inPage?.memoryBytes ?? 0,
+      last: this.#lastProof,
+      tests: this.#tests,
+      testing: this.#testing,
+    };
+  }
+
+  /** Keeps the time of proofs just made in the page, the last of each circuit: the next transfer's estimate. */
+  async #keepLastProof(calls: readonly ProofCall[]): Promise<void> {
+    const inPage = this.platform.prover;
+    if (inPage === undefined || calls.length === 0) return;
+    const circuits = { ...(this.#lastProof?.circuits ?? {}) };
+    for (const call of calls) circuits[call.circuit] = call.ms;
+    this.#lastProof = { circuits, threads: inPage.threads, at: new Date().toISOString() };
+    await this.platform.storage.set(LAST_PROOF, this.#lastProof).catch(() => undefined);
+  }
+
+  /** Downloads what is missing of the proving material from `source`; `onChange` follows it. */
+  async downloadMaterial(source: string, onChange?: () => void): Promise<void> {
+    const inPage = this.platform.prover;
+    if (inPage === undefined) throw new Error("this platform has no prover of its own");
+    await inPage.material.download(source, onChange);
+  }
+
+  /** Deletes the proving material held, and ends the prover that held it in memory. */
+  async deleteMaterial(): Promise<void> {
+    const inPage = this.platform.prover;
+    if (inPage === undefined) return;
+    inPage.stop("the proving material was deleted");
+    await inPage.material.delete();
+  }
+
+  /** Ends the proof under way in the page, a test transaction's or a transfer's. */
+  stopProver(): void {
+    this.platform.prover?.stop();
+  }
+
+  /**
+   * Proves the two test transactions, of made-up keys, one after the other: for each its time, the threads, the
+   * prover's memory and the hash of what was proved. Nothing of the wallet is in them, and nothing is sent anywhere.
+   */
+  async proveTests(onChange?: () => void): Promise<void> {
+    const inPage = this.platform.prover;
+    if (inPage === undefined) throw new Error("this platform has no prover of its own");
+    if (inPage.unavailable !== undefined) throw new Error(inPage.unavailable);
+    if (!inPage.material.complete) throw new Error(`the prover needs its proving material: ${inPage.material.status.files} of ${MATERIAL_FILES.length} files are held`);
+    if (this.#testing) return;
+    this.#testing = true;
+    const { ledger } = this.platform;
+    try {
+      const transactions = await inPage.testTransactions();
+      this.#tests = transactions.map((t) => ({ name: t.name, label: t.label, state: "waiting", proofs: 0, ms: 0, threads: inPage.threads, memoryBytes: 0, hash: null, bytes: null, error: "" }));
+      this.testProved.clear();
+      onChange?.();
+      let stopped = false;
+      for (const [at, transaction] of transactions.entries()) {
+        const put = (change: Partial<TestProof>): void => {
+          this.#tests = this.#tests.map((t, i) => (i === at ? { ...t, ...change } : t));
+          onChange?.();
+        };
+        if (stopped) {
+          put({ state: "stopped" });
+          continue;
+        }
+        put({ state: "running", threads: inPage.threads });
+        const calls: ProofCall[] = [];
+        const started = this.platform.now();
+        try {
+          const unproven = ledger.Transaction.deserialize("signature", "pre-proof", "pre-binding", transaction.bytes);
+          const proven = await unproven.prove(inPage.provider(calls), ledger.CostModel.initialCostModel());
+          const bound = proven.bind();
+          const bytes = bound.serialize();
+          this.testProved.set(transaction.name, bytes);
+          put({ state: "done", proofs: calls.length, ms: this.platform.now() - started, memoryBytes: inPage.memoryBytes, hash: bound.transactionHash(), bytes: bytes.length });
+          await this.#keepLastProof(calls);
+        } catch (e) {
+          stopped = e instanceof ProofStopped;
+          put({ state: stopped ? "stopped" : "failed", ms: this.platform.now() - started, error: stopped ? "" : e instanceof Error ? e.message : String(e) });
+        }
+      }
+    } finally {
+      this.#testing = false;
+      onChange?.();
+    }
+  }
+
+  /**
+   * What a transfer would spend, from what the wallet holds now: the coins, the change, the root's height and how
+   * many proofs it needs. No request is made and nothing is proved; throws what is wrong with the request.
+   */
+  planSend(request: TransferRequest): SendPlan {
+    decodeShieldedAddress(request.to, this.network);
+    const coins = chooseCoins(spendable(this.shielded, request.type), request.amount);
+    const spent = coins.reduce((n, c) => n + c.value, 0n);
+    if (spent < request.amount) throw new Error("the wallet's coins that can be spent now do not hold that amount");
+    const change = spent - request.amount;
+    return {
+      type: request.type,
+      amount: request.amount.toString(),
+      to: request.to.trim(),
+      inputs: coins.map((c) => ({ position: c.position, value: c.value.toString() })),
+      change: change === 0n ? null : change.toString(),
+      rootHeight: this.shielded.state.manifest?.height ?? null,
+      proofs: { "midnight/zswap/spend": coins.length, "midnight/zswap/output": change === 0n ? 1 : 2, "midnight/dust/spend": 1 },
+    };
   }
 
   /** The transfer under review or prepared, in public values; null for none. */
@@ -758,8 +974,13 @@ export class Wallet {
    * run (`checkSend`).
    */
   async reviewSend(request: TransferRequest, onStep?: OnSendStep): Promise<TransferReview> {
-    const settings = this.#transferSettings();
+    this.#transferSettings();
     this.cancelSend();
+    return this.#review(request, onStep);
+  }
+
+  async #review(request: TransferRequest, onStep?: OnSendStep): Promise<TransferReview> {
+    const settings = this.#transferSettings();
     if (this.#syncing !== undefined) await this.#syncing;
     const notes: string[] = [];
     const { lead, draft } = await this.#build(request, settings, false, notes, onStep);
@@ -811,13 +1032,15 @@ export class Wallet {
     const settings = this.#transferSettings();
     try {
       const prepared = await this.#finish(reviewing, settings, (progress) => {
-        if (this.#reviewing === reviewing) onStep?.(progress);
+        // The steps of a transfer that was cancelled are still told: its last one, as cancelled.
+        if (this.#reviewing === reviewing || reviewing.cancelled) onStep?.(progress);
       });
       if (this.#reviewing === reviewing) {
         this.#reviewing = undefined;
         this.prepared = prepared;
         this.#preparedFrom = reviewing;
       }
+      if (this.prover === undefined) await this.#keepLastProof(prepared.review.proofs);
       return prepared.review;
     } catch (e) {
       reviewing.review = { ...reviewing.review, checks: "failed", problem: e instanceof Error ? e.message : String(e) };
@@ -841,6 +1064,7 @@ export class Wallet {
    * proof at the proof server) ends on its own and its result is dropped. A submission that started is not stopped.
    */
   cancelSend(): void {
+    this.#sendRun += 1;
     const reviewing = this.#reviewing;
     if (reviewing !== undefined) {
       reviewing.cancelled = true;
@@ -849,6 +1073,38 @@ export class Wallet {
     this.prepared = undefined;
     this.#preparedFrom = undefined;
     this.#reviewing = undefined;
+  }
+
+  /**
+   * A whole transfer in one call, as Send now runs it: the sync when the last one is old, the build, the root against
+   * the node, the proofs, the check, the node's verdict, then the submission. `onStep` follows every step. A
+   * `cancelSend` before the submission starts ends it with nothing submitted; throws a `TransferFailure` whose message
+   * is the whole text for the user when it ends before its submission.
+   */
+  async send(request: TransferRequest, onStatus?: (status: string) => void, onStep?: OnSendStep): Promise<SentTransfer> {
+    const cancelled = "Cancelled: nothing was submitted, and no coin is marked spent.";
+    this.cancelSend();
+    const run = this.#sendRun;
+    try {
+      await this.#review(request, onStep);
+    } catch (e) {
+      throw e instanceof TransferFailure ? e : new TransferFailure(failureText([], e));
+    }
+    if (this.#sendRun !== run) {
+      this.cancelSend();
+      throw new TransferFailure(cancelled);
+    }
+    const review = await this.checkSend(onStep);
+    if (review.checks !== "passed") {
+      const was = this.#sendRun !== run;
+      this.cancelSend();
+      throw new TransferFailure(was ? cancelled : (review.problem ?? "A check failed. Nothing was submitted."));
+    }
+    if (this.#sendRun !== run || this.prepared === undefined) {
+      this.cancelSend();
+      throw new TransferFailure(cancelled);
+    }
+    return this.submitSend(onStatus, onStep);
   }
 
   /**
@@ -906,7 +1162,7 @@ export class Wallet {
       if (sent.finalized !== null) record.finalized = sent.finalized;
       if (sent.toInBlockMs !== null) record.toInBlockMs = sent.toInBlockMs;
       if (sent.toFinalizedMs !== null) record.toFinalizedMs = sent.toFinalizedMs;
-      submit("done", sent.finalized !== null ? `finalized at height ${sent.finalized.height}` : sent.inBlock !== null ? `in block ${sent.inBlock.height}, not finalized yet` : "the node took it; no block yet");
+      submit("done", sent.finalized !== null ? `finalized at height ${sent.finalized.height.toLocaleString("en-US")}` : sent.inBlock !== null ? `in block ${sent.inBlock.height.toLocaleString("en-US")}, not finalized yet` : "the node took it; no block yet");
     } catch (e) {
       record.error = e instanceof Error ? e.message : String(e);
       // The node's own refusal, or its report that it dropped the transaction: nothing was spent.
@@ -1039,6 +1295,7 @@ export class Wallet {
       parameters: this.parameters,
       send: {
         prover: this.prover ?? null,
+        proving: this.#proving(),
         node: this.node ?? null,
         prepared: this.reviewed,
         sent: this.transfers,
@@ -1119,6 +1376,7 @@ export class Wallet {
   /** Forgets the secret keys and stops following. What was synced stays in storage, under the wallet's public identifier. */
   close(): void {
     this.stopFollowing();
+    this.cancelSend();
     clearKeys(this.keys);
   }
 

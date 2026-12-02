@@ -5,24 +5,29 @@
  * 1. **Draft** (`draftTransfer`): the coins and their paths, the payment and the change (`./shielded.ts`); the fee
  *    from a Dust coin (`./dust.ts`). Local work of a fraction of a second, after which what the transfer spends and
  *    costs is known.
- * 2. **Checks** (the draft's `finish`): the root compared with the node's own, when a node is given; the proofs and
- *    the binding at the proof server, then the wallet SDK's check (`./prove.ts`); the node's verdict on the finished
- *    transaction. Nothing is sent to the chain, and the private-sync server receives no request.
+ * 2. **Checks** (the draft's `finish`): the root compared with the node's own, when a node is given; the proofs, made
+ *    by the prover in the page (`../prove/`) or, when one is set, at a proof server, and the binding; then the wallet
+ *    SDK's check (`./prove.ts`); the node's verdict on the finished transaction. Nothing is sent to the chain, and
+ *    the private-sync server receives no request.
  * 3. **Submit** (`submitPrepared`): the finished transaction goes to the node, which is followed to finality
  *    (`./node.ts`). This spends the coins and cannot be undone.
  *
- * Each step has a state (`TransferStep`), and a draft can be cancelled: it stops before its next step (a proof under
- * way at the proof server ends on its own, and its result is dropped). A node that does not answer a step within 20
- * seconds fails it (`withNode`).
+ * Each step has a state (`TransferStep`), and a draft can be cancelled: it stops before its next step. A proof under
+ * way in the page is ended with its prover; one at a proof server ends on its own, and its result is dropped. A node
+ * that does not answer a step within 20 seconds fails it (`withNode`).
  *
- * What each party sees: the proof server, the coins' secrets (it must be the user's own); the node, the finished
- *   transaction, as every node will; the private-sync server, nothing at the time of the transfer.
+ * What each party sees: with the prover in the page, nobody sees the coins' secrets; a proof server is given them (it
+ *   must be the user's own); the node, the finished transaction, as every node will; the private-sync server, nothing
+ *   at the time of the transfer.
  */
 
 import type { FinalizedTransaction } from "@midnightntwrk/ledger-v9";
 
 import type { WalletKeys } from "../keys.js";
 import { equalBytes, fromHex } from "../lib/bytes.js";
+
+/** A height as the page writes one: "3,678,310". */
+const height = (n: number): string => n.toLocaleString("en-US");
 import type { Platform } from "../platform/types.js";
 import type { DustWallet } from "../sync/dust.js";
 import type { ShieldedWallet } from "../sync/shielded.js";
@@ -46,8 +51,8 @@ export interface TransferRequest {
 
 export interface TransferSettings {
   readonly network: string;
-  /** The proof server's base URL. */
-  readonly prover: string;
+  /** The proof server's base URL; without one the transfer is proved by the prover in the page (`Platform.prover`). */
+  readonly prover?: string;
   /** The node's WebSocket URL; without one the transfer can be prepared and checked, not submitted. */
   readonly node?: string;
 }
@@ -199,8 +204,9 @@ export async function draftTransfer(
       return value;
     } catch (error) {
       dropWaiting();
-      put({ step: name, state: "failed", ms: platform.now() - started, note: "" });
-      throw error;
+      // A step that ended because the transfer was cancelled under it (a proof stopped with its prover) is cancelled.
+      put({ step: name, state: cancelled ? "cancelled" : "failed", ms: platform.now() - started, note: "" });
+      throw cancelled ? new TransferCancelled() : error;
     }
   };
   if (dust === undefined) throw new Error("the wallet has no Dust key: it cannot pay a fee");
@@ -216,7 +222,7 @@ export async function draftTransfer(
       const coins = chooseCoins(spendable(shielded, request.type), request.amount);
       return shieldedTransfer(ledger, kernel, keys, shielded, { coins, recipient, amount: request.amount });
     },
-    (t) => `${t.inputs.length} coin${t.inputs.length === 1 ? "" : "s"} spent against the root of height ${t.rootHeight}; ${t.change === null ? "no change" : "change back to this wallet"}`,
+    (t) => `${t.inputs.length} coin${t.inputs.length === 1 ? "" : "s"} spent against the root of height ${height(t.rootHeight)}; ${t.change === null ? "no change" : "change back to this wallet"}`,
   );
   const base = ledger.Transaction.fromParts(settings.network, transfer.offer);
 
@@ -235,7 +241,7 @@ export async function draftTransfer(
       const ttl = new Date(Date.now() + INTENT_TTL_MS);
       return { from, goodUntil, parameters, ...payFeeWithDust(ledger, keys, { network: settings.network, base, local, from, ttl, parameters }) };
     },
-    (p) => `${(Number(p.fee / 10n ** 9n) / 1e6).toFixed(6)} DUST from chain ${p.from.chain.index}, dated ${p.from.ctime.toISOString().slice(11, 19)} UTC (height ${p.from.height})`,
+    (p) => `${(Number(p.fee / 10n ** 9n) / 1e6).toFixed(6)} DUST from chain ${p.from.chain.index}, dated ${p.from.ctime.toISOString().slice(11, 19)} UTC (height ${height(p.from.height)})`,
   );
 
   const figures = {
@@ -273,16 +279,31 @@ export async function draftTransfer(
             if (!equalBytes(root, fromHex(transfer.root, 32))) throw new Error(`the node's Zswap root after height ${manifest.height} is not the one the wallet's paths lead to`);
             return true;
           }),
-        () => `the node's Zswap root after height ${manifest.height} is the wallet's`,
+        () => `the node's Zswap root after height ${height(manifest.height)} is the wallet's`,
       );
     }
 
     // The proofs, the binding and the check.
     const proofs: ProofCall[] = [];
+    const inPage = settings.prover === undefined ? platform.prover : undefined;
     const finished: FinalizedTransaction = await step(
       "Proofs",
-      () => proveAndBind(ledger, proofServer(ledger, platform.fetch, settings.prover, platform.now, proofs), paid.transaction),
-      () => `${proofs.length} proof${proofs.length === 1 ? "" : "s"} (${proofs.map((p) => p.circuit.replace(/^midnight\//, "")).join(", ")}), then bound`,
+      () => {
+        if (settings.prover !== undefined) return proveAndBind(ledger, proofServer(ledger, platform.fetch, settings.prover, platform.now, proofs), paid.transaction);
+        if (inPage === undefined) throw new Error("no prover: this platform has none of its own, and no proof server is set");
+        // The step's note counts the proofs as they are made: one takes from 5 to 25 seconds.
+        return proveAndBind(
+          ledger,
+          inPage.provider(proofs, (made, asked) => {
+            if (!cancelled) put({ step: "Proofs", state: "running", ms: 0, note: `${made} of ${asked} proofs made` });
+          }),
+          paid.transaction,
+        );
+      },
+      () =>
+        `${proofs.length} proof${proofs.length === 1 ? "" : "s"} (${proofs.map((p) => p.circuit.replace(/^midnight\//, "")).join(", ")}), ${
+          inPage === undefined ? "at the proof server" : `in this page with ${inPage.threads} thread${inPage.threads === 1 ? "" : "s"}`
+        }, then bound`,
     );
     await step(
       "Check",
@@ -319,6 +340,8 @@ export async function draftTransfer(
   };
   const cancel = (): void => {
     cancelled = true;
+    // A proof under way in the page ends now, with its prover.
+    if (settings.prover === undefined) platform.prover?.stop("the transfer was cancelled");
   };
   return { review: { ...figures, checks: "running", problem: null, hash: null, bytes: null, proofs: [], steps, rootChecked: false, nodeAccepts: false }, finish, cancel };
 }

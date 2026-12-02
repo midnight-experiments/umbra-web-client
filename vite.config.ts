@@ -10,16 +10,24 @@ import { PUBLIC_NODE, PUBLIC_SERVER } from "./src/net/public.js";
 // calls that path of its own origin needs no such setting. With no UMBRA_SERVER it forwards to the public Preprod
 // server, which allows only this dev server's own origins (port 10572).
 //
-// Sending goes the same way: `/prover/…` to the proof server PROOF_SERVER names (the user's own: it is given the
-// coins' secrets), and `/midnight-node`, a WebSocket, to the node MIDNIGHT_NODE names, by default the public Preprod
-// node. The node is sent no `Origin` header, which it would compare with its own list.
+// Sending goes the same way: `/midnight-node`, a WebSocket, to the node MIDNIGHT_NODE names, by default the public
+// Preprod node; the node is sent no `Origin` header, which it would compare with its own list. A transfer is proved in
+// the page; `/srs/…` goes to the source of the prover's public proving material, PROVING_MATERIAL, by default the
+// ledger's own (`https://srs.midnight.network`), which answers no page on another origin. `/prover/…` goes to the
+// proof server PROOF_SERVER names, for a wallet set to use one (the user's own: it is given the coins' secrets).
+//
+// The page's prover runs on threads that share one WebAssembly memory. A browser gives a page shared memory only when
+// it is cross-origin isolated: the two headers below, on every answer of this server.
 const target = process.env.UMBRA_SERVER ?? PUBLIC_SERVER;
 const prover = process.env.PROOF_SERVER ?? "http://127.0.0.1:10573";
 const node = process.env.MIDNIGHT_NODE ?? PUBLIC_NODE;
+const material = process.env.PROVING_MATERIAL ?? "https://srs.midnight.network";
+const headers = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
 type Proxied = { on(event: "proxyReqWs", handler: (request: { removeHeader(name: string): void }) => void): void };
 const proxy = {
   "/umbra": { target, changeOrigin: true, ws: true, rewrite: (path: string) => path.replace(/^\/umbra/, "") },
   "/prover": { target: prover, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/prover/, "") },
+  "/srs": { target: material, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/srs/, "") },
   "/midnight-node": {
     target: node,
     changeOrigin: true,
@@ -46,6 +54,6 @@ export default defineConfig({
   worker: { format: "es", plugins: () => [wasm()] },
   build: { target: "esnext" },
   optimizeDeps: { exclude: ["@midnightntwrk/ledger-v9"] },
-  server: { host: "127.0.0.1", port: 10572, strictPort: true, proxy },
-  preview: { host: "127.0.0.1", port: 10572, strictPort: true, proxy },
+  server: { host: "127.0.0.1", port: 10572, strictPort: true, proxy, headers },
+  preview: { host: "127.0.0.1", port: 10572, strictPort: true, proxy, headers },
 });

@@ -27,8 +27,9 @@ import type { Padding } from "../pir/reader.js";
 import { addressBookEntries } from "../send/address-book.js";
 import { amountTyped, parseUnits } from "../send/amount.js";
 import { keptText, outcomeText } from "../send/outcome.js";
+import { MATERIAL_FILES, materialUrl } from "../prove/material.js";
 import type { TransferReview, TransferStep } from "../send/transfer.js";
-import type { ChainView, CoinView, SentTransfer, SyncReport, WalletOptions } from "../wallet.js";
+import { type ChainView, type CoinView, estimateProofs, type LastProof, type ProvingView, type SendPlan, type SentTransfer, type SyncReport, type WalletOptions } from "../wallet.js";
 import type { Reply, Request, State } from "../worker.js";
 import { IndexedDbStorage } from "../storage/indexeddb.js";
 import { deleteUnder } from "../storage/storage.js";
@@ -63,8 +64,16 @@ interface Config {
   follow: boolean;
   /** Blocks to wait before reading what the scan found (the manifest, the masks, the calls); 0: at once. */
   delay: number;
-  /** The proof server a transfer is proved at, and the node it is submitted to. */
+  /**
+   * Where a transfer is proved: `page`, the prover inside this page (the default), or `server`, the proof server at
+   * `prover`. `material` is where the page's prover downloads its proving material from, and `threads` its pool's
+   * size (0: as many as the page allows).
+   */
+  proving: "page" | "server";
   prover: string;
+  material: string;
+  threads: number;
+  /** The node a transfer is submitted to. */
   node: string;
 }
 
@@ -76,6 +85,7 @@ declare const __MIDNIGHT_NODE__: string;
 const PROXY = {
   server: `${location.origin}/umbra`,
   prover: `${location.origin}/prover`,
+  material: `${location.origin}/srs`,
   node: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/midnight-node`,
 };
 
@@ -91,8 +101,13 @@ const defaultConfig = (): Config => ({
   follow: true,
   // 0: what the scan finds is read at once.
   delay: 0,
-  // No public proof server: the page's own path to the user's.
+  // A transfer is proved in this page. A proof server is a second choice: there is no public one, so its default is
+  // the page's own path to the user's.
+  proving: "page",
   prover: defaultAddress(__PROOF_SERVER__, PROXY.prover),
+  // The public source of the proving material answers no page on another origin: this page's own path to it.
+  material: PROXY.material,
+  threads: 0,
   node: defaultAddress(__MIDNIGHT_NODE__, PROXY.node, PUBLIC_NODE),
 });
 
@@ -124,16 +139,18 @@ let ready: Promise<void>;
 /** Rises at each Logout: a request of an earlier session changes nothing on the screens when it ends. */
 let session = 0;
 let nextId = 1;
-const waiting = new Map<number, { resolve: (state: State | undefined) => void; reject: (error: Error) => void }>();
+/** A request's answer: the wallet's state, and for some requests a value of their own. */
+type Answer = Omit<Extract<Reply, { id: number }>, "id" | "error">;
+const waiting = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>();
 /** When the last sync ended, for the sync made on coming back to the page. */
 let lastSync = 0;
 
 /**
- * A transfer in the Send sheet: the form, the preparation of its figures, the review (its checks run in the background,
- * and it then waits for a confirmation), the submission.
+ * A transfer in the Send sheet: the form; the review, worked out from what the wallet holds with no request and no
+ * proof; the sending, every step from the build to the submission; its outcome.
  */
 interface SendState {
-  phase: "form" | "preparing" | "review" | "sending" | "done";
+  phase: "form" | "review" | "sending" | "done";
   /** Which opening of the sheet this form belongs to: a sync that ends after another opening changes nothing on it. */
   opening: number;
   /** The form's values, kept across the sheet's redraws. */
@@ -153,11 +170,16 @@ interface SendState {
   notes: readonly string[];
   /** What the node reported, in order. */
   statuses: string[];
-  /** The review being sent: the wallet no longer holds it once the node is handed the transaction. */
+  /** What the form asked for, and what it would spend: the review shows these. */
+  request: { type: string; amount: string; to: string } | undefined;
+  plan: SendPlan | undefined;
+  /** The transfer being sent, once it is built: its fee, and its hash once it is proved. */
   review: TransferReview | undefined;
-  /** Cancel was pressed while a transfer about to be sent was being built again. */
+  /** Cancel was pressed while the transfer was being sent. */
   cancelling: boolean;
+  /** How it ended: the record of a transfer that was submitted, or the text of one that was not. */
   result: SentTransfer | undefined;
+  failure: string;
 }
 let openings = 0;
 const newSend = (): SendState => ({
@@ -174,14 +196,17 @@ const newSend = (): SendState => ({
   steps: [],
   notes: [],
   statuses: [],
+  request: undefined,
+  plan: undefined,
   review: undefined,
   cancelling: false,
   result: undefined,
+  failure: "",
 });
 
 type Tab = "wallet" | "details" | "config";
 /** The three addresses of Config, each with a Test button. */
-type UrlKey = "server" | "prover" | "node";
+type UrlKey = "server" | "prover" | "material" | "node";
 interface UrlTest {
   readonly state: "running" | "ok" | "failed";
   readonly text: string;
@@ -227,9 +252,15 @@ function onReply(reply: Reply): void {
     if (reply.event === "send-steps") {
       ui.send.steps = reply.steps;
       ui.send.notes = reply.notes;
-      // A build after an expired root has other figures: the state brings its review.
+      // The transfer's figures once it is built: its fee, and its hash once it is proved.
+      if (reply.review !== null) ui.send.review = reply.review;
       if (reply.state !== undefined) ui.state = reply.state;
       drawSend();
+      return;
+    }
+    if (reply.event === "proving") {
+      if (ui.state !== undefined) ui.state = { ...ui.state, view: { ...ui.state.view, send: { ...ui.state.view.send, proving: reply.proving } } };
+      drawProving();
       return;
     }
     if (reply.event === "send-status") {
@@ -250,7 +281,7 @@ function onReply(reply: Reply): void {
   const entry = waiting.get(reply.id);
   waiting.delete(reply.id);
   if (reply.error !== undefined) entry?.reject(new Error(reply.error));
-  else entry?.resolve(reply.state);
+  else entry?.resolve(reply);
 }
 
 /**
@@ -289,7 +320,8 @@ function stopWorkers(): void {
   waiting.clear();
 }
 
-async function call(request: Request, transfer: Transferable[] = []): Promise<State | undefined> {
+/** A request to the wallet's worker, and its whole answer. */
+async function ask(request: Request, transfer: Transferable[] = []): Promise<Answer> {
   const asked = worker;
   await ready;
   if (asked !== worker) throw new Error("the wallet was logged out");
@@ -298,6 +330,11 @@ async function call(request: Request, transfer: Transferable[] = []): Promise<St
     waiting.set(id, { resolve, reject });
     asked.postMessage({ id, request }, transfer);
   });
+}
+
+/** A request whose answer is the wallet's state. */
+async function call(request: Request, transfer: Transferable[] = []): Promise<State | undefined> {
+  return (await ask(request, transfer)).state;
 }
 
 async function run(what: string, request: Request): Promise<boolean> {
@@ -346,7 +383,8 @@ function walletOptions(config: Config): WalletOptions {
     padding: config.padding,
     maxCalls: 4,
     delayBlocks: config.delay,
-    ...(config.prover.trim() === "" ? {} : { prover: config.prover.trim() }),
+    ...(config.proving !== "server" || config.prover.trim() === "" ? {} : { prover: config.prover.trim() }),
+    ...(config.threads > 0 ? { threads: config.threads } : {}),
     ...(config.node.trim() === "" ? {} : { node: config.node.trim() }),
   };
 }
@@ -1051,8 +1089,52 @@ function transfersSection(s: State): string {
             </div>`;
           })
           .join("")}</div>
-        <p class="small dim">A transfer is built from what the last sync holds, with no request to the private-sync server: the coins' paths, and a Dust coin's two paths for the fee. Its proofs are made at the proof server set in Config; the node receives the finished transaction.</p>`,
+        <p class="small dim">A transfer is built from what the last sync holds, with no request to the private-sync server: the coins' paths, and a Dust coin's two paths for the fee. Its proofs are made by the prover in this page, or at the proof server when Config sets one; the node receives the finished transaction.</p>`,
   );
+}
+
+const TEST_TONE: Readonly<Record<ProvingView["tests"][number]["state"], string>> = { waiting: "", running: "accent", done: "success", failed: "warning", stopped: "" };
+
+/** The Prover section's content: the material, the threads, the last proofs, and the test transactions. */
+function proverBody(s: State): string {
+  const p = s.view.send.proving;
+  const ready = p.unavailable === null && p.material.files === p.material.of;
+  const sending = ui.send.phase === "sending";
+  const tests =
+    p.tests.length === 0
+      ? ""
+      : table(
+          [["Transaction"], ["State"], ["Time", true], ["Threads", true], ["Memory", true], ["Hash"]],
+          p.tests.map((test) => [
+            esc(test.label),
+            `${badge(test.state, TEST_TONE[test.state])}${test.error === "" ? "" : `<br /><span class="small bad break">${esc(test.error)}</span>`}`,
+            test.state === "done" || test.state === "failed" || test.state === "stopped" ? ms(test.ms) : "–",
+            String(test.threads),
+            test.memoryBytes > 0 ? mebibytes(test.memoryBytes) : "–",
+            test.hash === null ? "–" : `<span class="mono break">${esc(test.hash)}</span>`,
+          ]),
+        );
+  return `<p class="small dim">The ledger's own prover runs in this page, compiled to WebAssembly with a pool of threads: a transfer's proofs are made here, and the coins' secret keys do not leave the page. It needs the proving material, ${p.material.of} public files (${megabytes(p.material.total)}), downloaded once and checked against the hashes the ledger expects, then checked again each time a transaction is proved.</p>
+    ${p.kind === "server" ? `<p class="small">Config sets a proof server, <span class="mono break">${esc(p.server ?? "")}</span>: a transfer is proved there, from the coins' secret keys, and not here. The test transactions below still run in this page.</p>` : ""}
+    ${p.unavailable === null ? "" : `<p class="bad small">This page cannot prove: ${esc(p.unavailable)}.</p>`}
+    ${materialBlock(p, true)}
+    ${pairs([
+      ["Threads", `${p.threads} of at most ${p.maxThreads}`],
+      ["The prover's memory after its last proof", p.memoryBytes > 0 ? mebibytes(p.memoryBytes) : "none made in this session"],
+    ])}
+    <p class="small" id="prover-last">Last proofs made here: ${p.last === null ? "none yet" : `${lastProofText(p.last)}; ${esc(p.last.at.slice(0, 19).replace("T", " "))} UTC`}.</p>
+    <div class="actions">
+      <button type="button" data-action="prove-tests" ${!ready || p.testing || sending ? "disabled" : ""}>${p.testing ? "Proving…" : "Prove the test transactions"}</button>
+      ${p.testing ? `<button type="button" data-action="stop-prover">Cancel this proof</button>` : ""}
+    </div>
+    ${tests}
+    <p class="small dim">Two transactions of made-up keys: a Zswap transfer of 3 proofs and a Dust spend of 1. Nothing of this wallet is in them, and nothing is sent. Cancel ends the proof under way with its prover; the next proof starts a new one.</p>`;
+}
+
+function proverSection(s: State): string {
+  const p = s.view.send.proving;
+  const under = p.kind === "server" ? "A proof server is set" : p.unavailable !== null ? "Not available in this page" : p.material.files === p.material.of ? "In this page" : "Needs its proving material";
+  return section("prover", "Prover", under, () => `<div id="prover-body">${proverBody(s)}</div>`);
 }
 
 function detailsTab(): string {
@@ -1118,7 +1200,7 @@ function detailsTab(): string {
         ${all.length > EARLIER_SHOWN ? `<div class="actions"><button type="button" data-action="sheet" data-sheet="syncs">See all ${plural(all.length, "sync")}</button></div>` : ""}`,
   );
 
-  return syncSection(s, true) + syncSection(s, false) + updateSection(s) + socketSection(s) + transfersSection(s) + sizes + scan + parameters + earlier;
+  return syncSection(s, true) + syncSection(s, false) + updateSection(s) + socketSection(s) + transfersSection(s) + proverSection(s) + sizes + scan + parameters + earlier;
 }
 
 // ── the Config tab ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -1246,6 +1328,17 @@ async function testProver(base: string): Promise<string> {
   return `version ${version}; ${ready.status === "ok" ? "ready" : `status ${String(ready.status)}`}, ${int((ready.jobsProcessing ?? 0) + (ready.jobsPending ?? 0))} of ${int(ready.jobCapacity ?? 0)} jobs in use`;
 }
 
+/** The proving material's source: its smallest file read, and its hash compared with the one the ledger expects. */
+async function testMaterial(base: string): Promise<string> {
+  const file = MATERIAL_FILES.reduce((a, b) => (b.bytes < a.bytes ? b : a));
+  const response = await fetch(materialUrl(base, file.path), { signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
+  if (response.status !== 200) throw new Error(`${file.path} answered ${response.status}`);
+  const read = new Uint8Array(await response.arrayBuffer());
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", read)), (b) => b.toString(16).padStart(2, "0")).join("");
+  if (read.length !== file.bytes || hash !== file.sha256) throw new Error(`${file.path} is not the file the ledger expects (${int(read.length)} bytes, hash ${hash.slice(0, 16)}…)`);
+  return `its smallest file, ${file.path} (${int(file.bytes)} bytes), has the hash the ledger expects`;
+}
+
 /** The node: its chain's name, its genesis against the one expected, and its finalized height. Nothing is submitted. */
 function testNode(address: string, genesis: string): Promise<string> {
   return withSocket<string>(address.trim(), (socket, done, fail) => {
@@ -1302,7 +1395,14 @@ async function testUrl(which: UrlKey): Promise<void> {
   drawTest(which);
   const started = performance.now();
   try {
-    const found = which === "server" ? await testServer(typed("c-server"), genesis) : which === "prover" ? await testProver(typed("c-prover")) : await testNode(typed("c-node"), genesis);
+    const found =
+      which === "server"
+        ? await testServer(typed("c-server"), genesis)
+        : which === "prover"
+          ? await testProver(typed("c-prover"))
+          : which === "material"
+            ? await testMaterial(typed("c-material"))
+            : await testNode(typed("c-node"), genesis);
     ui.tests[which] = { state: "ok", text: `Works (${ms(performance.now() - started)}): ${found}.` };
   } catch (error) {
     // A direct address that fails may still be reached through this page's own path, which the dev server forwards.
@@ -1312,9 +1412,13 @@ async function testUrl(which: UrlKey): Promise<void> {
   drawTest(which);
 }
 
+/** The most threads the page's prover takes here: the processors the browser reports, 8 at most. */
+const MAX_PROVER_THREADS = Math.max(1, Math.min(8, navigator.hardwareConcurrency ?? 2));
+
 function configTab(): string {
   const c = ui.config;
   const open = ui.state !== undefined;
+  const lastProof = ui.state?.view.send.proving.last;
   const option = (value: string, text: string, chosen: string): string => `<option value="${esc(value)}" ${value === chosen ? "selected" : ""}>${esc(text)}</option>`;
   const tested = (which: UrlKey): string => {
     const t = ui.tests[which];
@@ -1327,9 +1431,19 @@ function configTab(): string {
       <div class="field wide"><label for="c-server">UmbraDB server (base URL)</label>
         <div class="with-button"><input id="c-server" data-config="server" value="${esc(c.server)}" spellcheck="false" />${testButton("server")}</div>${tested("server")}
         <p class="hint">The private-sync server the wallet syncs from; by default the public Preprod server, <span class="mono break">${esc(PUBLIC_SERVER)}</span>. A server on another origin answers this page only when its <span class="mono">apiCorsOrigins</span> setting allows <span class="mono break">${esc(location.origin)}</span>; the public one allows <span class="mono break">http://127.0.0.1:10572</span> and <span class="mono break">http://localhost:10572</span>. For a server that does not allow it, <span class="mono break">${esc(PROXY.server)}</span> is this page's own path, which the dev server forwards to the server it was started with, or to the public one.</p></div>
-      <div class="field wide"><label for="c-prover">Proof server (base URL)</label>
+      <div class="field wide"><label for="c-proving">Prover</label><select id="c-proving" data-config="proving">${option("page", "In this page (WebAssembly)", c.proving)}${option("server", "External proof server", c.proving)}</select>
+        <p class="hint" data-proving="page" ${c.proving === "page" ? "" : "hidden"}>A transfer's proofs are made in this page, and the coins' secret keys do not leave it. ${
+          lastProof === undefined || lastProof === null ? "A transfer takes about a minute to prove on a laptop." : `The last proofs made here: ${lastProofText(lastProof)}.`
+        }</p>
+        <p class="hint" data-proving="server" ${c.proving === "server" ? "" : "hidden"}>A transfer's proofs are made at the proof server below, which is given the coins' secret keys: it must be your own. It proves in a few seconds.</p></div>
+      <div class="field wide" data-proving="server" ${c.proving === "server" ? "" : "hidden"}><label for="c-prover">Proof server (base URL)</label>
         <div class="with-button"><input id="c-prover" data-config="prover" value="${esc(c.prover)}" spellcheck="false" />${testButton("prover")}</div>${tested("prover")}
-        <p class="hint">A transfer's proofs are made from the coins' secret keys: the proof server must be your own. <span class="mono break">${esc(PROXY.prover)}</span> is this page's proxy to it.</p></div>
+        <p class="hint"><span class="mono break">${esc(PROXY.prover)}</span> is this page's own path, which the dev server forwards to the proof server it was started with.</p></div>
+      <div class="field wide" data-proving="page" ${c.proving === "page" ? "" : "hidden"}><label for="c-material">Proving material (base URL)</label>
+        <div class="with-button"><input id="c-material" data-config="material" value="${esc(c.material)}" spellcheck="false" />${testButton("material")}</div>${tested("material")}
+        <p class="hint">Where the page's prover downloads its proving material from, once: ${MATERIAL_FILES.length} public files (29.95 MB), each checked against the hash the ledger expects. The public source, <span class="mono break">https://srs.midnight.network/</span>, answers no page on another origin: <span class="mono break">${esc(PROXY.material)}</span> is this page's own path, which the dev server forwards to it.</p></div>
+      <div class="field" data-proving="page" ${c.proving === "page" ? "" : "hidden"}><label for="c-threads">Threads of the page's prover</label><input id="c-threads" type="number" min="1" max="${MAX_PROVER_THREADS}" data-config="threads" value="${c.threads > 0 ? Math.min(c.threads, MAX_PROVER_THREADS) : MAX_PROVER_THREADS}" />
+        <p class="hint">By default ${MAX_PROVER_THREADS}, the most this page takes. Proving gains little past 2.</p></div>
       <div class="field wide"><label for="c-node">Midnight Node RPC</label>
         <div class="with-button"><input id="c-node" data-config="node" value="${esc(c.node)}" spellcheck="false" />${testButton("node")}</div>${tested("node")}
         <p class="hint">Where a transfer is submitted, after the node's verdict and a second reading of the root it states. Empty: no node, and nothing can be sent. By default the public Preprod node, <span class="mono break">${esc(PUBLIC_NODE)}</span>. <span class="mono break">${esc(PROXY.node)}</span> is this page's own path, which the dev server forwards to the node it was started with, or to the public one.</p></div>
@@ -1581,70 +1695,106 @@ function addressBookList(s: State): string {
     <div class="actions"><button type="button" data-action="address-book-close">Close</button></div>`;
 }
 
+const megabytes = (n: number): string => `${(n / 1e6).toFixed(2)} MB`;
+const mebibytes = (n: number): string => `${Math.round(n / 2 ** 20)} MiB`;
+
+/** Whether a transfer can be proved now: at the proof server set, or in this page with its proving material held. */
+const canProve = (p: ProvingView): boolean => p.kind === "server" || (p.unavailable === null && p.material.files === p.material.of);
+
+/** The proving material as held, its download and its buttons: in Details' Prover section and on Send's review. */
+function materialBlock(p: ProvingView, withDelete: boolean): string {
+  const m = p.material;
+  const complete = m.files === m.of;
+  const d = m.downloading;
+  const percent = d === null ? 0 : Math.round((100 * d.done) / d.total);
+  return `${pairs([
+    ["Proving material", complete ? `${m.of} of ${m.of} files, ${megabytes(m.bytes)}` : `${m.files} of ${m.of} files held`],
+    ...(m.source === null ? [] : [["Downloaded from", `<span class="mono break">${esc(m.source)}</span>`] as const]),
+  ])}
+    ${
+      d === null
+        ? ""
+        : `<div class="progress" role="progressbar" aria-label="The proving material's download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width: ${percent}%"></span></div>
+      <p class="small dim" id="material-progress">Downloading from <span class="mono break">${esc(d.source)}</span>: ${megabytes(d.done)} of ${megabytes(d.total)}</p>`
+    }
+    ${m.problem === "" ? "" : `<p class="bad small break" id="material-problem">${esc(m.problem)}</p>`}
+    <div class="actions">
+      <button type="button" data-action="material-download" ${complete || d !== null ? "disabled" : ""}>${complete ? "Downloaded" : d !== null ? "Downloading…" : "Download the proving material"}</button>
+      ${withDelete ? `<button type="button" data-action="material-delete" ${m.files === 0 || d !== null || p.testing || ui.send.phase === "sending" ? "disabled" : ""}>Delete</button>` : ""}
+    </div>`;
+}
+
+const CIRCUIT_NAME: Readonly<Record<string, string>> = { "midnight/zswap/spend": "a Zswap spend", "midnight/zswap/output": "a Zswap output", "midnight/dust/spend": "a Dust spend" };
+/** The last proof of each circuit made in this page, as text: "a Zswap spend 24.09 s, …, with 8 threads". */
+const lastProofText = (last: LastProof): string =>
+  `${Object.entries(last.circuits)
+    .map(([circuit, time]) => `${CIRCUIT_NAME[circuit] ?? esc(circuit)} ${ms(time)}`)
+    .join(", ")}, with ${plural(last.threads, "thread")}`;
+
+/** What Send's review says of the proofs: where they are made, and how long the last ones made here took. */
+function provingNote(p: ProvingView, byCircuit: SendPlan["proofs"]): string {
+  const proofs = Object.values(byCircuit).reduce((n, count) => n + count, 0);
+  if (p.kind === "server")
+    return `<p class="small">Sending proves ${plural(proofs, "proof")} at the proof server <span class="mono break">${esc(p.server ?? "")}</span>, which is given the coins' secret keys: it must be your own.</p>`;
+  if (p.unavailable !== null) return `<p class="bad small">This page cannot prove: ${esc(p.unavailable)}.</p>`;
+  if (p.material.files !== p.material.of)
+    return `<p class="small">The prover needs its proving material before a transfer can be proved: ${p.material.of} public files (${megabytes(p.material.total)}), downloaded once from <span class="mono break">${esc(ui.config.material)}</span> and checked. ${p.material.files} of ${p.material.of} are held.</p>
+      ${materialBlock(p, false)}`;
+  const time = estimateProofs(p.last, byCircuit);
+  const estimate =
+    time === undefined || p.last === null
+      ? "not measured in this browser yet (about a minute on a laptop). Details, Prover, proves the test transactions and times them."
+      : `about ${ms(time)}, from the last proofs made here (${lastProofText(p.last)}).`;
+  return `<p class="small">Sending proves ${plural(proofs, "proof")} in this page: ${estimate} The coins' secret keys do not leave it.</p>`;
+}
+
 function sendSheet(s: State): string {
   const v = s.view;
   const send = ui.send;
-  const prepared = v.send.prepared;
 
-  if (send.phase === "preparing") {
-    return `<h2>Preparing</h2>
-      <p class="small dim">The coins and their paths, and the fee. Nothing reaches the chain yet.</p>
-      ${stepLines(send.steps.length === 0 ? [{ step: "Starting", state: "running", ms: 0, note: "" }] : send.steps)}`;
-  }
-
-  if (send.phase === "review" && prepared !== null) {
-    const t = tokenOf(prepared.type);
-    // The checks run in the worker after the figures are shown: their steps arrive one by one until the review is final.
-    const running = prepared.checks === "running";
-    const failed = prepared.checks === "failed";
-    const steps = send.steps;
-    const did = (name: string): boolean => steps.some((step) => step.step === name && step.state === "done");
-    const pending = running ? "checking…" : `<span class="bad">not checked</span>`;
+  if (send.phase === "review" && send.plan !== undefined) {
+    const plan = send.plan;
+    const t = tokenOf(plan.type);
+    const p = v.send.proving;
     const noNode = v.send.node === null;
-    const button = running
-      ? `<button class="primary" type="button" id="send-confirm" disabled>Checking tokens…</button>`
-      : failed
-        ? `<button class="primary" type="button" id="send-confirm" disabled>Cannot send</button>`
-        : `<button class="primary" type="button" id="send-confirm" data-action="send-confirm" ${noNode ? "disabled" : ""}>Send now</button>`;
     return `<h2>Review</h2>
-      <div class="send-figure"><span class="value">${units(prepared.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>
+      <div class="send-figure"><span class="value">${units(plan.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>
       ${pairs([
-        ["To", `<span class="mono break">${esc(shortAddress(prepared.to))}</span>`],
-        ["Fee", `${units(prepared.fee, 15)} DUST`],
-        ["Coins spent", `${plural(prepared.inputs.length, "coin")} of ${units(prepared.inputs.reduce((n, i) => n + BigInt(i.value), 0n).toString(), t.decimals)}`],
-        ["Change back to this wallet", prepared.change === null ? "none" : units(prepared.change, t.decimals)],
-        ["Root stated", `of height ${int(prepared.rootHeight)}${noNode ? "" : did("Root against the node") ? ", the node's too" : `, ${pending}`}`],
-        ["Node's verdict", noNode ? "not asked: no node is set" : did("Node's verdict") ? "it would take it now" : pending],
-        ["Good until", new Date(prepared.goodUntil).toLocaleTimeString()],
+        ["To", `<span class="mono break">${esc(shortAddress(plan.to))}</span>`],
+        ["Coins spent", `${plural(plan.inputs.length, "coin")} of ${units(plan.inputs.reduce((n, i) => n + BigInt(i.value), 0n).toString(), t.decimals)}`],
+        ["Change back to this wallet", plan.change === null ? "none" : units(plan.change, t.decimals)],
+        ["Root stated", plan.rootHeight === null ? "known after a sync" : `of height ${int(plan.rootHeight)}`],
       ])}
-      ${failed ? `<p class="bad small" id="send-problem">${esc(prepared.problem ?? "A check failed. Nothing was submitted.")}</p>` : ""}
-      ${sendNotes(send.notes)}
+      <h3>The coins it would spend</h3>
+      ${pairs(plan.inputs.map((i): [string, string] => [`Coin at position ${int(i.position)}`, `${units(i.value, t.decimals)} ${esc(t.symbol)}`]))}
+      <h3>${p.kind === "server" ? "At the proof server" : "In this page"}</h3>
+      <div id="send-proving">${provingNote(p, plan.proofs)}</div>
+      ${noNode ? `<p class="bad small">No node is set: a transfer is submitted to the node set in Config.</p>` : ""}
       <div class="actions">
-        ${button}
-        <button type="button" data-action="send-cancel">${running ? "Cancel" : "Back to the form"}</button>
+        <button class="primary" type="button" id="send-confirm" data-action="send-confirm" ${noNode || !canProve(p) ? "disabled" : ""}>Send now</button>
+        <button type="button" data-action="send-back">Back to the form</button>
       </div>
-      <p class="small dim">Send now submits the transaction to ${noNode ? "the node" : `<span class="mono break">${esc(v.send.node!)}</span>`}. Once the node takes it, it cannot be undone.</p>
-      ${!running && !failed && noNode ? `<p class="bad small">No node is set in Config: the transfer is prepared and checked, and cannot be submitted.</p>` : ""}
-      <h3>Steps</h3>
-      ${stepLines(steps)}
-      ${running || failed ? "" : `<p class="small dim">Prepared in ${ms(steps.reduce((n, x) => n + x.ms, 0))}${prepared.bytes === null ? "" : `, ${int(prepared.bytes)} bytes`}.</p>`}`;
+      <p class="small dim">Send now builds the transfer, proves it ${p.kind === "server" ? "at the proof server" : "in this page"} and submits it to ${noNode ? "the node" : `<span class="mono break">${esc(v.send.node!)}</span>`}. Once the node takes it, it cannot be undone. The fee shows once the transfer is built.</p>`;
   }
 
-  if (send.phase === "sending") {
+  if (send.phase === "sending" && send.request !== undefined) {
     const r = send.review;
-    const t = r === undefined ? undefined : tokenOf(r.type);
-    // Until the node is handed the transaction (the step Submit) the transfer can still be stopped: that is so only
-    // while one whose time had passed is built again.
+    const t = tokenOf(send.request.type);
+    // Until the node is handed the transaction (the step Submit) the transfer can still be stopped.
     const submitting = send.steps.some((step) => step.step === "Submit");
     return `<h2>Sending</h2>
-      ${r === undefined || t === undefined ? "" : `<div class="send-figure"><span class="value">${units(r.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>`}
+      <div class="send-figure"><span class="value">${units(send.request.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>
       ${sendNotes(send.notes)}
       <h3>Steps</h3>
-      ${stepLines(send.steps)}
-      ${r === undefined ? "" : pairs([["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`], ...(r.hash === null ? [] : [["Transaction hash", `<span class="mono break">${esc(r.hash)}</span>`] as const])])}
+      ${stepLines(send.steps.length === 0 ? [{ step: "Starting", state: "running", ms: 0, note: "" }] : send.steps)}
+      ${pairs([
+        ["To", `<span class="mono break">${esc(shortAddress(send.request.to))}</span>`],
+        ...(r === undefined ? [] : [["Fee", `${units(r.fee, 15)} DUST`] as const]),
+        ...(r === undefined || r.hash === null ? [] : [["Transaction hash", `<span class="mono break">${esc(r.hash)}</span>`] as const]),
+      ])}
       ${
         send.cancelling
-          ? `<p class="small dim" id="send-cancelling">Cancelling: the transfer stops before its next step.</p>`
+          ? `<p class="small dim" id="send-cancelling">Cancelling: the transfer stops before its next step, and a proof under way in this page is ended. Nothing is submitted.</p>`
           : submitting
             ? ""
             : `<div class="actions"><button type="button" data-action="send-cancel">Cancel</button></div>`
@@ -1675,6 +1825,16 @@ function sendSheet(s: State): string {
       <div class="actions"><button class="primary" type="button" data-action="sheet-close">Done</button><button type="button" data-action="send-again">Back to the form</button></div>`;
   }
 
+  // A transfer that ended before its submission: what happened, and the steps it went through.
+  if (send.phase === "done") {
+    const cancelled = send.failure.startsWith("Cancelled");
+    return `<h2>${cancelled ? "Cancelled" : "Not sent"}</h2>
+      <p class="small ${cancelled ? "" : "bad"} break" id="send-outcome">${esc(send.failure)}</p>
+      ${sendNotes(send.notes)}
+      ${send.steps.length === 0 ? "" : `<h3>Steps</h3>${stepLines(send.steps)}`}
+      <div class="actions"><button class="primary" type="button" data-action="send-back">Back to the form</button><button type="button" data-action="sheet-close">Close</button></div>`;
+  }
+
   if (send.book) return addressBookList(s);
   const types = [...new Set(v.shielded.coins.filter((c) => !c.spent).map((c) => c.type))];
   if (types.length === 0) return `<h2>Send</h2><div id="send-sync">${sendSyncNote()}</div><p class="dim">This wallet holds no shielded token to send.</p>`;
@@ -1691,7 +1851,7 @@ function sendSheet(s: State): string {
     <label for="send-amount">Amount</label>
     <div class="amount-row"><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(send.amount)}" /><button class="small" type="button" data-action="send-max">Max</button></div>
     <div class="actions"><button class="primary" type="button" id="send-review" data-action="send" ${send.waiting ? "disabled" : ""}>${send.waiting ? "Review, after the sync…" : "Review"}</button></div>
-    <p class="small dim">Review prepares the transfer and shows its fee. Nothing is sent before you confirm.</p>
+    <p class="small dim">Review shows what the transfer would spend, from what the wallet holds. Nothing is built, proved or sent before Send now.</p>
     ${send.problem === "" ? "" : `<p class="bad small" id="send-problem">${esc(send.problem)}</p>`}`;
 }
 
@@ -1759,7 +1919,7 @@ function openSend(): void {
     ui.send.waiting = false;
     drawSendSync();
     // Review was pressed during the sync: the form is read now, against what that sync read.
-    if (waiting && ui.sheet === "send" && ui.send.phase === "form" && !ui.send.book) void prepareSend();
+    if (waiting && ui.sheet === "send" && ui.send.phase === "form" && !ui.send.book) void reviewSend();
   });
 }
 
@@ -1778,7 +1938,6 @@ function readSendForm(s: State): { type: string; amount: string; to: string } | 
   if (amount === undefined || amount <= 0n) return `Give an amount of ${t.symbol}${t.decimals > 0 ? `, with at most ${t.decimals} decimals` : ", a whole number of base units"}.`;
   const available = sum(spendableCoins(s, send.type));
   if (amount > available) return `The wallet can send ${units(available.toString(), t.decimals)} ${t.symbol} now${available < BigInt(v.shielded.balances.find((b) => b.type === send.type)?.value ?? "0") ? " (the rest waits for a sync)" : ""}.`;
-  if (v.send.prover === null) return "No proof server is set in Config.";
   if (v.dust === null) return "This wallet has no Dust key: it cannot pay a fee.";
   return { type: send.type, amount: amount.toString(), to: send.address.trim() };
 }
@@ -1795,10 +1954,10 @@ function drawSend(): void {
 }
 
 /**
- * Review: the worker works out the transfer's figures and the sheet shows them; its checks (the root against the node,
- * the proofs, the node's verdict) then run in the worker, and Send now can be pressed once they have passed.
+ * Review: the worker works out, from what the wallet holds, the coins the transfer would spend and its change. No
+ * request is made and nothing is proved: the sheet shows these, and what the proofs will take.
  */
-async function prepareSend(): Promise<void> {
+async function reviewSend(): Promise<void> {
   const s = ui.state;
   if (s === undefined || ui.send.phase !== "form") return;
   // During the sync its opening started, the form is read only once that sync has ended: the amounts it is compared
@@ -1815,50 +1974,48 @@ async function prepareSend(): Promise<void> {
     drawSend();
     return;
   }
-  ui.send = { ...ui.send, phase: "preparing", problem: "", steps: [], notes: [], statuses: [], review: undefined, cancelling: false, result: undefined };
-  drawSend();
   const mine = session;
   try {
-    const state = await call({ method: "prepare-send", ...request });
+    const { plan } = await ask({ method: "plan-send", ...request });
     if (mine !== session) return;
-    ui.state = state;
-    ui.send.phase = "review";
+    ui.send = { ...ui.send, phase: "review", problem: "", request, plan, steps: [], notes: [], statuses: [], review: undefined, cancelling: false, result: undefined, failure: "" };
   } catch (error) {
     if (mine !== session) return;
-    ui.send.phase = "form";
     ui.send.problem = (error as Error).message;
   }
   drawSend();
-  render();
 }
 
 /**
- * Send now: submits the prepared transfer, follows it to a block, then syncs until the wallet sees it. The sheet
- * stays open until the submission ends. A transfer that was not submitted (built again after its time passed, and
- * that failed or was cancelled) returns to the form with what happened.
+ * Send now: one request runs the whole transfer (the sync when the last one is old, the build, the root against the
+ * node, the proofs, the check, the node's verdict, the submission), and the sheet lists its steps as they change. The
+ * sheet stays open until it ends, and then says what came of it; a transfer that was submitted is followed by a few
+ * syncs, until the wallet sees its coins spent.
  */
 async function confirmSend(): Promise<void> {
-  const prepared = ui.state?.view.send.prepared;
-  if (ui.send.phase !== "review" || prepared === undefined || prepared === null || prepared.checks !== "passed") return;
-  ui.send.phase = "sending";
-  ui.send.review = prepared;
-  ui.send.cancelling = false;
-  ui.send.statuses = [];
+  const s = ui.state;
+  const request = ui.send.request;
+  if (ui.send.phase !== "review" || s === undefined || request === undefined || s.view.send.node === null || !canProve(s.view.send.proving)) return;
+  ui.send = { ...ui.send, phase: "sending", steps: [], notes: [], statuses: [], review: undefined, cancelling: false, result: undefined, failure: "" };
   drawSend();
   // Config's Logout is not offered while a transfer is being sent.
   render();
   const mine = session;
   try {
-    const state = await call({ method: "submit-send" });
+    const state = await call({ method: "send", ...request });
     if (mine !== session) return;
     ui.state = state;
     ui.send.result = ui.state?.view.send.sent.at(-1);
   } catch (error) {
     if (mine !== session) return;
     ui.send.result = undefined;
-    ui.send.problem = (error as Error).message;
+    ui.send.failure = (error as Error).message;
+    // What a sync before the build read stays read.
+    ui.state = (await call({ method: "view" }).catch(() => undefined)) ?? ui.state;
+    if (mine !== session) return;
   }
-  ui.send.phase = ui.send.result === undefined ? "form" : "done";
+  ui.send.phase = "done";
+  ui.send.cancelling = false;
   drawSend();
   render(true);
   const hash = ui.send.result?.hash;
@@ -1869,6 +2026,24 @@ async function confirmSend(): Promise<void> {
     if (ui.busy !== "") continue;
     await run("Syncing…", { method: "sync" });
     if (!ui.state?.view.shielded.coins.some((c) => c.sentIn === hash)) break;
+  }
+}
+
+/**
+ * Draws what a change of the page's prover touches, where it is on screen: Details' Prover section, and on Send's
+ * review the line on the proofs and the Send now button.
+ */
+function drawProving(): void {
+  const s = ui.state;
+  if (s === undefined) return;
+  const p = s.view.send.proving;
+  const body = document.getElementById("prover-body");
+  if (body !== null) body.innerHTML = proverBody(s);
+  if (ui.sheet === "send" && ui.send.phase === "review" && ui.send.plan !== undefined) {
+    const note = document.getElementById("send-proving");
+    if (note !== null) note.innerHTML = provingNote(p, ui.send.plan.proofs);
+    const confirm = document.querySelector<HTMLButtonElement>("#send-confirm");
+    if (confirm !== null) confirm.disabled = s.view.send.node === null || !canProve(p);
   }
 }
 
@@ -1917,13 +2092,8 @@ function closeSheet(): void {
     const rate = feeRate(ui.state, paid);
     setTimeout(() => playDip(BigInt(paid.fee), rate), 350);
   }
-  // A transfer being prepared goes on, and shows again when Send is opened; anything else starts afresh.
-  if (ui.send.phase === "review" && ui.state !== undefined) {
-    void call({ method: "cancel-send" })
-      .then((state) => (ui.state = state ?? ui.state))
-      .catch(() => undefined);
-  }
-  if (ui.send.phase !== "preparing" && ui.send.phase !== "sending") ui.send = newSend();
+  // The form starts afresh at the next opening: a review made no request, so nothing is left to stop.
+  ui.send = newSend();
   sheet.classList.add("closing");
   setTimeout(() => {
     if (ui.sheet !== "") return;
@@ -2040,6 +2210,11 @@ function readConfigForm(): void {
     const key = el.dataset.config as keyof Config;
     if (el instanceof HTMLInputElement && el.type === "checkbox") (ui.config[key] as boolean) = el.checked;
     else if (key === "delay") ui.config.delay = Math.max(0, Math.round(Number(el.value)) || 0);
+    else if (key === "threads") {
+      // The most the page takes is kept as "the default", so it follows the machine the page runs on.
+      const threads = Math.round(Number(el.value)) || 0;
+      ui.config.threads = threads <= 0 || threads >= MAX_PROVER_THREADS ? 0 : threads;
+    }
     else (ui.config[key] as string) = el.value;
   }
 }
@@ -2085,23 +2260,53 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       return;
     }
     case "send":
-      await prepareSend();
+      await reviewSend();
       return;
     case "send-confirm":
       await confirmSend();
       return;
     case "send-cancel":
-      // While a transfer about to be sent is built again: it stops before its next step, and the submission's own
-      // end says so on the form.
-      if (ui.send.phase === "sending") {
-        ui.send.cancelling = true;
-        drawSend();
-        await call({ method: "cancel-send" }).catch(() => undefined);
-        return;
-      }
-      ui.state = (await call({ method: "cancel-send" }).catch(() => undefined)) ?? ui.state;
+      // The transfer stops before its next step, and a proof under way in this page ends: the request's own end
+      // then says that it was cancelled.
+      if (ui.send.phase !== "sending") return;
+      ui.send.cancelling = true;
+      drawSend();
+      await call({ method: "cancel-send" }).catch(() => undefined);
+      return;
+    case "send-back":
+      // From the review, or from a transfer that was not submitted: the form, with what was typed.
+      if (ui.send.phase === "sending") return;
       ui.send = { ...newSend(), type: ui.send.type, address: ui.send.address, amount: ui.send.amount };
       drawSend();
+      return;
+    case "material-download": {
+      const mine = session;
+      // The download's own failure is in the material's status; this catches a worker that could not be asked.
+      const state = await call({ method: "material-download", source: ui.config.material.trim() }).catch(() => undefined);
+      if (mine === session && state !== undefined) ui.state = state;
+      drawProving();
+      return;
+    }
+    case "material-delete": {
+      const mine = session;
+      const state = await call({ method: "material-delete" }).catch(() => undefined);
+      if (mine === session && state !== undefined) ui.state = state;
+      drawProving();
+      return;
+    }
+    case "prove-tests": {
+      const mine = session;
+      try {
+        const state = await call({ method: "prove-tests" });
+        if (mine === session && state !== undefined) ui.state = state;
+      } catch (error) {
+        if (mine === session) ui.error = (error as Error).message;
+      }
+      drawProving();
+      return;
+    }
+    case "stop-prover":
+      await call({ method: "stop-prover" }).catch(() => undefined);
       return;
     case "send-again":
       ui.send = newSend();
@@ -2275,6 +2480,10 @@ document.addEventListener("change", (event) => {
     const genesis = document.getElementById("c-genesis") as HTMLInputElement | null;
     if (genesis !== null) genesis.value = NETWORKS[el.value]?.genesis ?? "";
   }
+  // The prover picked in Config shows its own fields: the proof server's address, or the material's source and the threads.
+  if (el instanceof HTMLSelectElement && el.dataset.config === "proving") {
+    for (const field of document.querySelectorAll<HTMLElement>("#config-form [data-proving]")) field.hidden = field.dataset.proving !== el.value;
+  }
 });
 
 // The Dust balance grows with time: the view is asked again while a wallet is open and idle.
@@ -2351,13 +2560,50 @@ render(true);
     notes: ui.send.notes,
     statuses: ui.send.statuses,
     result: ui.send.result ?? null,
+    failure: ui.send.failure,
+    plan: ui.send.plan ?? null,
+    review: ui.send.review ?? null,
     prepared: ui.state?.view.send.prepared ?? null,
   }),
+  /** The page's prover: its material, its threads, its last proofs and its test transactions. */
+  proving: () => ui.state?.view.send.proving ?? null,
+  /** Downloads what is missing of the proving material from Config's source, or from `source`. */
+  downloadMaterial: async (source?: string) => {
+    ui.state = (await call({ method: "material-download", source: source ?? ui.config.material.trim() })) ?? ui.state;
+    drawProving();
+    return ui.state?.view.send.proving.material ?? null;
+  },
+  deleteMaterial: async () => {
+    ui.state = (await call({ method: "material-delete" })) ?? ui.state;
+    drawProving();
+  },
+  /** Proves the two test transactions in the page; returns them proved, as hex, for a verifier outside the page. */
+  proveTests: async () => {
+    ui.state = (await call({ method: "prove-tests" })) ?? ui.state;
+    drawProving();
+    const { proved } = await ask({ method: "test-proofs" });
+    const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return { tests: ui.state?.view.send.proving.tests ?? [], proved: Object.fromEntries(Object.entries(proved ?? {}).map(([name, bytes]) => [name, hex(bytes)])) };
+  },
+  stopProver: async () => {
+    await call({ method: "stop-prover" });
+  },
+  /**
+   * A transfer built, proved and checked, the node's verdict asked, and nothing submitted: its checks run on, and
+   * `send().prepared` holds the review once they end (`checks` is then `passed` or `failed`).
+   */
+  dryRun: async (type: string, amount: string, to: string) => {
+    ui.state = (await call({ method: "prepare-send", type, amount, to })) ?? ui.state;
+    return ui.state?.view.send.prepared ?? null;
+  },
+  cancelDryRun: async () => {
+    ui.state = (await call({ method: "cancel-send" })) ?? ui.state;
+  },
   /** Shows a tab and, when asked, opens every row of the Wallet tab: for a picture of the page. */
   show: (tab: Tab, openRows = false) => {
     // Every row of the Wallet tab, and in Details one phase and one table, as examples of an open row.
     // Every section of Details too, with one phase and one table as examples of an open row.
-    const sections = ["last-full", "last-incremental", "last-update", "socket", "transfers", "sizes", "scan", "parameters", "earlier"].map((key) => `section:${key}`);
+    const sections = ["last-full", "last-incremental", "last-update", "socket", "transfers", "prover", "sizes", "scan", "parameters", "earlier"].map((key) => `section:${key}`);
     ui.open = openRows && ui.state !== undefined ? new Set(["dust", ...ui.state.view.shielded.coins.map((c) => c.type), ...sections, "phase:last-incremental:4", "size:mod-dust/paths"]) : new Set();
     switchTab(tab, false);
     render(true);

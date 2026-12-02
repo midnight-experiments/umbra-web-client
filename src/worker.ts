@@ -8,7 +8,7 @@ import type { PhaseCost } from "./net/meter.js";
 import { browserPlatform } from "./platform/browser.js";
 import type { Platform } from "./platform/types.js";
 import type { TransferReview, TransferStep } from "./send/transfer.js";
-import { type OnSendStep, type ScanMeasurement, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
+import { type OnSendStep, type ProvingView, type ScanMeasurement, type SendPlan, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
 
 export type Request =
   | { readonly method: "open"; readonly server: string; readonly secret: string; readonly options: WalletOptions; readonly persist: boolean; readonly scanner?: "auto" | "cpu" | "webgpu" }
@@ -25,17 +25,33 @@ export type Request =
   | { readonly method: "follow" }
   | { readonly method: "unfollow" }
   /**
-   * Starts a transfer's review; nothing reaches the chain. `amount` is in base units. The answer carries the figures
-   * (coins, change, fee); the checks (root, proofs, node's verdict) then run on their own and end in `send-checked`.
+   * What a transfer would spend, from what the wallet holds: the answer's `plan`. No request is made and nothing is
+   * proved. `amount` is in base units.
+   */
+  | { readonly method: "plan-send"; readonly type: string; readonly amount: string; readonly to: string }
+  /**
+   * A whole transfer: built, proved, checked, then submitted to the node, which spends the coins. `send-steps` follows
+   * every step, `send-status` the node's reports. An answer with an `error` is a transfer that ended before its
+   * submission: the error is the whole text for the user.
+   */
+  | { readonly method: "send"; readonly type: string; readonly amount: string; readonly to: string }
+  /**
+   * A transfer built, proved and checked, the node's verdict asked, and nothing submitted: for an automated run that
+   * checks the page's proofs against a node. The answer carries the figures; the checks then run on their own and end
+   * in `send-checked`, the state holding the review.
    */
   | { readonly method: "prepare-send"; readonly type: string; readonly amount: string; readonly to: string }
-  /**
-   * Submits the prepared transfer to the node: this spends the coins. One whose Dust spend's time has passed since
-   * its review is built and checked again first (`send-steps` follows it).
-   */
-  | { readonly method: "submit-send" }
-  /** Drops the transfer under review; its checks stop before their next step. A submission that started goes on. */
+  /** Stops the transfer being sent before its next step, and the proof under way in the page. A submission that started goes on. */
   | { readonly method: "cancel-send" }
+  /** Downloads what is missing of the proving material from `source` (a base URL); `proving` follows it. */
+  | { readonly method: "material-download"; readonly source: string }
+  | { readonly method: "material-delete" }
+  /** Proves the two test transactions of made-up keys in the page; `proving` follows them. */
+  | { readonly method: "prove-tests" }
+  /** Ends the proof under way in the page. */
+  | { readonly method: "stop-prover" }
+  /** The test transactions as last proved, in the answer's `proved`: for a verifier outside the page. */
+  | { readonly method: "test-proofs" }
   | { readonly method: "close" }
   /**
    * Drops what the wallet stored for the server in use; with `everywhere`, for every server it was synced from. The
@@ -56,15 +72,17 @@ export interface State {
 }
 
 export type Reply =
-  | { readonly id: number; readonly state?: State; readonly error?: string }
+  | { readonly id: number; readonly state?: State; readonly error?: string; readonly plan?: SendPlan; readonly proved?: Readonly<Record<string, Uint8Array>> }
+  /** The page's prover changed: a download's progress, a test transaction's state. */
+  | { readonly event: "proving"; readonly proving: ProvingView }
   /** Sent once, when the worker's modules are loaded and it takes requests. */
   | { readonly event: "ready" }
   | { readonly event: "phases"; readonly phases: readonly PhaseCost[] }
   /**
-   * A transfer under review or being sent: its steps, each with its state, and one note a build after the first.
-   * With the state when the review's figures changed (a build after an expired root).
+   * A transfer being sent: its steps, each with its state, one note a build after the first, and its figures once it
+   * is built (`review`). With the state when the figures changed (a build after an expired root).
    */
-  | { readonly event: "send-steps"; readonly steps: readonly TransferStep[]; readonly notes: readonly string[]; readonly state?: State }
+  | { readonly event: "send-steps"; readonly steps: readonly TransferStep[]; readonly notes: readonly string[]; readonly review: TransferReview | null; readonly state?: State }
   /** A transfer being submitted: what the node last reported. */
   | { readonly event: "send-status"; readonly status: string }
   /** The checks of the transfer under review ended, passed or failed: the state holds the review. */
@@ -90,33 +108,46 @@ function sendProgress(opened: Wallet): OnSendStep {
     const review = opened.reviewed;
     const changed = last !== undefined && last !== null && review !== null && review !== last;
     last = review;
-    post({ event: "send-steps", steps: progress.steps.map((s) => ({ ...s })), notes: [...progress.notes], ...(changed && wallet === opened ? { state: state() } : {}) });
+    post({ event: "send-steps", steps: progress.steps.map((s) => ({ ...s })), notes: [...progress.notes], review, ...(changed && wallet === opened ? { state: state() } : {}) });
   };
 }
 
-async function handle(request: Request): Promise<State | undefined> {
+/** A request's answer: the state, and for some requests a value of their own. */
+type Answer = { readonly state?: State; readonly plan?: SendPlan; readonly proved?: Readonly<Record<string, Uint8Array>> } | undefined;
+
+/** The platform for these settings: the one in use, or a new one when what it is built from changed. */
+async function platformFor(persist: boolean, scanner: "auto" | "cpu" | "webgpu"): Promise<Platform> {
+  if (platform === undefined || persisted !== persist || scannerChoice !== scanner) {
+    // The prover of the platform left behind is ended with it.
+    platform?.prover?.stop("the wallet's settings changed");
+    platform = await browserPlatform({ persist, scanPorts, scanner });
+  }
+  persisted = persist;
+  scannerChoice = scanner;
+  return platform;
+}
+
+async function handle(request: Request): Promise<Answer> {
+  const done = await answer(request);
+  return done === undefined ? undefined : "view" in done ? { state: done } : done;
+}
+
+async function answer(request: Request): Promise<State | Exclude<Answer, undefined> | undefined> {
   switch (request.method) {
     case "scan-ports":
       scanPorts = request.ports;
       return undefined;
     case "open": {
       wallet?.close();
-      const scanner = request.scanner ?? "auto";
-      if (platform === undefined || persisted !== request.persist || scannerChoice !== scanner) platform = await browserPlatform({ persist: request.persist, scanPorts, scanner });
-      persisted = request.persist;
-      scannerChoice = scanner;
-      wallet = await Wallet.open(platform, request.server, request.secret, request.options);
+      wallet = await Wallet.open(await platformFor(request.persist, request.scanner ?? "auto"), request.server, request.secret, request.options);
       return state();
     }
     case "configure": {
       if (wallet === undefined) throw new Error("no wallet is open");
-      const scanner = request.scanner ?? "auto";
       const keys = wallet.keys;
       wallet.stopFollowing();
-      if (platform === undefined || persisted !== request.persist || scannerChoice !== scanner) platform = await browserPlatform({ persist: request.persist, scanPorts, scanner });
-      persisted = request.persist;
-      scannerChoice = scanner;
-      wallet = await Wallet.withKeys(platform, request.server, keys, request.options);
+      wallet.cancelSend();
+      wallet = await Wallet.withKeys(await platformFor(request.persist, request.scanner ?? "auto"), request.server, keys, request.options);
       return state();
     }
     case "sync":
@@ -149,12 +180,32 @@ async function handle(request: Request): Promise<State | undefined> {
       });
       return state();
     }
-    case "submit-send":
-      await wallet!.submitSend((status) => post({ event: "send-status", status }), sendProgress(wallet!));
+    case "plan-send":
+      return { plan: wallet!.planSend({ type: request.type, amount: BigInt(request.amount), to: request.to }) };
+    case "send":
+      await wallet!.send({ type: request.type, amount: BigInt(request.amount), to: request.to }, (status) => post({ event: "send-status", status }), sendProgress(wallet!));
       return state();
     case "cancel-send":
       wallet!.cancelSend();
       return state();
+    case "material-download": {
+      const opened = wallet!;
+      await opened.downloadMaterial(request.source, () => post({ event: "proving", proving: opened.view().send.proving }));
+      return state();
+    }
+    case "material-delete":
+      await wallet!.deleteMaterial();
+      return state();
+    case "prove-tests": {
+      const opened = wallet!;
+      await opened.proveTests(() => post({ event: "proving", proving: opened.view().send.proving }));
+      return state();
+    }
+    case "stop-prover":
+      wallet!.stopProver();
+      return state();
+    case "test-proofs":
+      return { proved: Object.fromEntries(wallet!.testProved) };
     case "forget":
       await wallet!.forget(request.everywhere === true);
       return state();
@@ -168,7 +219,7 @@ async function handle(request: Request): Promise<State | undefined> {
 self.onmessage = (event: MessageEvent<{ id: number; request: Request }>) => {
   const { id, request } = event.data;
   handle(request).then(
-    (result) => post({ id, ...(result === undefined ? {} : { state: result }) }),
+    (result) => post({ id, ...(result ?? {}) }),
     (error: unknown) => post({ id, error: error instanceof Error ? error.message : String(error) }),
   );
 };

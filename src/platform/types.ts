@@ -2,6 +2,7 @@ import type * as LedgerV9 from "@midnightntwrk/ledger-v9";
 
 import type { Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 import type { IpirClient } from "../lib/umbradb.js";
+import type { PageProver } from "../prove/page-prover.js";
 import type { Storage } from "../storage/storage.js";
 
 /** The ledger package of the chain's ledger (ledger 9), as the wallet uses it. */
@@ -33,6 +34,8 @@ export interface Platform {
   /** Every way this platform can scan, for measurements: the GPU where there is one, and the CPU's threads. */
   readonly scanners?: readonly { readonly name: string; readonly scan: Scanner }[];
   readonly openSocket: (url: string) => SocketLike;
+  /** The prover inside the page, where there is one (a browser): a transfer is proved here unless a proof server is set. */
+  readonly prover?: PageProver;
   /** Milliseconds, monotonic. */
   readonly now: () => number;
 }
