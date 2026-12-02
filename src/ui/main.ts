@@ -22,6 +22,7 @@ import { generateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 import type { PhaseCost } from "../net/meter.js";
+import { defaultAddress, PUBLIC_NODE, PUBLIC_SERVER } from "../net/public.js";
 import type { Padding } from "../pir/reader.js";
 import type { TransferStep } from "../send/transfer.js";
 import type { ChainView, CoinView, SentTransfer, SyncReport, WalletOptions } from "../wallet.js";
@@ -68,30 +69,16 @@ interface Config {
 declare const __UMBRA_SERVER__: string;
 declare const __PROOF_SERVER__: string;
 declare const __MIDNIGHT_NODE__: string;
-/** This page's own proxies to the three, on the dev server: for a server that does not answer a page on another origin. */
+/** This page's own paths to the three, which the dev server forwards: for a server that does not answer a page on another origin. */
 const PROXY = {
   server: `${location.origin}/umbra`,
   prover: `${location.origin}/prover`,
   node: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/midnight-node`,
 };
 
-/**
- * An address the dev server was given, as a default: itself when it is on this machine, where a browser reaches it
- * with no permission of the system's or its own; this page's proxy for one on another machine (a browser may refuse
- * a page on this machine a connection to the local network, and gives no reason) and for one not given.
- */
-function direct(address: string, proxy: string): string {
-  try {
-    const host = new URL(address).hostname;
-    return host === "localhost" || host === "[::1]" || /^127\./.test(host) ? address : proxy;
-  } catch {
-    return proxy;
-  }
-}
-
 const CONFIG_KEY = "umbra-wallet-config";
 const defaultConfig = (): Config => ({
-  server: direct(__UMBRA_SERVER__, PROXY.server),
+  server: defaultAddress(__UMBRA_SERVER__, PROXY.server, PUBLIC_SERVER),
   network: "preprod",
   genesis: NETWORKS.preprod!.genesis,
   startDate: "",
@@ -101,8 +88,9 @@ const defaultConfig = (): Config => ({
   follow: true,
   // 0: what the scan finds is read at once.
   delay: 0,
-  prover: direct(__PROOF_SERVER__, PROXY.prover),
-  node: direct(__MIDNIGHT_NODE__, PROXY.node),
+  // No public proof server: the page's own path to the user's.
+  prover: defaultAddress(__PROOF_SERVER__, PROXY.prover),
+  node: defaultAddress(__MIDNIGHT_NODE__, PROXY.node, PUBLIC_NODE),
 });
 
 function loadConfig(): Config {
@@ -1279,9 +1267,9 @@ async function testUrl(which: UrlKey): Promise<void> {
     const found = which === "server" ? await testServer(typed("c-server"), genesis) : which === "prover" ? await testProver(typed("c-prover")) : await testNode(typed("c-node"), genesis);
     ui.tests[which] = { state: "ok", text: `Works (${ms(performance.now() - started)}): ${found}.` };
   } catch (error) {
-    // A direct address that fails may still be reached through this page's proxy on the dev server.
+    // A direct address that fails may still be reached through this page's own path, which the dev server forwards.
     const direct = typed(`c-${which}`).trim().replace(/\/+$/, "") !== PROXY[which];
-    ui.tests[which] = { state: "failed", text: `Failed: ${(error as Error).message}.${direct ? ` This page's proxy to it is ${PROXY[which]}.` : ""}` };
+    ui.tests[which] = { state: "failed", text: `Failed: ${(error as Error).message}.${direct ? ` This page's own path to it is ${PROXY[which]}.` : ""}` };
   }
   drawTest(which);
 }
@@ -1300,13 +1288,13 @@ function configTab(): string {
     <div class="fields">
       <div class="field wide"><label for="c-server">UmbraDB server (base URL)</label>
         <div class="with-button"><input id="c-server" data-config="server" value="${esc(c.server)}" spellcheck="false" />${testButton("server")}</div>${tested("server")}
-        <p class="hint">The private-sync server the wallet syncs from. <span class="mono break">${esc(PROXY.server)}</span> is this page's own path to one: the dev server forwards it to the public Preprod server, unless it was started with another. A server of your own is typed here; one on another origin answers this page only when its <span class="mono">apiCorsOrigins</span> setting allows <span class="mono break">${esc(location.origin)}</span>.</p></div>
+        <p class="hint">The private-sync server the wallet syncs from; by default the public Preprod server, <span class="mono break">${esc(PUBLIC_SERVER)}</span>. A server on another origin answers this page only when its <span class="mono">apiCorsOrigins</span> setting allows <span class="mono break">${esc(location.origin)}</span>; the public one allows <span class="mono break">http://127.0.0.1:10572</span> and <span class="mono break">http://localhost:10572</span>. For a server that does not allow it, <span class="mono break">${esc(PROXY.server)}</span> is this page's own path, which the dev server forwards to the server it was started with, or to the public one.</p></div>
       <div class="field wide"><label for="c-prover">Proof server (base URL)</label>
         <div class="with-button"><input id="c-prover" data-config="prover" value="${esc(c.prover)}" spellcheck="false" />${testButton("prover")}</div>${tested("prover")}
         <p class="hint">A transfer's proofs are made from the coins' secret keys: the proof server must be your own. <span class="mono break">${esc(PROXY.prover)}</span> is this page's proxy to it.</p></div>
       <div class="field wide"><label for="c-node">Midnight Node RPC</label>
         <div class="with-button"><input id="c-node" data-config="node" value="${esc(c.node)}" spellcheck="false" />${testButton("node")}</div>${tested("node")}
-        <p class="hint">Where a transfer is submitted, after the node's verdict and a second reading of the root it states. Empty: no node, and nothing can be sent. <span class="mono break">${esc(PROXY.node)}</span> is this page's own path to one: the dev server forwards it to the public Preprod node, unless it was started with another.</p></div>
+        <p class="hint">Where a transfer is submitted, after the node's verdict and a second reading of the root it states. Empty: no node, and nothing can be sent. By default the public Preprod node, <span class="mono break">${esc(PUBLIC_NODE)}</span>. <span class="mono break">${esc(PROXY.node)}</span> is this page's own path, which the dev server forwards to the node it was started with, or to the public one.</p></div>
     </div>
     <h2>Network</h2>
     <div class="fields">

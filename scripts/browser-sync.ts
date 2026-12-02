@@ -4,11 +4,12 @@
  * wallet in memory (never typed into a field, printed, stored or captured).
  *
  *   node --env-file=<file with the mnemonic> --import tsx scripts/browser-sync.ts [--url http://127.0.0.1:10572/]
- *        [--env PSS_MNEMONIC_A] [--scanner auto|cpu|webgpu] [--out FILE] [--screenshot FILE] [--wait SECONDS]
+ *        [--server ADDRESS] [--env PSS_MNEMONIC_A] [--scanner auto|cpu|webgpu] [--out FILE] [--screenshot FILE] [--wait SECONDS]
  *
  * It runs a first sync (opening the wallet), a second sync after `--wait` seconds (Sync now), then reloads the page and
  * opens the wallet again: with what the first session stored in the profile's IndexedDB, that sync is incremental too.
- * The page syncs only on these requests. `--out` gets the wallet's view and every sync's costs (coins, balances,
+ * The page syncs only on these requests. `--server` is the UmbraDB server the wallet syncs from, by default the page's
+ * own `/umbra` path, which the dev server forwards; a server named directly must allow the page's origin. `--out` gets the wallet's view and every sync's costs (coins, balances,
  * chains: nothing secret).
  */
 
@@ -22,6 +23,7 @@ import puppeteer from "puppeteer-core";
 const { values } = parseArgs({
   options: {
     url: { type: "string", default: "http://127.0.0.1:10572/" },
+    server: { type: "string" },
     env: { type: "string", default: "PSS_MNEMONIC_A" },
     scanner: { type: "string", default: "auto" },
     out: { type: "string" },
@@ -63,7 +65,7 @@ try {
   await page.setViewport({ width: 1200, height: 1600 });
   page.on("pageerror", (error) => process.stderr.write(`page error: ${(error as Error).message}\n`));
   const base = new URL(values.url);
-  const server = `${base.origin}/umbra`;
+  const server = values.server ?? `${base.origin}/umbra`;
   const ready = async (): Promise<void> => {
     await page.goto(values.url, { waitUntil: "load" });
     await page.waitForFunction(() => (window as unknown as { __wallet?: unknown }).__wallet !== undefined, { timeout: 30_000 });
