@@ -41,6 +41,8 @@ export interface FileRead {
   readonly added: number;
   /** Whether the copy was checked against the `ETag` of the answer that reached the file's end. */
   readonly checked: boolean;
+  /** The server's height its answers gave (`X-Umbra-Height`). */
+  readonly height?: number | undefined;
 }
 
 /**
@@ -58,7 +60,7 @@ export async function readFile(ctx: SyncContext, held: HeldFile, context: FileEt
     if (mine !== tail.etag) throw new EtagMismatch(held.name, mine, tail.etag);
     checked = true;
   }
-  return { bytes, added: tail.bytes.length, checked };
+  return { bytes, added: tail.bytes.length, checked, height: tail.height };
 }
 
 /** One file of a module's reads: `read` keeps what it read in the wallet only once it passed; `again` reads the file from where the copy begins. */
@@ -74,6 +76,8 @@ export interface FilesRead {
   readonly checked: string[];
   /** Files read again from where the copy begins, after a read that was not the file held. */
   readonly again: string[];
+  /** The highest server height the answers gave (`X-Umbra-Height`): the block clock of a read off the topic. */
+  height: number | undefined;
 }
 
 /**
@@ -83,12 +87,13 @@ export interface FilesRead {
  * again, and a second failure is an error. Any other failure is thrown once every read has ended.
  */
 export async function readFiles(ctx: SyncContext, tasks: readonly FileTask[], checkManifest: (manifest: Manifest) => void): Promise<FilesRead> {
-  const out: FilesRead = { added: new Map(), checked: [], again: [] };
+  const out: FilesRead = { added: new Map(), checked: [], again: [], height: undefined };
   const keep = (name: string, read: FileRead | number): void => {
     if (typeof read === "number") out.added.set(name, read);
     else {
       out.added.set(name, read.added);
       if (read.checked) out.checked.push(name);
+      if (read.height !== undefined) out.height = Math.max(out.height ?? 0, read.height);
     }
   };
   const results = await Promise.allSettled(tasks.map((t) => t.read()));

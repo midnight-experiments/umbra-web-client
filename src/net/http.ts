@@ -82,6 +82,8 @@ export interface Tail {
   readonly reachedEnd: boolean;
   /** The requests it took. */
   readonly answers: number;
+  /** The highest `X-Umbra-Height` of its answers: the server's height, the wallet's block clock off the topic. */
+  readonly height: number | undefined;
 }
 
 export interface TailOptions {
@@ -264,6 +266,7 @@ export class ModuleClient {
     let size = from;
     let reachedEnd = false;
     let answers = 0;
+    let height: number | undefined;
     while (to === undefined || at < to) {
       const headers: Record<string, string> = { range: to === undefined ? `bytes=${at}-` : `bytes=${at}-${to - 1}` };
       if (options.pinAfterFirst === true && answers > 0) {
@@ -273,6 +276,8 @@ export class ModuleClient {
       const { response, started } = await this.#send("GET", path, { headers });
       answers++;
       const tag = strongTag(response.headers.get("etag"));
+      const served = Number(response.headers.get("x-umbra-height") ?? Number.NaN);
+      if (Number.isSafeInteger(served) && served >= 0) height = Math.max(height ?? 0, served);
       if (response.status === 416) {
         await response.arrayBuffer();
         this.#count("GET", path, 416, 0, 0, started);
@@ -330,7 +335,7 @@ export class ModuleClient {
     if (bytes.length % align !== 0) {
       throw new ServerError(206, "not-whole-entries", `${what}: ${bytes.length} bytes from byte ${from} are not whole entries of ${align} bytes`);
     }
-    return { from, bytes, size, etag, reachedEnd, answers };
+    return { from, bytes, size, etag, reachedEnd, answers, height };
   }
 
   /** One column block's masks at a height (no `If-Match`: the route has no `ETag`). */

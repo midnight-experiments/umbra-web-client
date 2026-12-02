@@ -6,6 +6,7 @@
 
 import { sha256Hex, toHex } from "../src/lib/bytes.js";
 import { etagOfBytes } from "../src/lib/etag.js";
+import { answerBytes, IPIR_SP_1, requestBytes } from "../src/lib/umbradb.js";
 
 export interface StandInFile {
   readonly fetch: typeof fetch;
@@ -27,12 +28,14 @@ export interface StandInOptions {
   readonly shift?: number;
   /** The file's `ETag` (unquoted); by default the SHA-256 of its bytes. */
   readonly etag?: (bytes: Uint8Array) => Promise<string>;
+  /** The server's height, sent as `X-Umbra-Height` on every answer. */
+  readonly height?: number;
 }
 
 /** The answer of a file route to `range` and `ifMatch`, for a file whose bytes are `content`. */
 export async function fileAnswer(content: Uint8Array, range: string | null, ifMatch: string | null, options: StandInOptions = {}): Promise<Response> {
   const etag = await (options.etag ?? sha256Hex)(content);
-  const headers = { etag: `"${etag}"`, "accept-ranges": "bytes" };
+  const headers = { etag: `"${etag}"`, "accept-ranges": "bytes", ...(options.height === undefined ? {} : { "x-umbra-height": String(options.height) }) };
   if (options.ignoreRange === true) return new Response(content.slice() as Uint8Array<ArrayBuffer>, { status: 200, headers });
   const match = range === null ? null : /^bytes=(\d+)-(\d*)$/.exec(range);
   if (match === null) {
@@ -78,8 +81,10 @@ export interface StandInRequest {
 
 /**
  * A stand-in for one sync module of a server at a height that a test moves: its manifest (`manifest(height)`, as JSON)
- * and its files at that height (`files[name](height)`), each answered as the core's binary route answers. Every request
- * is kept. `manifestHeight` lets the manifest lag behind the files, as a second server behind one address does.
+ * and its files at that height (`files[name](height)`), each answered as the core's binary route answers, with the
+ * height as `X-Umbra-Height`. The masks route answers a block of zeros and a call one answer of zeros a request, of the
+ * lengths the manifest's table gives: what a wallet sends is real, what it decodes is no record. Every request is
+ * kept. `manifestHeight` lets the manifest lag behind the files, as a second server behind one address does.
  */
 export class StandInModule {
   height: number;
@@ -113,8 +118,16 @@ export class StandInModule {
     } else if (path.startsWith(`${this.module}/file/`) && this.files[path.slice(`${this.module}/file/`.length)] !== undefined) {
       const name = path.slice(`${this.module}/file/`.length);
       const bytes = this.files[name]!(this.height);
-      answer = await fileAnswer(bytes, request.range, request.ifMatch, { ...this.options, etag: (b) => this.etagOf(name, b) });
+      answer = await fileAnswer(bytes, request.range, request.ifMatch, { ...this.options, etag: (b) => this.etagOf(name, b), height: this.height });
       this.afterFileAnswer?.(++this.#fileAnswers);
+    } else if (new RegExp(`^${this.module}/\\d+/masks/`).test(path)) {
+      answer = new Response(new Uint8Array(14_848), { status: 200 });
+    } else if (new RegExp(`^${this.module}/\\d+/query/`).test(path)) {
+      const [, at, name] = new RegExp(`^${this.module}/(\\d+)/query/([a-z-]+)$`).exec(path)!;
+      const table = (await this.manifest(Number(at)))[name!] as { rows: number; cols: number };
+      const body = new Uint8Array(init?.body as Uint8Array);
+      const requests = body.length / requestBytes(IPIR_SP_1, table.rows);
+      answer = new Response(new Uint8Array(requests * answerBytes(IPIR_SP_1, table.cols)), { status: 200 });
     } else answer = new Response(JSON.stringify({ error: { code: "not-found", message: path } }), { status: 404 });
     request.status = answer.status;
     return answer;

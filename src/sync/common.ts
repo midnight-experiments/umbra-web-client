@@ -48,6 +48,56 @@ export function kernelTreeHash(kernel: Kernel): TreeHash {
   return { leaf: degrade, node: (left, right) => kernel.hash2(left, right) };
 }
 
+/**
+ * How a module runs its one path for an incremental update (`docs`: specification FR-012, FR-013): the files' missing
+ * bytes by their tails, the scan of them, then the manifest and the files brought to its counts only when the scan left
+ * something to read privately or the files must get in step with the topic, then the masks that changed and the calls
+ * only when something is to be read privately. A sync is that path with the calls always (the user's request).
+ */
+export interface UpdateHow {
+  /** A sync: the manifest, the masks and the calls at once, whatever the scan found and whatever the delay. */
+  readonly sync: boolean;
+  /** The files must end at a manifest's counts: the socket is up and they are out of step with the topic. */
+  readonly inStep: boolean;
+  /**
+   * Whether the update reads the files' tails and scans them (steps 1 and 2). Not for a topic message in step: its
+   * bytes were step 1, and the wallet scanned them as they came.
+   */
+  readonly tails: boolean;
+  /**
+   * The wallet's delay, in blocks: what the scan found is read (steps 3 and 4) once the height the wallet sees is at
+   * least the height it was found at plus this. 0 (the default): at once.
+   */
+  readonly delay: number;
+  /** The height the wallet sees, when the topic gave it; else the tails' `X-Umbra-Height` is the clock. */
+  readonly height?: number;
+}
+
+/** The user's sync: the update with its calls forced at once. */
+export const SYNC: UpdateHow = { sync: true, inStep: true, tails: true, delay: 0 };
+
+/** Whether what a module found at height `foundAt` is due at height `now` after `delay` blocks. */
+export function due(foundAt: number | undefined, now: number | undefined, delay: number): boolean {
+  if (foundAt === undefined) return false;
+  return now === undefined ? delay <= 0 : now >= foundAt + delay;
+}
+
+/** What a module's update did. */
+export interface ModuleUpdate<Summary> {
+  /** What it did at a manifest's height; undefined when it read no manifest (nothing to read privately, no step). */
+  readonly summary: Summary | undefined;
+  /**
+   * The height the topic's files are at after it: the manifest's when they hold exactly its counts, null when they are
+   * at no known height (they gained entries with no manifest, or are past a manifest behind them), undefined when it
+   * changed nothing the topic's files hold.
+   */
+  readonly filesAt: number | null | undefined;
+  /** What it found to read privately, which sent its masks and calls (empty for none, as for a sync that found none). */
+  readonly reasons: readonly string[];
+  /** The highest height it saw: the manifest's, or the tails' `X-Umbra-Height`. */
+  readonly height: number | undefined;
+}
+
 /** How long after a manifest was read the wallet still starts its calls at that manifest's height. */
 export const MANIFEST_FRESH_MS = 45_000;
 

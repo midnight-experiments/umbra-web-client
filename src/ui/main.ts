@@ -54,7 +54,8 @@ interface Config {
   scanner: ScannerChoice;
   persist: boolean;
   follow: boolean;
-  every: number;
+  /** Blocks to wait before reading what the scan found (the manifest, the masks, the calls); 0: at once. */
+  delay: number;
   /** The proof server a transfer is proved at, and the node it is submitted to. */
   prover: string;
   node: string;
@@ -95,8 +96,8 @@ const defaultConfig = (): Config => ({
   scanner: "auto",
   persist: true,
   follow: true,
-  // 0: no sync on a schedule. A sync runs when the user asks: opening the wallet, Sync now, opening Send.
-  every: 0,
+  // 0: what the scan finds is read at once.
+  delay: 0,
   prover: direct(__PROOF_SERVER__, PROXY.prover),
   node: direct(__MIDNIGHT_NODE__, PROXY.node),
 });
@@ -245,10 +246,15 @@ async function run(what: string, request: Request): Promise<boolean> {
   try {
     const state = await call(request);
     ui.state = state;
-    // A sync's own report: the topic's tail reads may have added theirs since.
-    const last = request.method === "sync" ? state?.reports.findLast((r) => r.kind === "first" || r.kind === "incremental") : state?.reports.at(-1);
-    if (request.method === "sync") lastSync = Date.now();
-    if (last?.error !== undefined && (request.method === "sync" || request.method === "history")) ui.error = last.error;
+    // A sync's or an update's own report: the topic's updates may have added theirs since.
+    const last =
+      request.method === "sync"
+        ? state?.reports.findLast((r) => r.kind === "first" || r.kind === "incremental")
+        : request.method === "update"
+          ? state?.reports.findLast((r) => r.kind === "update")
+          : state?.reports.at(-1);
+    if (request.method === "sync" || request.method === "update") lastSync = Date.now();
+    if (last?.error !== undefined && (request.method === "sync" || request.method === "update" || request.method === "history")) ui.error = last.error;
   } catch (error) {
     ui.error = (error as Error).message;
   } finally {
@@ -266,6 +272,7 @@ function walletOptions(config: Config): WalletOptions {
     ...(config.startDate === "" ? {} : { startDate: Math.floor(Date.parse(`${config.startDate}T00:00:00Z`) / 1000) }),
     padding: config.padding,
     maxCalls: 4,
+    delayBlocks: config.delay,
     ...(config.prover.trim() === "" ? {} : { prover: config.prover.trim() }),
     ...(config.node.trim() === "" ? {} : { node: config.node.trim() }),
   };
@@ -276,7 +283,7 @@ async function openWallet(secret: string): Promise<void> {
   const opened = await run("Deriving the keys…", { method: "open", server: c.server.trim(), secret, persist: c.persist, scanner: c.scanner, options: walletOptions(c) });
   if (!opened || ui.state === undefined) return;
   await run("Syncing…", { method: "sync" });
-  if (c.follow) await run("", { method: "follow", everyHeights: c.every });
+  if (c.follow) await run("", { method: "follow" });
 }
 
 // ── formatting ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -497,7 +504,7 @@ function chainRows(chains: readonly ChainView[]): string {
 function syncStatus(s: State): string {
   const v = s.view;
   // The last sync proper: a read of where coins were spent is a report too, and not a sync.
-  const last = s.reports.findLast((r) => r.shielded !== undefined);
+  const last = s.reports.findLast((r) => (r.kind === "first" || r.kind === "incremental") && r.shielded !== undefined);
   const running = ui.busy !== "";
   const phase = ui.phases.at(-1);
   const follow = v.following;
@@ -546,10 +553,9 @@ function drawSyncStatus(): void {
 
 /**
  * The banner at the top of the Wallet tab while the wallet knows of incoming coins: the scan of a height's entries (a
- * topic's message, or the files' tails) found an output of this wallet's, or a sync left one unread. Its record, the
- * amount with it, comes only with a sync's PIR call, which runs when the user asks (this banner's button among the
- * ways): the scan finding something never starts one, so the server cannot tell from a call's timing that a block
- * held something of the wallet's.
+ * topic's message, or the files' tails) found an output of this wallet's, or a call left one unread. Its record, the
+ * amount with it, comes with a PIR call: an update reads it once the delay set in Config has passed (at once by
+ * default), and Sync now reads it at once.
  */
 function pendingBanner(s: State): string {
   const v = s.view;
@@ -558,13 +564,12 @@ function pendingBanner(s: State): string {
   if (coins + dust === 0) return "";
   const k = v.socket;
   const what = [coins > 0 ? plural(coins, "incoming coin") : "", dust > 0 ? plural(dust, "incoming Dust coin") : ""].filter((t) => t !== "").join(" and ");
-  // With the setting for a sync every N heights on, when the next one runs.
-  const left = k !== null && k.state !== "stopped" && k.everyHeights > 0 ? Math.max(0, k.everyHeights - k.sinceSync) : null;
-  const when = left === null ? "" : left <= 1 ? "; the next sync runs at the next block" : `; the next sync runs in ${plural(left, "block")}`;
+  const delay = k?.delayBlocks ?? ui.config.delay;
+  const when = delay > 0 ? `after ${plural(delay, "block")}, or at once with Sync now` : "now, or with Sync now";
   const running = ui.busy !== "";
   return `<section class="card warn banner" id="pending-banner">
     <div class="banner-text"><strong>${what}</strong>
-      <span class="small">Seen on the chain by this device's scan; a sync confirms ${coins + dust === 1 ? "it and reads its amount" : "them and reads their amounts"}${when}.</span></div>
+      <span class="small">Seen on the chain by this device's scan; ${coins + dust === 1 ? "its amount is" : "their amounts are"} read ${when}.</span></div>
     <button class="primary small" type="button" data-action="sync" ${running ? "disabled" : ""}>${running ? "Syncing…" : "Sync now"}</button>
   </section>`;
 }
@@ -646,7 +651,7 @@ function reportSummary(r: SyncReport): string {
 
 /** What a report is of: a sync, the read of where coins were spent, the topic's tail reads, or files put in step. */
 const reportKind = (r: SyncReport): string =>
-  r.phases.some((p) => p.phase.startsWith("history")) ? "read of where coins were spent" : r.kind === "tail reads" ? "tail reads" : r.kind === "in step" ? "files put in step" : `${r.kind} sync`;
+  r.phases.some((p) => p.phase.startsWith("history")) ? "read of where coins were spent" : r.kind === "update" ? "update" : `${r.kind} sync`;
 
 function requestsTable(r: SyncReport): string {
   return table(
@@ -707,7 +712,7 @@ function socketCard(s: State): string {
       ? "Not open: no new height reaches the wallet on its own. Resync reads what is missing from the files by byte ranges, then opens the WebSocket."
       : state === "stopped"
         ? "Stopped: no new height reaches the wallet. Resync reads what is missing from the files by byte ranges, then opens the WebSocket again."
-        : "In step, each new height's public entries arrive here, are appended to the files held and scanned, and the wallet sends nothing. Out of step (a gap, a reconnect), one manifest brings the files to its counts; while the socket is down, the files' tails are read and scanned about every 10 seconds. The PIR calls run with a sync, when you ask.";
+        : "In step, each new height's public entries arrive here, are appended to the files held and scanned; a height with nothing of the wallet's sends nothing, one with something of its own is read by an update after the delay. A missed height (a gap, a reconnect) runs an update: the files' missing bytes, the scan, a manifest to put them back in step, and the masks and calls only if the scan found something. While the socket is down, an update about every 10 seconds.";
   if (k === null)
     return `<section class="card">
     <h2>WebSocket <span class="badge dot">${label}</span></h2>
@@ -727,8 +732,8 @@ function socketCard(s: State): string {
       ["Files at height", `shielded ${k.shieldedHeight === null ? "–" : int(k.shieldedHeight)}, Dust ${k.dustHeight === null ? "–" : int(k.dustHeight)}`],
       ["Files", k.inStep ? "in step: the next height applies" : "out of step: read by their tails, or put in step by a manifest"],
       ["Gaps", int(k.gaps)],
-      ["Tail reads, manifests to put in step", `${int(k.tailReads)}, ${int(k.steps)}`],
-      ...(state === "stopped" ? [] : [(k.everyHeights === 0 ? ["Syncs", "when you ask"] : [`A sync every ${int(k.everyHeights)} blocks`, `next in ${plural(Math.max(0, k.everyHeights - k.sinceSync), "block")}`]) as [string, string]]),
+      ["Updates", int(k.updates)],
+      ["Delay before reading what the scan finds", plural(k.delayBlocks, "block")],
     ])}
     <p class="small dim">${note}</p>
     <div class="actions">${button}</div>
@@ -743,7 +748,7 @@ function detailsTab(): string {
   if (s === undefined) return `<section class="card"><p class="dim">Open a wallet first: the details of each sync show here.</p></section>`;
   const v = s.view;
   const running = ui.busy !== "";
-  // The last sync or read of spends; the topic's tail reads and steps are with the earlier reports.
+  // The last sync or read of spends; the updates are with the earlier reports.
   const last = s.reports.findLast((r) => r.kind === "first" || r.kind === "incremental") ?? s.reports.at(-1);
   const live = running && ui.phases.length > 0;
   const p = v.parameters;
@@ -818,7 +823,7 @@ function detailsTab(): string {
   const earlier =
     s.reports.length < 2
       ? ""
-      : `<section class="card"><h2>Earlier syncs, tail reads and steps</h2>${[...s.reports]
+      : `<section class="card"><h2>Earlier syncs and updates</h2>${[...s.reports]
           .filter((r) => r !== last)
           .reverse()
           .map(
@@ -1081,8 +1086,9 @@ function configTab(): string {
       <div class="field wide"><label for="c-padding">Padding of the PIR calls</label><select id="c-padding" data-config="padding">${PADDING_TEXT.map(([value, text]) => option(value, text, c.padding)).join("")}</select>
         <p class="hint">A call's requests to a table are the wallet's rows, then dummies up to this count. The server sees the count, never which rows. Fewer dummies upload less and show more of how many rows the wallet reads.</p></div>
       <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="persist" ${c.persist ? "checked" : ""} /><span>Keep what is synced in this browser (never the key), so the next sync reads only what is new</span></label></div>
-      <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /><span>Follow new heights, and sync on a schedule every <input class="inline" type="number" min="0" max="1000" data-config="every" value="${c.every}" /> heights</span></label>
-        <p class="hint">0, the default: no schedule. A sync, which reads the manifests and the masks and makes the PIR calls, runs when you ask: opening the wallet, Sync now, opening Send. Between syncs new heights arrive on the WebSocket and a coin the scan finds shows as incoming. A number above 0 also syncs every that many heights, whatever they brought.</p></div>
+      <div class="field wide"><label class="switch-row"><input class="switch" type="checkbox" data-config="follow" ${c.follow ? "checked" : ""} /><span>Follow new heights</span></label></div>
+      <div class="field"><label for="c-delay">Blocks to wait before reading what the scan found</label><input id="c-delay" type="number" min="0" max="1000" data-config="delay" value="${c.delay}" />
+        <p class="hint">0, the default: at once. Whatever the scan finds of this wallet's (in a new height on the WebSocket, or in the files' missing bytes after a return, a missed height or a dropped socket) shows as incoming; this many blocks later the wallet reads it: the manifest, the masks that changed and the PIR calls of that module. A height with nothing of the wallet's sends nothing. Sync now, opening the wallet and opening Send read everything at once.</p></div>
     </div>
     <div class="actions">
       <button class="primary" type="button" data-action="apply" ${ui.busy ? "disabled" : ""}>${open ? "Save and sync" : "Save"}</button>
@@ -1564,7 +1570,7 @@ function readConfigForm(): void {
   for (const el of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-config]")) {
     const key = el.dataset.config as keyof Config;
     if (el instanceof HTMLInputElement && el.type === "checkbox") (ui.config[key] as boolean) = el.checked;
-    else if (key === "every") ui.config.every = Math.max(0, Math.round(Number(el.value)) || 0);
+    else if (key === "delay") ui.config.delay = Math.max(0, Math.round(Number(el.value)) || 0);
     else (ui.config[key] as string) = el.value;
   }
 }
@@ -1582,7 +1588,7 @@ async function applyConfig(): Promise<void> {
   const moved = await run("Applying the configuration…", { method: "configure", server: c.server.trim(), persist: c.persist, scanner: c.scanner, options: walletOptions(c) });
   if (!moved) return;
   if (!(await run("Syncing…", { method: "sync" }))) return;
-  await run("", c.follow ? { method: "follow", everyHeights: c.every } : { method: "unfollow" });
+  await run("", c.follow ? { method: "follow" } : { method: "unfollow" });
   ui.notice = "Saved and synced.";
   render(true);
 }
@@ -1677,7 +1683,7 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       return;
     case "socket-resync":
       // What is missing first, by ranges from the counts held; the socket opens only after a sync that passed.
-      if (await run("Syncing…", { method: "sync" })) await run("", { method: "follow", everyHeights: ui.config.every });
+      if (await run("Syncing…", { method: "sync" })) await run("", { method: "follow" });
       return;
     case "measure":
       await run("Measuring the scan…", { method: "measure-scan" });
@@ -1739,9 +1745,9 @@ setInterval(() => {
   });
 }, 5000);
 
-// Coming back to the page after a minute or more: a sync, as when the page is opened, whether or not the wallet
-// follows the topic: the files' missing bytes, the scan, then the calls. Not after Stop WebSocket: the wallet then
-// syncs only when asked.
+// Coming back to the page after a minute or more: an update, as for a height the topic missed, whether or not the
+// wallet follows the topic: the files' missing bytes, the scan, then the manifest, the masks and the calls only for
+// what the scan found (after the delay). Not after Stop WebSocket: the wallet then reads only when asked.
 let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
@@ -1751,10 +1757,10 @@ document.addEventListener("visibilitychange", () => {
   const away = hiddenAt === 0 ? 0 : Date.now() - hiddenAt;
   hiddenAt = 0;
   if (ui.state === undefined || ui.busy !== "" || ui.state.view.socket?.state === "stopped") return;
-  // A minute or more out of view, and no sync in the last minute.
+  // A minute or more out of view, and no sync or update asked for in the last minute.
   if (away < 60_000 || Date.now() - lastSync < 60_000) return;
   lastSync = Date.now();
-  void run("Syncing…", { method: "sync" });
+  void run("Updating…", { method: "update" });
 });
 
 render(true);

@@ -8,8 +8,8 @@ import { Meter } from "../src/net/meter.js";
 import { nodePlatform } from "../src/platform/node.js";
 import type { Platform } from "../src/platform/types.js";
 import { MemoryStorage } from "../src/storage/storage.js";
-import { DEFAULT_OPTIONS, Restart, type SyncContext } from "../src/sync/common.js";
-import { ShieldedWallet, stepShielded, watchShielded } from "../src/sync/shielded.js";
+import { DEFAULT_OPTIONS, Restart, type SyncContext, type UpdateHow } from "../src/sync/common.js";
+import { ShieldedWallet, updateShielded } from "../src/sync/shielded.js";
 import { vectorJson } from "./helpers.js";
 import { drawn, shieldedManifest, StandInModule } from "./stand-in.js";
 
@@ -54,13 +54,52 @@ function walletAt(h: number): ShieldedWallet {
   return wallet;
 }
 
+/** An update with the socket down (no step to take): the tails, the scan, nothing more for nothing found. */
+const DOWN: UpdateHow = { sync: false, inStep: false, tails: true, delay: 0 };
+/** An update that must put the files in step (the socket up, out of step), after reading the tails. */
+const STEP: UpdateHow = { sync: false, inStep: true, tails: true, delay: 0 };
+/** The manifest alone and the files to its counts, as when a topic message in step was the tails. */
+const TO_COUNTS: UpdateHow = { sync: false, inStep: true, tails: false, delay: 0 };
+const watchShielded = async (ctx: SyncContext, w: ShieldedWallet) => {
+  const before = w.commitmentsHeld + w.nullifiersHeld;
+  const result = await updateShielded(ctx, w, DOWN);
+  expect(result.summary).toBeUndefined();
+  return w.commitmentsHeld + w.nullifiersHeld - before;
+};
+const stepShielded = async (ctx: SyncContext, w: ShieldedWallet) => {
+  const result = await updateShielded(ctx, w, TO_COUNTS);
+  expect(result.summary?.calls).toBe(false);
+  return result.filesAt;
+};
+
 const held = (w: ShieldedWallet) => ({ commitments: toHex(w.commitments), nullifiers: toHex(w.nullifiers), roots: toHex(w.roots) });
 const at = (h: number) => ({ commitments: toHex(files.commitments(h)), nullifiers: toHex(files.nullifiers(h)), roots: toHex(files.paths(h)) });
 
-describe("the files of a sync against a stand-in mod-shielded", () => {
+describe("the files of the update path against a stand-in mod-shielded", () => {
+  it("an update that finds nothing reads the tails alone with the socket down, and a manifest with no mask or call to get in step", async () => {
+    const module = new StandInModule("mod-shielded", 8, files, (h) => shieldedManifest(GENESIS, h, files), etagIn(GENESIS));
+    const wallet = walletAt(3);
+    const down = await updateShielded(await context(module), wallet, DOWN);
+    expect(down.summary).toBeUndefined();
+    expect(down.filesAt).toBeNull();
+    expect(down.height).toBe(8);
+    expect(module.lines().map((l) => l.split(" ")[0]).sort()).toEqual(["mod-shielded/file/commitments", "mod-shielded/file/nullifiers", "mod-shielded/file/paths"]);
+    module.height = 9;
+    const before = module.requests.length;
+    const step = await updateShielded(await context(module), wallet, STEP);
+    expect(step.summary?.calls).toBe(false);
+    expect(step.filesAt).toBe(9);
+    expect(step.reasons).toEqual([]);
+    const lines = module.lines(before);
+    expect(lines.filter((l) => l.includes("/file/")).length).toBe(3);
+    expect(lines.filter((l) => !l.includes("/file/"))).toEqual(["mod-shielded/manifest 200"]);
+    expect(held(wallet)).toEqual(at(9));
+  });
+
   it("brings the files to a manifest ahead of them by closed ranges, and reads no file for one equal to them", async () => {
     const module = new StandInModule("mod-shielded", 6, files, (h) => shieldedManifest(GENESIS, h, files), etagIn(GENESIS));
     const wallet = walletAt(3);
+    // The tails are not read (a topic message in step would have been them): the manifest, then closed ranges.
     expect(await stepShielded(await context(module), wallet)).toBe(6);
     expect(held(wallet)).toEqual(at(6));
     const c = count(3).commitments * 36;
@@ -126,14 +165,20 @@ describe("the files of a sync against a stand-in mod-shielded", () => {
     expect(held(wallet)).toEqual(at(6));
     expect(shorter.lines().slice(3)).toContain("mod-shielded/manifest 200");
 
-    // Another chain: the files' ETags hash its genesis, the manifest names it, and the sync starts again.
+    // Another chain: the files' ETags hash its genesis, the manifest names it, and the path starts again from nothing:
+    // what was held is dropped, the manifest is read first, and the files from their first byte.
     const other = new StandInModule("mod-shielded", 8, files, (h) => shieldedManifest(OTHER, h, files), etagIn(OTHER));
     const mine = walletAt(6);
-    const ctx = await context(other);
-    const error = await watchShielded({ ...ctx, options: { ...ctx.options, expectedGenesis: undefined } }, mine).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(Restart);
-    expect((error as Restart).why).toBe("genesis");
-    expect(held(mine)).toEqual(at(6));
+    const log: string[] = [];
+    const ctx = await context(other, log);
+    await updateShielded({ ...ctx, options: { ...ctx.options, expectedGenesis: undefined } }, mine, DOWN);
+    expect(log.join("\n")).toMatch(/starting again: the server's genesis is not the copy's/);
+    expect(mine.state.genesis).toBe(OTHER);
+    expect(held(mine)).toEqual(at(8));
+    const lines = other.lines();
+    const restart = lines.indexOf("mod-shielded/manifest 200", 4);
+    expect(lines.slice(restart + 1, restart + 4).map((l) => l.split(" ")[1]).sort()).toEqual(["bytes=0-", "bytes=0-", "bytes=0-"]);
+    expect(Restart).toBeDefined();
   });
 
   it("does not check a copy held from a start date's pointer", async () => {
