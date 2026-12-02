@@ -31,6 +31,12 @@ export async function saveUnder(storage: Storage, prefix: string, values: Readon
   await storage.apply(changes);
 }
 
+/** Deletes every key that starts with `prefix`, in one {@link Storage.apply}. */
+export async function deleteUnder(storage: Storage, prefix: string): Promise<void> {
+  const keys = await storage.keys(prefix);
+  if (keys.length > 0) await storage.apply(keys.map((key) => ({ key, deleted: true })));
+}
+
 /** A store in memory: Node runs and tests; a browser session that keeps nothing. */
 export class MemoryStorage implements Storage {
   readonly #values = new Map<string, unknown>();

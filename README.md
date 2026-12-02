@@ -21,12 +21,19 @@ into `vendor/universal-client/`; the wallet loads no other copy of them.
 
 ## Run it
 
-Needs Node 24 and a running UmbraDB server with `mod-shielded` and `mod-dust`
-(`docs/private-sync/reaching-a-server.md`, "A server of one's own").
+Needs Node 24. With no address given, the page syncs from the public Preprod server
+(`https://preprod-umbradb.zkdojo.com`), which it calls directly:
 
 ```sh
 npm ci --ignore-scripts
-UMBRA_SERVER=http://127.0.0.1:10540 npm run dev      # the page: http://127.0.0.1:10572/
+npm run dev                                          # the page: http://127.0.0.1:10572/
+```
+
+For an UmbraDB server of one's own, with `mod-shielded` and `mod-dust`
+(`docs/private-sync/reaching-a-server.md`, "A server of one's own"):
+
+```sh
+UMBRA_SERVER=http://127.0.0.1:10540 npm run dev
 ```
 
 To send as well, a proof server of the chain's ledger release on this machine and a node:
@@ -41,8 +48,13 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   defaults to its forwarded path below: a browser may refuse a local page a connection to the local network. An UmbraDB server answers a page on another origin only when its
   `apiCorsOrigins` setting allows the page's origin (`http://localhost:10572`). For a server that does not, the dev
   server also forwards `/umbra/…` to `UMBRA_SERVER` (HTTP and the topics' WebSocket), `/prover/…` to `PROOF_SERVER`
-  and `/midnight-node` to `MIDNIGHT_NODE`: put that path of the page's own origin in Config. A variable that is not
-  set leaves its default at the forwarded path.
+  and `/midnight-node` to `MIDNIGHT_NODE`: put that path of the page's own origin in Config.
+- With `UMBRA_SERVER` or `MIDNIGHT_NODE` not set, the default in Config is the public Preprod server
+  (`https://preprod-umbradb.zkdojo.com`) or the public Preprod node (`wss://preprod-rpc.zkdojo.com`), called directly.
+  The public server answers a page on the dev server's own origins only (`http://127.0.0.1:10572`,
+  `http://localhost:10572`); a page on another origin reaches it through the forwarded path `/umbra`, which leads to
+  the public server when `UMBRA_SERVER` is not set. There is no public proof server, since it is given the coins'
+  secret keys: with `PROOF_SERVER` not set, its default stays the forwarded path `/prover`.
 - **Wallet** tab. At first it offers two choices. **Create new wallet** makes 24 random words, shown once to write
   down. **Restore wallet** shows a field for the mnemonic (12 to 24 words; a 32-byte Zswap seed in hex is taken too)
   and an **OK** button. The words show as dots; an eye at the field's corner shows them and hides them again, and
@@ -77,14 +89,20 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   the scan, the ledger parameters, and the **earlier syncs**: the last 4 reports that are not at the top, and a
   button that opens them all. **Stop WebSocket** closes the socket: no new height reaches the wallet. **Resync**
   then syncs what is missing by byte ranges from the counts held and opens the socket again.
-- **Config** tab. First the three URLs, each with a **Test** button: the UmbraDB server, the proof server and the
-  node (by default the addresses the dev server was started with; the page's own `/umbra`, `/prover` and
-  `/midnight-node`, which the dev server forwards, for one it was not given). A test
+- **Config** tab. First the three addresses, each with a **Test** button: the UmbraDB server, the proof server and
+  the Midnight Node RPC (by default the addresses the dev server was started with; for one it was not given, the
+  public Preprod server and node, and the page's own `/prover` path). A test
   uses the address as typed, saved or not, and sends nothing of the wallet: the server's height, manifests and
   topics; the proof server's version and readiness; the node's chain, genesis and finalized height. Then the network
   and the genesis expected, the wallet's start date, the scan, the padding of the calls, whether synced data is kept
-  in the browser, and the following of new heights. It is kept in the browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
-  typed again. **Remove key** and **Forget synced data** are here.
+  in the browser, and the following of new heights. It is kept in the browser's local storage. Two buttons, each a
+  row wide: **Save Changes and Sync** applies it to the open wallet with the keys it holds (the words are not typed
+  again), and **Restore Default Settings**; a line under them says what runs, the problem, or the notice.
+  **Logout**, under "This wallet", asks first, then closes the wallet and deletes from this browser its key and
+  everything synced for it, from every server it was synced from; the first screen returns and the settings stay. It
+  is offered whatever runs: a sync or an update under way is stopped with no server waited for (the wallet's worker
+  is ended and a new one started), and nothing of it is written after the deletion. Not while a transfer is being
+  submitted.
 - **Receive and Send, in the bar of screens** between Wallet and Details, while a wallet is open. Each opens its
   sheet over the screen shown, which does not change; neither is ever marked as the screen shown. **Receive** shows the wallet's addresses, one for
   each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
@@ -111,7 +129,7 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
 
 The wallet has one path to bring itself up to date, for both modules at the same time. An **update** runs it on its
 own; a **sync** runs it with its PIR calls forced, on the user's request (opening the wallet, **Sync now**, opening
-**Send**, Save and sync, Resync). No sync runs on a schedule.
+**Send**, Save Changes and Sync, Full Sync, Resync). No sync runs on a schedule.
 
 1. **A target height T**, the same for both modules: the topic message's height while in step, or the latest
    message's after a missed height; otherwise the server's height now (the `X-Umbra-Height` of a first answer, a `416`
@@ -406,7 +424,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 ## Limits
 
 - One wallet key (account 0, index 0), one server. A wallet that changes servers syncs from nothing.
-- A sync is not cancelled once started.
+- A sync is not cancelled once started, but by Logout, which ends the wallet's worker.
 - The page was run in Chrome on macOS only. Without WebGPU the first sync's scan runs on the CPU's threads.
 - No unshielded Night, no transaction history beyond where a coin was spent and the transfers this browser sent.
 - A transfer needs a proof server of the user's own and a node; the page has no prover of its own.

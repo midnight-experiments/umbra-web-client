@@ -1259,3 +1259,26 @@ main:has(> .welcome-foot) {
 .coins .fold-title.amount {
   font-variant-numeric: tabular-nums;
 }
+
+/* ── a question before an action that cannot be undone: Logout ───────────────────────────────────────────────── */
+dialog.confirm {
+  width: min(360px, calc(100% - 2 * var(--space-5)));
+  padding: var(--space-5);
+  color: var(--text-primary);
+  background: var(--sheet);
+  border: var(--border-w) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+dialog.confirm::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+dialog.confirm .actions button {
+  flex: 1 1 0;
+}
+
+/* Config's line under its two buttons: what runs, the problem, or the notice. */
+.config-status {
+  min-height: 1.4em;
+  margin: var(--space-3) 0 0;
+}

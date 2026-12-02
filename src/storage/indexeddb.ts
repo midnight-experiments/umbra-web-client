@@ -19,6 +19,11 @@ export class IndexedDbStorage implements Storage {
     });
   }
 
+  /** Closes the connection: for a store opened for one task. */
+  close(): void {
+    this.#db.close();
+  }
+
   #run<T>(mode: IDBTransactionMode, body: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     return new Promise((resolve, reject) => {
       const request = body(this.#db.transaction(STORE, mode).objectStore(STORE));
