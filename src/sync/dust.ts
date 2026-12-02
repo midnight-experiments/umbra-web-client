@@ -66,7 +66,7 @@ import { describeCalls, downloadMasks, type MaskStore, readRecords } from "../pi
 import type { WalletKeys } from "../keys.js";
 import type { Ledger } from "../platform/types.js";
 import { FileShrank, MovedOn } from "../net/http.js";
-import type { Storage } from "../storage/storage.js";
+import { saveUnder, type Storage } from "../storage/storage.js";
 import { appended, checkGenesis, due, kernelTreeHash, manifestOfHeight, type ModuleUpdate, Restart, startPointer, type SyncContext, type UpdateHow, withRestarts } from "./common.js";
 import { checkAgainst, EtagMismatch, type FileTask, type FilesRead, knowsContext, readFile, readFiles } from "./files.js";
 
@@ -152,6 +152,21 @@ const emptyState = (): DustState => ({
   candidates: [],
   chains: [],
 });
+
+/** What the Dust half holds in memory, as `DustWallet.snapshot` takes it. */
+export interface DustSnapshot {
+  readonly state: DustState;
+  readonly map: Uint8Array;
+  readonly spendBytes: Uint8Array;
+  readonly spendOffsets: number[];
+  readonly spendsStored: number;
+  readonly spends: SpendColumns;
+  readonly decodeMs: number;
+  readonly roots: Uint8Array;
+  readonly generationRoots: Uint8Array;
+  readonly masks: MaskStore;
+  readonly dropStored: boolean;
+}
 
 /** The spend file's entries held, one column a value, from entry `first`. */
 export interface SpendColumns {
@@ -272,6 +287,8 @@ export class DustWallet {
   generationRoots: Uint8Array = new Uint8Array(0);
   masks: MaskStore = new Map();
   #memo: UpperMemo | undefined;
+  /** Set by `reset`: what is stored is of another chain or era, and the next save deletes it, in the save's one change. */
+  #dropStored = false;
 
   constructor(
     readonly storage: Storage,
@@ -304,7 +321,7 @@ export class DustWallet {
     if (state === undefined) return;
     if (state.version !== DUST_STORE_VERSION) {
       // Stored by an earlier layout (the spend entries decoded): dropped, and the next sync starts from nothing.
-      await this.reset();
+      await this.drop();
       return;
     }
     this.state = state;
@@ -326,24 +343,26 @@ export class DustWallet {
     this.spends = decoded.columns;
   }
 
+  /** Every value in one change of the store: a save that fails leaves what was stored as it was. */
   async save(): Promise<void> {
-    await this.storage.set(`${this.prefix}/map`, this.map);
-    await this.storage.set(`${this.prefix}/spend-bytes`, this.spendBytes);
-    await this.storage.set(`${this.prefix}/roots`, this.roots);
-    await this.storage.set(`${this.prefix}/generation-roots`, this.generationRoots);
-    await this.storage.set(`${this.prefix}/masks`, this.masks);
-    await this.storage.set(`${this.prefix}/state`, this.state);
+    await this.#write({ map: this.map, "spend-bytes": this.spendBytes, roots: this.roots, "generation-roots": this.generationRoots, masks: this.masks, state: this.state });
   }
 
   /** The files and the scan's findings, without the rest: what the topic's messages and tail reads change. */
   async saveFiles(): Promise<void> {
-    await this.storage.set(`${this.prefix}/map`, this.map);
-    await this.storage.set(`${this.prefix}/spend-bytes`, this.spendBytes);
-    await this.storage.set(`${this.prefix}/roots`, this.roots);
-    if (this.state.manifest !== null) await this.storage.set(`${this.prefix}/state`, this.state);
+    await this.#write({ map: this.map, "spend-bytes": this.spendBytes, roots: this.roots, ...(this.state.manifest === null ? {} : { state: this.state }) });
   }
 
-  /** Drops everything held: a new chain, or a new ledger era. */
+  async #write(values: Readonly<Record<string, unknown>>): Promise<void> {
+    await saveUnder(this.storage, this.prefix, values, this.#dropStored);
+    this.#dropStored = false;
+  }
+
+  /**
+   * Drops everything held in memory: a new chain, or a new ledger era. What is stored stays until the next save, which
+   * deletes it in its one change: an update that fails after this puts memory back (`restore`), and storage never left
+   * what it held.
+   */
   async reset(): Promise<void> {
     this.state = emptyState();
     this.map = new Uint8Array(0);
@@ -355,7 +374,51 @@ export class DustWallet {
     this.generationRoots = new Uint8Array(0);
     this.masks = new Map();
     this.#memo = undefined;
+    this.#dropStored = true;
+  }
+
+  /** Drops everything held, in memory and in storage, now. */
+  async drop(): Promise<void> {
+    await this.reset();
     for (const key of await this.storage.keys(`${this.prefix}/`)) await this.storage.delete(key);
+    this.#dropStored = false;
+  }
+
+  /**
+   * What the half holds in memory, to put back if an update fails: a copy of the state (its lists change in place)
+   * and of the masks' map, and the files' arrays and the spend columns as they are (an update replaces them, and never
+   * changes one in place).
+   */
+  snapshot(): DustSnapshot {
+    return {
+      state: structuredClone(this.state),
+      map: this.map,
+      spendBytes: this.spendBytes,
+      spendOffsets: this.spendOffsets,
+      spendsStored: this.spendsStored,
+      spends: this.spends,
+      decodeMs: this.decodeMs,
+      roots: this.roots,
+      generationRoots: this.generationRoots,
+      masks: new Map(this.masks),
+      dropStored: this.#dropStored,
+    };
+  }
+
+  /** Puts back what `snapshot` took. The tree memo stays: it keeps only nodes of full groups, which never change. */
+  restore(held: DustSnapshot): void {
+    if (held.state.genesis !== this.state.genesis || held.state.eraFirstHeight !== this.state.eraFirstHeight) this.#memo = undefined;
+    this.state = held.state;
+    this.map = held.map;
+    this.spendBytes = held.spendBytes;
+    this.spendOffsets = held.spendOffsets;
+    this.spendsStored = held.spendsStored;
+    this.spends = held.spends;
+    this.decodeMs = held.decodeMs;
+    this.roots = held.roots;
+    this.generationRoots = held.generationRoots;
+    this.masks = held.masks;
+    this.#dropStored = held.dropStored;
   }
 }
 
@@ -772,9 +835,10 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
   markFound(ledger, keys, wallet, target);
   const isDue = due(wallet.state.foundAt, target, how.delay);
 
-  // Nothing due to read privately: no manifest, no masks, no call. A wallet with no genesis yet reads the manifest all
-  // the same: its files' etags need the genesis and era.
-  if (!how.sync && !isDue && wallet.state.genesis !== "") {
+  // Nothing due to read privately, or the private read of this run already made at an earlier target height: no
+  // manifest, no masks, no call. A wallet with no genesis yet reads the manifest all the same: its files' etags need
+  // the genesis and era.
+  if ((!how.privateRead || (!how.sync && !isDue)) && wallet.state.genesis !== "") {
     await meter.phase("dust · save", () => wallet.saveFiles());
     return { summary: undefined, filesAt: target, reasons: [], height: target };
   }
@@ -806,7 +870,7 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
 
   // (4) The masks and the calls at T: at a sync, or when something found is due.
   const reasons = toReadPrivately(ledger, keys, wallet, m);
-  const calls = how.sync || (isDue && reasons.length > 0);
+  const calls = how.privateRead && (how.sync || (isDue && reasons.length > 0));
   if (!calls) {
     await meter.phase("dust · save", () => wallet.saveFiles());
     return {
@@ -1077,9 +1141,11 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
  */
 async function readGenerationRoots(ctx: SyncContext, wallet: DustWallet, copy: Manifest | null, m: Manifest, target: number): Promise<void> {
   const full = groupsOf(m, "generation-paths").fullGroups;
-  // Every range is read as of T: the server refuses it once T's bytes are gone, and the update takes a newer T.
-  const asOf = { height: target, align: NODE_BYTES, ...(ctx.options.heightAheadMs === undefined ? {} : { waitMs: ctx.options.heightAheadMs }) };
-  const read = async (a: number, b: number) => (b <= a ? new Uint8Array(0) : (await ctx.client.tail("generation-paths", a, { ...asOf, to: b })).bytes);
+  // Every range is read as of T, under the etag T's manifest gives the file: the server refuses it once T's bytes are
+  // gone (`410 file-changed`, or `412` for bytes that are not that etag's), and the update takes a newer T.
+  const asOf = { height: target, ...(ctx.options.heightAheadMs === undefined ? {} : { waitMs: ctx.options.heightAheadMs }) };
+  const etag = m.names["generation-paths"]!.etag;
+  const read = (a: number, b: number) => ctx.client.fileRange("generation-paths", a, b, etag, NODE_BYTES, asOf);
   const roots = new Uint8Array(full * NODE_BYTES);
   const changes = copy === null || wallet.masks.size === 0 ? undefined : changesSince(copy, m);
   const listed = changes?.restart === undefined ? changes?.names.find((n) => n.name === "generation-paths") : undefined;
