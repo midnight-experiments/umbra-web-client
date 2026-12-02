@@ -11,6 +11,10 @@
  * 3. **Submit** (`submitPrepared`): the finished transaction goes to the node, which is followed to finality
  *    (`./node.ts`). This spends the coins and cannot be undone.
  *
+ * Each step has a state (`TransferStep`), and a draft can be cancelled: it stops before its next step (a proof under
+ * way at the proof server ends on its own, and its result is dropped). A node that does not answer a step within 20
+ * seconds fails it (`withNode`).
+ *
  * What each party sees: the proof server, the coins' secrets (it must be the user's own); the node, the finished
  *   transaction, as every node will; the private-sync server, nothing at the time of the transfer.
  */
@@ -24,7 +28,7 @@ import type { DustWallet } from "../sync/dust.js";
 import type { ShieldedWallet } from "../sync/shielded.js";
 import { dustLocalState, feeChains } from "./dust.js";
 import { payFeeWithDust } from "./dust.js";
-import { genesisHash, NodeConnection, nodeVerdict, type Submission, submitTransaction, zswapRootAt } from "./node.js";
+import { genesisHash, nodeVerdict, type Submission, submitTransaction, withNode, WouldRefuse, zswapRootAt } from "./node.js";
 import { checkWellFormed, type ProofCall, proofServer, proveAndBind } from "./prove.js";
 import { chooseCoins, decodeShieldedAddress, shieldedTransfer, spendable } from "./shielded.js";
 
@@ -48,11 +52,52 @@ export interface TransferSettings {
   readonly node?: string;
 }
 
-/** A step of a transfer, for the page. */
+/**
+ * A step of a transfer, for the page: `waiting` (named, not started), `running`, `done`, `failed`, or `cancelled` (the
+ * transfer was cancelled before it started). `ms` is its time once it ended.
+ */
 export interface TransferStep {
   readonly step: string;
+  readonly state: "waiting" | "running" | "done" | "failed" | "cancelled";
   readonly ms: number;
   readonly note: string;
+}
+
+/** Thrown by a transfer's next step once it was cancelled: nothing was submitted. */
+export class TransferCancelled extends Error {
+  override readonly name = "TransferCancelled";
+  constructor() {
+    super("the transfer was cancelled");
+  }
+}
+
+/** A failure whose message is already the whole text for the user. */
+export class TransferFailure extends Error {
+  override readonly name = "TransferFailure";
+}
+
+/**
+ * What to say of a transfer that ended before its submission, from the step that failed: a whole sentence, with what
+ * was and was not done.
+ */
+export function failureText(steps: readonly TransferStep[], error: unknown): string {
+  const reason = error instanceof Error ? error.message : String(error);
+  if (error instanceof TransferFailure) return reason;
+  if (error instanceof TransferCancelled) return "Cancelled: nothing was submitted, and no coin is marked spent.";
+  if (error instanceof WouldRefuse) return `The node would refuse the transaction (${error.verdict}). Nothing was submitted, and no coin is marked spent.`;
+  switch (steps.findLast((s) => s.state === "failed")?.step) {
+    case "Sync":
+      return `The sync before the transfer failed: ${reason}. Nothing was submitted.`;
+    case "Root against the node":
+      return `The root could not be checked against the node: ${reason}. Nothing was proved or submitted.`;
+    case "Proofs":
+    case "Check":
+      return `The proof failed: ${reason}. Nothing was submitted, and no coin is marked spent.`;
+    case "Node's verdict":
+      return `The node's verdict could not be read: ${reason}. Nothing was submitted.`;
+    default:
+      return `The transfer could not be built: ${reason}. Nothing was submitted.`;
+  }
 }
 
 /** What a transfer is, in public values only: its figures from the draft, the rest once the checks have run. */
@@ -97,14 +142,20 @@ export interface PreparedTransfer {
   readonly chainIndex: number;
 }
 
-type OnStep = (steps: readonly TransferStep[], current: string) => void;
+/** Told at every change of a step: the steps so far, in order. */
+type OnStep = (steps: readonly TransferStep[]) => void;
 
 /** A transfer whose figures are known and whose checks have not run. */
 export interface TransferDraft {
   /** The figures, with `checks: "running"`. */
   readonly review: TransferReview;
-  /** Runs the checks and gives the transfer ready to submit; throws the first check's refusal. Called once. */
+  /**
+   * Runs the checks and gives the transfer ready to submit; throws the first check's refusal (`WouldRefuse` for the
+   * node's verdict), or `TransferCancelled`. Called once.
+   */
   readonly finish: (onStep?: OnStep) => Promise<PreparedTransfer>;
+  /** Stops the checks before their next step; the one under way ends on its own. */
+  readonly cancel: () => void;
 }
 
 export async function draftTransfer(
@@ -121,13 +172,36 @@ export async function draftTransfer(
   const { ledger, kernel } = platform;
   const steps: TransferStep[] = [];
   let report = onStep;
+  let cancelled = false;
+  /** Writes a step's new state over its waiting or running entry, or after the last one, and tells of it. */
+  const put = (entry: TransferStep): void => {
+    const at = steps.findIndex((s) => s.step === entry.step && (s.state === "waiting" || s.state === "running"));
+    if (at < 0) steps.push(entry);
+    else steps[at] = entry;
+    report?.(steps);
+  };
+  /** The steps named and not started are not listed once the transfer ended before them. */
+  const dropWaiting = (): void => {
+    for (let i = steps.length - 1; i >= 0; i--) if (steps[i]!.state === "waiting") steps.splice(i, 1);
+  };
   const step = async <T>(name: string, body: () => T | Promise<T>, note: (value: T) => string): Promise<T> => {
-    report?.(steps, name);
+    if (cancelled) {
+      put({ step: name, state: "cancelled", ms: 0, note: "" });
+      dropWaiting();
+      report?.(steps);
+      throw new TransferCancelled();
+    }
+    put({ step: name, state: "running", ms: 0, note: "" });
     const started = platform.now();
-    const value = await body();
-    steps.push({ step: name, ms: platform.now() - started, note: note(value) });
-    report?.(steps, "");
-    return value;
+    try {
+      const value = await body();
+      put({ step: name, state: "done", ms: platform.now() - started, note: note(value) });
+      return value;
+    } catch (error) {
+      dropWaiting();
+      put({ step: name, state: "failed", ms: platform.now() - started, note: "" });
+      throw error;
+    }
   };
   if (dust === undefined) throw new Error("the wallet has no Dust key: it cannot pay a fee");
   const manifest = shielded.state.manifest;
@@ -180,25 +254,25 @@ export async function draftTransfer(
 
   const finish = async (onCheck?: OnStep): Promise<PreparedTransfer> => {
     report = onCheck;
+    // Every check is named before the first runs.
+    const checks = settings.node === undefined ? ["Proofs", "Check"] : ["Root against the node", "Proofs", "Check", "Node's verdict"];
+    for (const name of checks) steps.push({ step: name, state: "waiting", ms: 0, note: "" });
+    report?.(steps);
     // The node's own root after the block the paths lead to: a second view of the chain.
     let rootChecked = false;
     if (settings.node !== undefined) {
       const nodeUrl = settings.node;
       rootChecked = await step(
         "Root against the node",
-        async () => {
-          const node = await NodeConnection.open(platform.openSocket, nodeUrl);
-          try {
+        () =>
+          withNode(platform.openSocket, nodeUrl, async (node) => {
             const genesis = await genesisHash(node);
             if (genesis !== manifest.genesis) throw new Error(`the node's chain (genesis ${genesis.slice(0, 16)}…) is not the wallet's (${manifest.genesis.slice(0, 16)}…)`);
             const root = await zswapRootAt(node, manifest.height);
             if (root === null) throw new Error(`the node has no block at height ${manifest.height} yet`);
             if (!equalBytes(root, fromHex(transfer.root, 32))) throw new Error(`the node's Zswap root after height ${manifest.height} is not the one the wallet's paths lead to`);
             return true;
-          } finally {
-            node.close();
-          }
-        },
+          }),
         () => `the node's Zswap root after height ${manifest.height} is the wallet's`,
       );
     }
@@ -223,19 +297,17 @@ export async function draftTransfer(
       const nodeUrl = settings.node;
       nodeAccepts = await step(
         "Node's verdict",
-        async () => {
-          const node = await NodeConnection.open(platform.openSocket, nodeUrl);
-          try {
+        () =>
+          withNode(platform.openSocket, nodeUrl, async (node) => {
             const refusal = await nodeVerdict(node, bytes);
-            if (refusal !== undefined) throw new Error(`the node would refuse the transaction (${refusal})`);
+            if (refusal !== undefined) throw new WouldRefuse(refusal);
             return true;
-          } finally {
-            node.close();
-          }
-        },
+          }),
         () => "the node would take it now (asked without submitting)",
       );
     }
+    // Cancelled during the last check: its result is dropped like any other's.
+    if (cancelled) throw new TransferCancelled();
     const hash = finished.transactionHash();
     return {
       review: { ...figures, checks: "passed", problem: null, hash, bytes: bytes.length, proofs, steps, rootChecked, nodeAccepts },
@@ -245,17 +317,31 @@ export async function draftTransfer(
       chainIndex: paid.from.chain.index,
     };
   };
-  return { review: { ...figures, checks: "running", problem: null, hash: null, bytes: null, proofs: [], steps, rootChecked: false, nodeAccepts: false }, finish };
+  const cancel = (): void => {
+    cancelled = true;
+  };
+  return { review: { ...figures, checks: "running", problem: null, hash: null, bytes: null, proofs: [], steps, rootChecked: false, nodeAccepts: false }, finish, cancel };
 }
 
-/** Submits a prepared transfer to the node and follows it to finality. */
+/** Whether the chain still takes a transfer's Dust spend at `now`: its declared time plus the grace period has not passed. */
+export function stillGood(goodUntil: string, now: number): boolean {
+  return now <= Date.parse(goodUntil);
+}
+
+/**
+ * Submits a prepared transfer to the node and follows it to finality. The node has 20 seconds for its first status
+ * (`withNode`); after that it takes as long as it takes.
+ */
 export async function submitPrepared(platform: Platform, settings: TransferSettings, prepared: PreparedTransfer, onStatus?: (status: string) => void): Promise<Submission> {
   if (settings.node === undefined) throw new Error("no node is set to submit to");
-  if (Date.now() > Date.parse(prepared.review.goodUntil)) throw new Error("the transfer's Dust spend is too old for the chain to take: prepare it again");
-  const node = await NodeConnection.open(platform.openSocket, settings.node);
-  try {
-    return await submitTransaction(node, prepared.bytes, { now: platform.now, ...(onStatus === undefined ? {} : { onStatus }) });
-  } finally {
-    node.close();
-  }
+  if (!stillGood(prepared.review.goodUntil, Date.now())) throw new Error("the transfer's Dust spend is too old for the chain to take: prepare it again");
+  return withNode(platform.openSocket, settings.node, (node, answered) =>
+    submitTransaction(node, prepared.bytes, {
+      now: platform.now,
+      onStatus: (status) => {
+        answered();
+        onStatus?.(status);
+      },
+    }),
+  );
 }

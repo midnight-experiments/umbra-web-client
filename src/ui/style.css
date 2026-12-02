@@ -1001,11 +1001,84 @@ summary:hover {
 .steps .step-note {
   grid-column: 1 / -1;
 }
-.steps .running .step-name {
+.steps .step-ms {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.steps .waiting .step-name,
+.steps .cancelled .step-name {
   color: var(--text-secondary);
 }
-.steps .running .step-ms {
+.steps .running .badge {
   animation: pulse 1.2s ease-in-out infinite;
+}
+/* A line that says something runs: a small turning ring before its text. */
+.sync-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.spin {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--text-secondary);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Why a transfer was built again. */
+.send-note {
+  color: var(--warning-text);
+}
+/* The address to send to, with the address book's button beside it. */
+.address-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.address-row textarea {
+  flex: 1;
+  min-width: 0;
+}
+.address-row button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.book {
+  list-style: none;
+  margin: var(--space-4) 0;
+  padding: 0;
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+.book li {
+  border-bottom: var(--border-w) solid var(--border-subtle);
+}
+.book .book-row {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-3) 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.book .book-name {
+  color: var(--text-primary);
+}
+#sheet .close:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 @keyframes pulse {
   50% {
