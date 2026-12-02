@@ -28,9 +28,13 @@ export {
 } from "../../vendor/umbradb/src/private-sync/ipir-sp/client/index.js";
 
 /**
- * The SHA-256 of the IPIR+SP client's WebAssembly this wallet ships (`vendor/universal-client/ipir-sp-client.wasm`, as
- * `universal-gpu-reinspire-client` builds it), given to every load in place of the client layer's own digest
- * ({@link IPIR_CLIENT_WASM_SHA256}, the WebAssembly UmbraDB commits): the two are the same code, in another order of
- * functions. A load refuses any other bytes; `scripts/import-universal-client.sh` checks a new build against it.
+ * The digest a `.sha256` file of `universal-gpu-reinspire-client` gives (`<hex>  <name>`). The wallet loads the
+ * IPIR+SP client's WebAssembly that repository ships (`vendor/universal-client/ipir-sp-client.wasm`) and checks it
+ * against the digest shipped beside it, which the page's build compiles in (and Node reads from the same folder), in
+ * place of the client layer's own ({@link IPIR_CLIENT_WASM_SHA256}, the build UmbraDB commits).
  */
-export const IPIR_CLIENT_WASM = "1d01ff7e4462e3d6feeef9040d848e7d16a9c58e2195034b83efe416eb102f39";
+export function shippedDigest(text: string): string {
+  const hex = text.trim().split(/\s+/)[0] ?? "";
+  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error(`not a SHA-256 digest file: ${JSON.stringify(text.slice(0, 80))}`);
+  return hex;
+}
