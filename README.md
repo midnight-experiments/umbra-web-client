@@ -22,7 +22,7 @@ into `vendor/universal-client/`; the wallet loads no other copy of them.
 ## Run it
 
 Needs Node 24. With no address given, the page syncs from the public Preprod server
-(`https://preprod-umbradb.zkdojo.com`), which the dev server forwards to:
+(`https://preprod-umbradb.zkdojo.com`), which it calls directly:
 
 ```sh
 npm ci --ignore-scripts
@@ -48,11 +48,13 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   defaults to its forwarded path below: a browser may refuse a local page a connection to the local network. An UmbraDB server answers a page on another origin only when its
   `apiCorsOrigins` setting allows the page's origin (`http://localhost:10572`). For a server that does not, the dev
   server also forwards `/umbra/…` to `UMBRA_SERVER` (HTTP and the topics' WebSocket), `/prover/…` to `PROOF_SERVER`
-  and `/midnight-node` to `MIDNIGHT_NODE`: put that path of the page's own origin in Config. A variable that is not
-  set leaves its default at the forwarded path, which then reaches the public Preprod server
-  (`https://preprod-umbradb.zkdojo.com`) and the public Preprod node (`wss://preprod-rpc.zkdojo.com`); the public
-  server answers a page only through such a path, or on the dev server's own origins. There is no public proof
-  server: it is given the coins' secret keys.
+  and `/midnight-node` to `MIDNIGHT_NODE`: put that path of the page's own origin in Config.
+- With `UMBRA_SERVER` or `MIDNIGHT_NODE` not set, the default in Config is the public Preprod server
+  (`https://preprod-umbradb.zkdojo.com`) or the public Preprod node (`wss://preprod-rpc.zkdojo.com`), called directly.
+  The public server answers a page on the dev server's own origins only (`http://127.0.0.1:10572`,
+  `http://localhost:10572`); a page on another origin reaches it through the forwarded path `/umbra`, which leads to
+  the public server when `UMBRA_SERVER` is not set. There is no public proof server, since it is given the coins'
+  secret keys: with `PROOF_SERVER` not set, its default stays the forwarded path `/prover`.
 - **Wallet** tab. At first it offers two choices. **Create new wallet** makes 24 random words, shown once to write
   down. **Restore wallet** shows a field for the mnemonic (12 to 24 words; a 32-byte Zswap seed in hex is taken too)
   and an **OK** button. The words show as dots; an eye at the field's corner shows them and hides them again, and
@@ -88,8 +90,8 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   button that opens them all. **Stop WebSocket** closes the socket: no new height reaches the wallet. **Resync**
   then syncs what is missing by byte ranges from the counts held and opens the socket again.
 - **Config** tab. First the three addresses, each with a **Test** button: the UmbraDB server, the proof server and
-  the Midnight Node RPC (by default the addresses the dev server was started with; the page's own `/umbra`, `/prover`
-  and `/midnight-node`, which the dev server forwards, for one it was not given). A test
+  the Midnight Node RPC (by default the addresses the dev server was started with; for one it was not given, the
+  public Preprod server and node, and the page's own `/prover` path). A test
   uses the address as typed, saved or not, and sends nothing of the wallet: the server's height, manifests and
   topics; the proof server's version and readiness; the node's chain, genesis and finalized height. Then the network
   and the genesis expected, the wallet's start date, the scan, the padding of the calls, whether synced data is kept
