@@ -48,8 +48,10 @@ import {
 } from "../lib/umbradb.js";
 import { describeCalls, downloadMasks, type MaskStore, readRecords } from "../pir/reader.js";
 import type { Storage } from "../storage/storage.js";
-import { checkGenesis, due, kernelTreeHash, MANIFEST_FRESH_MS, type ModuleUpdate, Restart, startPointer, type SyncContext, type UpdateHow, withRestarts } from "./common.js";
-import { type FileTask, type FilesRead, readFile, readFiles } from "./files.js";
+import { etagOfBytes } from "../lib/etag.js";
+import { ServerError } from "../net/http.js";
+import { checkGenesis, due, kernelTreeHash, manifestOfHeight, type ModuleUpdate, Restart, startPointer, type SyncContext, type UpdateHow, withRestarts } from "./common.js";
+import { checkAgainst, EtagMismatch, type FileTask, type FilesRead, readFile, readFiles } from "./files.js";
 import { settleOutput } from "./shielded-crypto.js";
 
 /** A candidate of the scan not settled yet: its tree position and its 36-byte entry. */
@@ -99,6 +101,8 @@ interface ShieldedState {
   coins: ShieldedCoin[];
   /** The height at which the oldest thing still to read privately (a candidate not read yet) was found. */
   foundAt?: number | undefined;
+  /** The height every file was read as of at the last update: they are all of one height. */
+  filesHeight?: number | undefined;
 }
 
 const emptyState = (): ShieldedState => ({ genesis: "", manifest: null, start: [0, 0], scanned: 0, candidates: [], coins: [] });
@@ -219,6 +223,7 @@ export function updateShielded(ctx: SyncContext, wallet: ShieldedWallet, how: Up
     () => wallet.reset(),
     () => updateOnce(ctx, wallet, how),
     ctx.log,
+    how.target,
   );
 }
 
@@ -227,12 +232,12 @@ const MODULE = "mod-shielded";
 /** The `etag` context of a file of the wallet's chain. */
 const etagContext = (wallet: ShieldedWallet, name: string): FileEtagContext => ({ genesis: wallet.state.genesis, era: 0, module: MODULE, name });
 
-/** The latest manifest, as phase `shielded · manifest`: of the chain the wallet expects and holds, with the files it reads. */
-async function readManifest(ctx: SyncContext, wallet: ShieldedWallet, why = ""): Promise<Manifest> {
+/** The manifest of the target height T, as phase `shielded · manifest`, asked again while the server has not reached T. */
+function manifestOfT(ctx: SyncContext, wallet: ShieldedWallet, target: number): Promise<Manifest> {
   return ctx.meter.phase("shielded · manifest", async (note) => {
-    const manifest = await ctx.client.latestManifest();
+    const manifest = await manifestOfHeight(ctx, target, note, wallet.state.genesis === "" ? undefined : wallet.state.genesis);
     checkManifest(ctx, wallet, manifest);
-    note(`height ${manifest.height}${why === "" ? "" : `, ${why}`}`);
+    note(`height ${manifest.height}`);
     return manifest;
   });
 }
@@ -247,22 +252,25 @@ function checkManifest(ctx: SyncContext, wallet: ShieldedWallet, manifest: Manif
   wallet.served = new Set(Object.keys(manifest.names));
 }
 
-/** Whether the server serves `name`, as the latest manifest read (or the last sync's) says. */
+/** Whether the server serves `name`, as the latest manifest read (or the last sync's) says; before any, it is read. */
 const serves = (wallet: ShieldedWallet, name: string): boolean => (wallet.served ?? new Set(Object.keys(wallet.state.manifest?.names ?? { [name]: 0 }))).has(name);
 
 /**
- * The three files at the same time, by their tails from the counts held, or to the manifest's counts when one is
- * given (closed ranges; a file that already holds them is not read). A copy held from byte 0 is checked against the
- * answer that reached the file's end.
+ * The three files at the same time, each's missing bytes as of the target height T. A copy held from byte 0 is checked
+ * against T's `ETag` (from the update's manifest when the wallet has no genesis yet). A server that serves no group
+ * roots (`paths`, a `404`) is read without them.
  */
-function readShieldedFiles(ctx: SyncContext, wallet: ShieldedWallet, to?: Manifest): Promise<FilesRead> {
-  const file = (name: string, align: number, offset: () => number, get: () => Uint8Array, set: (bytes: Uint8Array) => void, count: number | undefined): FileTask | undefined => {
-    const end = count === undefined ? undefined : count * align;
-    if (end !== undefined && offset() + get().length >= end) return undefined;
+function readShieldedFiles(ctx: SyncContext, wallet: ShieldedWallet, target: number, onWait: (text: string) => void): Promise<FilesRead> {
+  const file = (name: string, align: number, offset: () => number, get: () => Uint8Array, set: (bytes: Uint8Array) => void, optional = false): FileTask => {
     const run = async (held: Uint8Array) => {
-      const read = await readFile(ctx, { name, bytes: held, offset: offset(), align }, etagContext(wallet, name), end);
-      set(read.bytes);
-      return read;
+      try {
+        const read = await readFile(ctx, { name, bytes: held, offset: offset(), align }, etagContext(wallet, name), target, onWait);
+        set(read.bytes);
+        return read;
+      } catch (error) {
+        if (optional && error instanceof ServerError && error.status === 404) return 0;
+        throw error;
+      }
     };
     return {
       name,
@@ -277,13 +285,11 @@ function readShieldedFiles(ctx: SyncContext, wallet: ShieldedWallet, to?: Manife
     };
   };
   const tasks = [
-    file("commitments", COMMITMENT_ENTRY_BYTES, () => wallet.state.start[0] * COMMITMENT_ENTRY_BYTES, () => wallet.commitments, (b) => (wallet.commitments = b), to?.names.commitments?.entries),
-    file("nullifiers", NULLIFIER_ENTRY_BYTES, () => wallet.state.start[1] * NULLIFIER_ENTRY_BYTES, () => wallet.nullifiers, (b) => (wallet.nullifiers = b), to?.names.nullifiers?.entries),
-    (to === undefined ? serves(wallet, "paths") : to.names.paths !== undefined)
-      ? file("paths", NODE_BYTES, () => 0, () => wallet.roots, (b) => (wallet.roots = b), to === undefined ? undefined : groupsOf(to, "paths").fullGroups)
-      : undefined,
-  ].filter((t): t is FileTask => t !== undefined);
-  return readFiles(ctx, tasks, (m) => checkManifest(ctx, wallet, m));
+    file("commitments", COMMITMENT_ENTRY_BYTES, () => wallet.state.start[0] * COMMITMENT_ENTRY_BYTES, () => wallet.commitments, (b) => (wallet.commitments = b)),
+    file("nullifiers", NULLIFIER_ENTRY_BYTES, () => wallet.state.start[1] * NULLIFIER_ENTRY_BYTES, () => wallet.nullifiers, (b) => (wallet.nullifiers = b)),
+    ...(serves(wallet, "paths") ? [file("paths", NODE_BYTES, () => 0, () => wallet.roots, (b) => (wallet.roots = b), true)] : []),
+  ];
+  return readFiles(ctx, tasks, (m) => checkManifest(ctx, wallet, m), target);
 }
 
 function filesNote(wallet: ShieldedWallet, before: { commitments: number; nullifiers: number; roots: number }, read: FilesRead): string {
@@ -321,10 +327,6 @@ function scanPhase(ctx: SyncContext, wallet: ShieldedWallet): Promise<number> {
     return added.length;
   });
 }
-
-/** Whether the topic's files hold exactly the manifest's counts: then they are at its height. */
-const exactlyAt = (wallet: ShieldedWallet, m: Manifest): number | null =>
-  wallet.commitmentsHeld === m.names.commitments!.entries && wallet.nullifiersHeld === m.names.nullifiers!.entries ? m.height : null;
 
 /**
  * What the shielded half can settle only by a call: a candidate of the scan (of range reads or a topic message) not
@@ -372,78 +374,70 @@ async function updateOnce(ctx: SyncContext, wallet: ShieldedWallet, how: UpdateH
   const { platform, client, meter, keys, options } = ctx;
   const copy = wallet.state.manifest;
   const first = copy === null;
+  const target = how.target;
+  const waiting = (note: (text: string) => void) => (text: string) => note(text);
 
-  // A wallet with no genesis reads the manifest first: the files' etags hash it.
-  let m: Manifest | undefined;
-  let readAt = 0;
-  if (wallet.state.genesis === "") {
-    m = await readManifest(ctx, wallet, "the first: its genesis is in every file's etag");
-    readAt = platform.now();
-    // A wallet with a start date, at its first sync: the date map, read whole and checked, gives where each file starts.
-    if (first && options.startDate !== undefined && m.names["date-map"] !== undefined && wallet.commitments.length === 0 && wallet.nullifiers.length === 0) {
-      await meter.phase("shielded · date map", async (note) => {
-        const read = await readFile(ctx, { name: "date-map", bytes: new Uint8Array(0), offset: 0, align: 1 }, etagContext(wallet, "date-map"));
-        const map = decodeDateMap(read.bytes);
-        const [commitments, nullifiers] = startPointer(map, options.startDate!, options.stepBackDays);
-        wallet.state.start = [commitments, nullifiers];
-        wallet.state.scanned = commitments;
-        note(`${map.pointers.length} days${read.checked ? ", etag checked" : ""}; start at commitments ${commitments}, nullifiers ${nullifiers}`);
-      });
-    }
+  // A wallet with a start date, at its first sync: the date map, read whole as of T, gives where each file starts. It
+  // is checked once a manifest gave the genesis (its answer's ETag is kept until then).
+  let dateMap: { bytes: Uint8Array; etag: string | undefined } | undefined;
+  if (first && options.startDate !== undefined && serves(wallet, "date-map") && wallet.commitments.length === 0 && wallet.nullifiers.length === 0 && wallet.state.scanned === 0) {
+    await meter.phase("shielded · date map", async (note) => {
+      const read = await readFile(ctx, { name: "date-map", bytes: new Uint8Array(0), offset: 0, align: 1 }, etagContext(wallet, "date-map"), target, waiting(note));
+      if (!read.checked) dateMap = { bytes: read.bytes, etag: read.etag };
+      const map = decodeDateMap(read.bytes);
+      const [commitments, nullifiers] = startPointer(map, options.startDate!, options.stepBackDays);
+      wallet.state.start = [commitments, nullifiers];
+      wallet.state.scanned = commitments;
+      note(`${map.pointers.length} days${read.checked ? ", etag checked" : ""}; start at commitments ${commitments}, nullifiers ${nullifiers}`);
+    });
   }
 
-  // (1) The files' missing bytes by their tails, at the same time; (2) the scan of them. A topic message in step was
-  // both already: it is not read again.
+  // (1) Every file's missing bytes as of T, at the same time; (2) the scan of them. A topic message in step was both
+  // already, at its height T: it is not read again.
   wallet.recompare = false;
   const nullifiersBefore = wallet.nullifiersHeld;
   const scannedBefore = wallet.state.scanned;
   const before = held(wallet);
-  let now = how.height;
   let found = 0;
   if (how.tails) {
     await meter.phase("shielded · files", async (note) => {
-      const read = await readShieldedFiles(ctx, wallet);
-      if (read.height !== undefined) now = Math.max(now ?? 0, read.height);
-      note(filesNote(wallet, before, read));
+      const read = await readShieldedFiles(ctx, wallet, target, waiting(note));
+      note(`as of height ${target}: ${filesNote(wallet, before, read)}`);
     });
     found = await scanPhase(ctx, wallet);
   }
-  // The block clock: the topic's height, else the tails' `X-Umbra-Height`; what was found is read after the delay.
-  markFound(wallet, now ?? m?.height);
-  const isDue = due(wallet.state.foundAt, now ?? m?.height, how.delay);
+  wallet.state.filesHeight = target;
+  // What was found is read after the delay, counted in heights: T is the wallet's block clock.
+  markFound(wallet, target);
+  const isDue = due(wallet.state.foundAt, target, how.delay);
 
-  // Nothing due to read privately and no step to take: no manifest, no masks, no call. The spends show from the file.
-  if (!how.sync && !how.inStep && m === undefined && !isDue) {
+  // Nothing due to read privately: no manifest, no masks, no call. The spends show from the file. A wallet with no
+  // genesis yet reads the manifest all the same: its files' etags need it.
+  if (!how.sync && !isDue && wallet.state.genesis !== "") {
     await spendsPhase(ctx, wallet, nullifiersBefore, new Set());
     await meter.phase("shielded · save", () => wallet.saveFiles());
-    const gained = wallet.commitmentsHeld - before.commitments + (wallet.nullifiersHeld - before.nullifiers);
-    return { summary: undefined, filesAt: gained > 0 ? null : undefined, reasons: [], height: now };
+    return { summary: undefined, filesAt: target, reasons: [], height: target };
   }
 
-  // (3) The manifest after the files, and the files brought to its counts. The calls that follow name its height,
-  // which the server answers for about two minutes (its window of 20 heights): after a scan that outlasted the manifest
-  // (a first sync on a slow device), the wallet reads the latest manifest again, the files to its counts, and scans those.
-  for (let round = 0; ; round++) {
-    if (m === undefined || platform.now() - readAt >= MANIFEST_FRESH_MS) {
-      m = await readManifest(ctx, wallet, round === 0 ? "" : "read again after a long scan");
-      readAt = platform.now();
-    }
-    const now = m;
-    const at = held(wallet);
-    await meter.phase("shielded · to the manifest", async (note) => {
-      const read = await readShieldedFiles(ctx, wallet, now);
-      const ahead = wallet.commitmentsHeld > now.names.commitments!.entries! || wallet.nullifiersHeld > now.names.nullifiers!.entries!;
-      note(read.added.size === 0 ? `the files hold its counts${ahead ? " and more: the reads at its height use its counts" : ""}` : filesNote(wallet, at, read));
+  // (3) The manifest of T, which the files are at, each file held from byte 0 checked against its etag.
+  const manifest = await manifestOfT(ctx, wallet, target);
+  await meter.phase("shielded · check", async (note) => {
+    const context = (name: string) => etagContext(wallet, name);
+    const checked = await checkAgainst(manifest, context, {
+      commitments: wallet.state.start[0] === 0 ? wallet.commitments : undefined,
+      nullifiers: wallet.state.start[1] === 0 ? wallet.nullifiers : undefined,
+      paths: manifest.names.paths === undefined ? undefined : wallet.roots,
     });
-    if (wallet.commitmentsHeld > at.commitments) found += await scanPhase(ctx, wallet);
-    if (platform.now() - readAt < MANIFEST_FRESH_MS || round >= 4) break;
-  }
-  const manifest = m;
-  now = Math.max(now ?? 0, manifest.height);
-  // (4) The masks and the calls: at a sync, or when something found is due and to be read at the manifest's height.
-  markFound(wallet, now);
+    if (dateMap !== undefined) {
+      const mine = await etagOfBytes(context("date-map"), dateMap.bytes);
+      if (mine !== dateMap.etag) throw new EtagMismatch("date-map", mine, dateMap.etag, target);
+      checked.push("date-map");
+    }
+    note(`the files as of height ${target} against its etags: ${checked.join(", ")}`);
+  });
+  // (4) The masks and the calls at T: at a sync, or when something found is due.
   const reasons = toReadPrivately(wallet, manifest);
-  const calls = how.sync || (due(wallet.state.foundAt, now, how.delay) && reasons.length > 0);
+  const calls = how.sync || (isDue && reasons.length > 0);
   let settled = 0;
   let dropped = 0;
   const newCoins: ShieldedCoin[] = [];
@@ -515,8 +509,7 @@ async function updateOnce(ctx: SyncContext, wallet: ShieldedWallet, how: UpdateH
       const hash = kernelTreeHash(platform.kernel);
       const shape = groupsOf(manifest, "paths");
       const size = shape.treeSize;
-      // The group roots of the manifest's full groups: a copy ahead of it holds more.
-      const roots = { size, closedRoots: wallet.roots.subarray(0, shape.fullGroups * NODE_BYTES), openRoot: fromHex(manifest.names.paths!.openRoot!, 32) };
+      const roots = { size, closedRoots: wallet.roots, openRoot: fromHex(manifest.names.paths!.openRoot!, 32) };
       const expectedRoot = fromHex(manifest.names.paths!.root!, 32);
       const unspent = wallet.state.coins.filter((c) => !isSpent(c) && c.position < size);
       let read = 0;
@@ -595,9 +588,9 @@ async function updateOnce(ctx: SyncContext, wallet: ShieldedWallet, how: UpdateH
       first,
       calls,
     },
-    filesAt: exactlyAt(wallet, manifest),
+    filesAt: target,
     reasons: calls ? reasons : [],
-    height: now,
+    height: target,
   };
 }
 

@@ -29,6 +29,8 @@ export interface SyncOptions {
   readonly maxCalls: number;
   /** Whether a sync reads the shielded `paths` table: on the wallet's schedule (every sync), or never. */
   readonly readShieldedPaths: boolean;
+  /** The first wait before asking again for a manifest of a height the server has not reached (`409`), in ms. */
+  readonly heightAheadMs?: number;
 }
 
 export const DEFAULT_OPTIONS: SyncOptions = { stepBackDays: 0, padding: "pow2", maxCalls: 1, readShieldedPaths: true };
@@ -49,37 +51,60 @@ export function kernelTreeHash(kernel: Kernel): TreeHash {
 }
 
 /**
- * How a module runs its one path for an incremental update (`docs`: specification FR-012, FR-013): the files' missing
- * bytes by their tails, the scan of them, then the manifest and the files brought to its counts only when the scan left
- * something to read privately or the files must get in step with the topic, then the masks that changed and the calls
- * only when something is to be read privately. A sync is that path with the calls always (the user's request).
+ * How a module runs its one path for an incremental update (specification FR-012, FR-013, FR-018, FR-020): every
+ * file's missing bytes as of one target height T, the scan of them, then the manifest of T and the masks and calls at T
+ * only when the scan left something to read privately (after the wallet's delay) or the wallet has no genesis yet (its
+ * files' etags need the manifest's genesis and era). A sync is that path with its calls at once, whatever was found.
  */
 export interface UpdateHow {
   /** A sync: the manifest, the masks and the calls at once, whatever the scan found and whatever the delay. */
   readonly sync: boolean;
-  /** The files must end at a manifest's counts: the socket is up and they are out of step with the topic. */
-  readonly inStep: boolean;
   /**
-   * Whether the update reads the files' tails and scans them (steps 1 and 2). Not for a topic message in step: its
-   * bytes were step 1, and the wallet scanned them as they came.
+   * Whether the update reads the files' missing bytes and scans them (steps 1 and 2). Not for a topic message in
+   * step: its bytes were step 1, at its height T, and the wallet scanned them as they came.
    */
   readonly tails: boolean;
-  /**
-   * The wallet's delay, in blocks: what the scan found is read (steps 3 and 4) once the height the wallet sees is at
-   * least the height it was found at plus this. 0 (the default): at once.
-   */
+  /** The wallet's delay, in blocks: what the scan found is read once T is at least the height it was found at plus this. */
   readonly delay: number;
-  /** The height the wallet sees, when the topic gave it; else the tails' `X-Umbra-Height` is the clock. */
-  readonly height?: number;
+  /** The target height T: every file is read as of it, and the manifest and the calls are T's. */
+  readonly target: number;
 }
 
-/** The user's sync: the update with its calls forced at once. */
-export const SYNC: UpdateHow = { sync: true, inStep: true, tails: true, delay: 0 };
+/** The user's sync at T: the update with its calls forced at once. */
+export const syncAt = (target: number): UpdateHow => ({ sync: true, tails: true, delay: 0, target });
 
 /** Whether what a module found at height `foundAt` is due at height `now` after `delay` blocks. */
 export function due(foundAt: number | undefined, now: number | undefined, delay: number): boolean {
   if (foundAt === undefined) return false;
   return now === undefined ? delay <= 0 : now >= foundAt + delay;
+}
+
+/**
+ * The target height T is no longer served as the update needs it: it left the server's window (`410 height-gone`), or
+ * a file's bytes of T are gone (`spends`, `generation-paths` changed since). The whole update, both modules, starts
+ * again at a newer T, every file read as of it.
+ */
+export class TargetGone extends Error {
+  override readonly name = "TargetGone";
+  constructor(
+    readonly target: number,
+    /** The latest height the refusal named, when it named one. */
+    readonly latest: number | undefined,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Whether a refusal of a read as of T means T is no longer served (see {@link TargetGone}). */
+export function targetGone(error: unknown, target: number): TargetGone | undefined {
+  if (error instanceof TargetGone) return error;
+  if (error instanceof MovedOn) return new TargetGone(target, undefined, `${error.message}: its bytes of height ${target} changed between two answers`);
+  if (!(error instanceof Refusal)) return undefined;
+  if (error.code === "height-ahead" || error.code === "not-ready" || error.code === "chain-changed" || error.code === "era-changed") return undefined;
+  // `410 height-gone`, and a file's bytes of T no longer kept, which the server refuses naming its latest height.
+  if (error.status === 410 || error.code === "height-gone" || error.latest !== null) return new TargetGone(target, error.latest ?? undefined, `height ${target}: ${error.message}`);
+  return undefined;
 }
 
 /** What a module's update did. */
@@ -97,9 +122,6 @@ export interface ModuleUpdate<Summary> {
   /** The highest height it saw: the manifest's, or the tails' `X-Umbra-Height`. */
   readonly height: number | undefined;
 }
-
-/** How long after a manifest was read the wallet still starts its calls at that manifest's height. */
-export const MANIFEST_FRESH_MS = 45_000;
 
 /** A sync that must start again from the manifest: the chain or the era changed, or the server moved past the height. */
 export class Restart extends Error {
@@ -119,35 +141,42 @@ export function checkGenesis(manifest: Manifest, expected: string | undefined): 
   }
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
- * Runs `body` with the latest manifest until it completes without a file having moved on: a `412` reads the manifest
- * again and runs `body` again, which goes on from what the wallet holds. Returns the manifest `body` completed with.
+ * The manifest of the height an update's files were read at (`GET /<module>/<height>/manifest`, specification FR-018).
+ * A height the server has not reached yet (`409 height-ahead`: a server behind the one that answered the files) is
+ * asked again until it is served, about every second at first, then less often, up to every 10 seconds; `note` says
+ * what it waits for. A height gone from the window (`410 height-gone`) is thrown, as a `Refusal`, for the update to
+ * read its tails again.
  */
-export async function withCurrentManifest(client: ModuleClient, manifest: Manifest, body: (manifest: Manifest) => Promise<void>): Promise<Manifest> {
-  let m = manifest;
+export async function manifestOfHeight(ctx: SyncContext, height: number, note: (text: string) => void, genesis?: string): Promise<Manifest> {
+  const first = ctx.options.heightAheadMs ?? 1000;
   for (let attempt = 0; ; attempt++) {
     try {
-      await body(m);
-      return m;
+      return await ctx.client.manifestAt(height, genesis);
     } catch (error) {
-      if (!(error instanceof MovedOn) || attempt >= 8) throw error;
-      m = await client.latestManifest();
+      if (!(error instanceof Refusal) || error.status !== 409 || error.code !== "height-ahead") throw error;
+      const wait = Math.min(10 * first, attempt < 5 ? first : first * 2 ** (attempt - 4));
+      note(`waiting for the server to reach height ${height}${error.latest === null ? "" : ` (it serves ${error.latest})`}: asking again in ${(wait / 1000).toFixed(wait < 1000 ? 2 : 0)} s`);
+      ctx.log(`the manifest of height ${height}: 409 height-ahead${error.latest === null ? "" : `, the server at ${error.latest}`}; asking again`);
+      await sleep(wait);
     }
   }
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
- * Runs one sync of a module, again when the server refuses its height (`height-gone`, `height-ahead`), is not ready
- * yet, or the chain or era changed (after `reset`). A refusal names nothing of the wallet: retrying shows the server
- * only that a call was refused.
+ * Runs one update of a module, again when the server is not ready yet or refuses a height ahead, or the chain or era
+ * changed (after `reset`). A target height no longer served is thrown as {@link TargetGone}: the wallet takes a newer
+ * one for both modules. A refusal names nothing of the wallet: retrying shows the server only that a call was refused.
  */
-export async function withRestarts<T>(reset: (why: "genesis" | "era") => Promise<void>, once: () => Promise<T>, log: (text: string) => void): Promise<T> {
+export async function withRestarts<T>(reset: (why: "genesis" | "era") => Promise<void>, once: () => Promise<T>, log: (text: string) => void, target?: number): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await once();
     } catch (error) {
+      const gone = target === undefined ? undefined : targetGone(error, target);
+      if (gone !== undefined) throw gone;
       if (attempt >= 5) throw error;
       if (error instanceof Restart) {
         log(`starting again: ${error.message}`);
@@ -159,7 +188,7 @@ export async function withRestarts<T>(reset: (why: "genesis" | "era") => Promise
       else if (error.code === "era-changed") await reset("era");
       else if (error.code === "not-ready" || error.code === "height-ahead") await sleep(Math.min(10, error.retryAfterSeconds ?? 2) * 1000);
       else if (error.code !== "height-gone") throw error;
-      log(`the server answered ${error.code}: reading the manifest again`);
+      log(`the server answered ${error.code}: reading the files' tails again`);
     }
   }
 }

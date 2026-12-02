@@ -15,7 +15,7 @@ import { answerBytes, COMMITMENT_ENTRY_BYTES, decodeSpendChunks, FIRST_COIN_CHAN
 import { ModuleClient } from "./net/http.js";
 import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
-import { appended, DEFAULT_OPTIONS, drawStepBack, due, type ModuleUpdate, SYNC, type SyncContext, type SyncOptions, type UpdateHow } from "./sync/common.js";
+import { appended, DEFAULT_OPTIONS, drawStepBack, due, type ModuleUpdate, type SyncContext, type SyncOptions, TargetGone, type UpdateHow } from "./sync/common.js";
 import { chainValue, dustParameters, type DustSummary, DustWallet, generationInfo, markFound as markFoundDust, updateDust, withChunks } from "./sync/dust.js";
 import { isSpent, markFound as markFoundShielded, readSpendPlaces, type ShieldedSummary, ShieldedWallet, updateShielded } from "./sync/shielded.js";
 import { feeChains } from "./send/dust.js";
@@ -402,43 +402,64 @@ export class Wallet {
     return due(this.shielded.state.foundAt, height, this.delayBlocks) || due(this.dust?.state.foundAt, height, this.delayBlocks);
   }
 
-  /** The one path of a sync and an update, for both modules at the same time, each on a lane of the meter. */
+  /**
+   * The target height T of an update off the topic: the server's height now (the `X-Umbra-Height` of a first answer),
+   * never below a height the wallet already saw or holds its files at (a server behind that is answered `409` and waited
+   * for).
+   */
+  async #targetHeight(meter: Meter): Promise<number> {
+    return meter.phase("height", async (note) => {
+      const served = await new ModuleClient(this.server, "mod-shielded", this.platform.fetch, meter).serverHeight("commitments");
+      const target = Math.max(served, this.height ?? 0, this.shielded.state.filesHeight ?? 0, this.dust?.state.filesHeight ?? 0);
+      note(`the server at ${served}: every file is read as of height ${target}`);
+      return target;
+    });
+  }
+
+  /**
+   * The one path of a sync and an update, for both modules at the same time, each on a lane of the meter: every file
+   * of both read as of one target height T, and when T is no longer served (it left the window, or a file's bytes of
+   * T are gone), both again as of a newer T.
+   */
   async #run(kind: "sync" | "update", given: { readonly tails: boolean; readonly height?: number }, onPhase?: (phases: readonly PhaseCost[]) => void): Promise<SyncReport> {
     const meter = new Meter(this.platform.now);
     const log: string[] = [];
     const startedAt = new Date().toISOString();
     const reportKind: SyncReport["kind"] = kind === "update" ? "update" : this.synced ? "incremental" : "first";
-    const connected = this.#follow?.connected ?? false;
-    const how = (module: "shielded" | "dust"): UpdateHow =>
-      kind === "sync"
-        ? SYNC
-        : {
-            sync: false,
-            // Out of step with the socket up: the manifest puts the files in step, as for a missed height.
-            inStep: connected && this.filesAt[module] === null,
-            tails: given.tails,
-            delay: this.delayBlocks,
-            ...(given.height === undefined ? {} : { height: given.height }),
-          };
     let shielded: ModuleUpdate<ShieldedSummary> | undefined;
     let dust: ModuleUpdate<DustSummary> | undefined;
     let error: string | undefined;
     const timer = onPhase === undefined ? undefined : setInterval(() => onPhase(meter.phases), 250);
     try {
-      // Both modules at the same time; a failure of one does not hide the other's result.
-      const dustWallet = this.dust;
-      const [s, d] = await Promise.allSettled([
-        updateShielded(this.#context("mod-shielded", meter.lane(), log), this.shielded, how("shielded")),
-        dustWallet === undefined ? Promise.resolve(undefined) : Promise.resolve().then(() => updateDust(this.#context("mod-dust", meter.lane(), log), dustWallet, how("dust"))),
-      ]);
-      const errors: string[] = [];
-      if (s.status === "fulfilled") shielded = s.value;
-      else errors.push(`shielded: ${describe(s.reason)}`);
-      if (d.status === "fulfilled") dust = d.value;
-      else errors.push(`dust: ${describe(d.reason)}`);
+      let target = given.height ?? (await this.#targetHeight(meter));
+      let tails = given.tails;
+      for (let attempt = 0; ; attempt++) {
+        const how: UpdateHow = { sync: kind === "sync", tails, delay: kind === "sync" ? 0 : this.delayBlocks, target };
+        // Both modules at the same time; a failure of one does not hide the other's result.
+        const dustWallet = this.dust;
+        const [s, d] = await Promise.allSettled([
+          updateShielded(this.#context("mod-shielded", meter.lane(), log), this.shielded, how),
+          dustWallet === undefined ? Promise.resolve(undefined) : Promise.resolve().then(() => updateDust(this.#context("mod-dust", meter.lane(), log), dustWallet, how)),
+        ]);
+        shielded = s.status === "fulfilled" ? s.value : undefined;
+        dust = d.status === "fulfilled" ? d.value : undefined;
+        const gone = [s, d].flatMap((r) => (r.status === "rejected" && r.reason instanceof TargetGone ? [r.reason] : []));
+        if (gone.length > 0 && attempt < 5) {
+          // A newer T for both modules, every file read as of it.
+          const latest = Math.max(...gone.map((g) => g.latest ?? 0));
+          target = Math.max(target + 1, latest > 0 ? latest : await this.#targetHeight(meter));
+          tails = true;
+          log.push(`${gone.map((g) => g.message).join("; ")}: every file read again as of height ${target}`);
+          continue;
+        }
+        const errors: string[] = [];
+        if (s.status === "rejected") errors.push(`shielded: ${describe(s.reason)}`);
+        if (d.status === "rejected") errors.push(`dust: ${describe(d.reason)}`);
+        if (errors.length > 0) error = errors.join("; ");
+        break;
+      }
       for (const [module, result] of [["shielded", shielded], ["dust", dust]] as const) {
-        if (result === undefined) this.filesAt[module] = null;
-        else if (result.filesAt !== undefined) this.filesAt[module] = result.filesAt;
+        this.filesAt[module] = result?.filesAt ?? null;
         if (result?.height !== undefined) this.height = Math.max(this.height ?? 0, result.height);
       }
       const calls = shielded?.summary?.calls === true || dust?.summary?.calls === true;
@@ -453,8 +474,7 @@ export class Wallet {
           }
         });
       }
-      if (errors.length > 0) error = errors.join("; ");
-      else if (calls) {
+      if (error === undefined && calls) {
         if (kind === "sync") this.#syncedAt = Date.now();
         await this.#settleSent();
       }

@@ -89,6 +89,13 @@ export interface StandInRequest {
 export class StandInModule {
   height: number;
   manifestHeight: number | undefined;
+  /** The heights served as of a height: the last `window` up to `height`. */
+  window = 20;
+  /** Files served as of a height only while their bytes are the current ones (`spends`, `generation-paths`). */
+  currentOnly = new Set<string>();
+  /** Called at each `409 height-ahead` with how many so far: a test moves the server's height there. */
+  onAhead?: (count: number) => void;
+  #ahead = 0;
   readonly requests: StandInRequest[] = [];
   /** Called after each file answer with the count of file answers so far. */
   afterFileAnswer?: (answers: number) => void;
@@ -113,7 +120,26 @@ export class StandInModule {
     const request: StandInRequest = { path, range: headers.get("range"), ifMatch: headers.get("if-match"), status: 0 };
     this.requests.push(request);
     let answer: Response;
-    if (path === `${this.module}/manifest`) {
+    const asOf = new RegExp(`^${this.module}/(\\d+)/(manifest|file/([a-z-]+))$`).exec(path);
+    const refuse = (status: number, code: string, message: string) =>
+      new Response(JSON.stringify({ code, message, latest: this.height, manifest: `/${this.module}/manifest` }), { status, headers: { "content-type": "application/json", "x-umbra-height": String(this.height) } });
+    if (asOf !== null) {
+      // As of a height: the height manifest's refusals, then the manifest or the file of that height.
+      const at = Number(asOf[1]);
+      const name = asOf[3];
+      if (at > this.height) {
+        answer = refuse(409, "height-ahead", `height ${at} is ahead of ${this.height}`);
+        this.onAhead?.(++this.#ahead);
+      } else if (at <= this.height - this.window) answer = refuse(410, "height-gone", `height ${at} left the window`);
+      else if (name === undefined) answer = new Response(JSON.stringify(await this.manifest(at)), { status: 200, headers: { "content-type": "application/json" } });
+      else if (this.files[name] === undefined) answer = new Response(JSON.stringify({ error: { code: "not-found", message: path } }), { status: 404 });
+      else if (this.currentOnly.has(name) && !sameBytes(this.files[name]!(at), this.files[name]!(this.height))) {
+        answer = refuse(410, "file-moved-on", `file/${name}'s bytes of height ${at} are no longer kept`);
+      } else {
+        answer = await fileAnswer(this.files[name]!(at), request.range, request.ifMatch, { ...this.options, etag: (b) => this.etagOf(name, b), height: this.height });
+        this.afterFileAnswer?.(++this.#fileAnswers);
+      }
+    } else if (path === `${this.module}/manifest`) {
       answer = new Response(JSON.stringify(await this.manifest(this.manifestHeight ?? this.height)), { status: 200, headers: { "content-type": "application/json" } });
     } else if (path.startsWith(`${this.module}/file/`) && this.files[path.slice(`${this.module}/file/`.length)] !== undefined) {
       const name = path.slice(`${this.module}/file/`.length);
@@ -137,6 +163,10 @@ export class StandInModule {
   lines(from = 0): string[] {
     return this.requests.slice(from).map((r) => `${r.path}${r.range === null ? "" : ` ${r.range}`}${r.ifMatch === null ? "" : " if-match"} ${r.status}`);
   }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /** A deterministic byte string: `length` bytes drawn from `seed`. */

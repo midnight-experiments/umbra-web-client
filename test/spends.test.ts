@@ -8,7 +8,7 @@ import { ModuleClient } from "../src/net/http.js";
 import { Meter } from "../src/net/meter.js";
 import type { Platform } from "../src/platform/types.js";
 import { MemoryStorage } from "../src/storage/storage.js";
-import { DEFAULT_OPTIONS, type SyncContext } from "../src/sync/common.js";
+import { DEFAULT_OPTIONS, type SyncContext, targetGone, TargetGone } from "../src/sync/common.js";
 import { DustWallet, readSpendsTail, withChunks } from "../src/sync/dust.js";
 import { drawn, StandInModule } from "./stand-in.js";
 
@@ -45,11 +45,12 @@ function spendFile(n: number): { bytes: Uint8Array; index: Uint8Array } {
 const etagOf = (name: string, bytes: Uint8Array) => etagOfBytes({ genesis: GENESIS, era: ERA, module: "mod-dust", name }, bytes);
 
 /** A stand-in mod-dust whose spend file holds `entries.n` entries at each request; answers of at most `limit` bytes. */
-function server(entries: { n: number }, limit?: number): StandInModule {
+function server(entries: { n: number }, limit?: number, perHeight?: (h: number) => number): StandInModule {
+  const n = (h: number) => (perHeight === undefined ? entries.n : perHeight(h));
   return new StandInModule(
     "mod-dust",
     0,
-    { spends: () => spendFile(entries.n).bytes, "spends-chunks": () => spendFile(entries.n).index },
+    { spends: (h) => spendFile(n(h)).bytes, "spends-chunks": (h) => spendFile(n(h)).index },
     async () => ({}),
     etagOf,
     limit === undefined ? {} : { limit },
@@ -194,5 +195,22 @@ describe("the spend file read from the chunk still filling, kept as its bytes", 
     expect(module.lines()[1]).toBe(`mod-dust/file/spends bytes=${start}- 206`);
     expectEntries(wallet, 9000);
     expect(toHex(wallet.spendBytes)).toBe(toHex(spendFile(9000).bytes.subarray(start)));
+  });
+
+  it("reads spends as of a target height, and a file whose bytes of that height are gone is a target gone", async () => {
+    // 100 spends a height: at height h the file holds 100 h entries.
+    const module = server({ n: 0 }, 30_000, (h) => 100 * h);
+    module.height = 95;
+    const wallet = freshWallet();
+    await readSpendsTail(context(module), wallet, 90);
+    expectEntries(wallet, 9000);
+    expect(module.requests.every((r) => r.path.startsWith("mod-dust/90/file/"))).toBe(true);
+    // As of 94, while the chunk still filling has changed since: the server keeps spends of its latest height only.
+    module.currentOnly.add("spends");
+    const error = await readSpendsTail(context(module), wallet, 94).catch((e: unknown) => e);
+    const gone = targetGone(error, 94);
+    expect(gone).toBeInstanceOf(TargetGone);
+    expect(gone?.latest).toBe(95);
+    expectEntries(wallet, 9000);
   });
 });

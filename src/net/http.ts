@@ -36,6 +36,8 @@ export class FileShrank extends Error {
     readonly file: string,
     readonly held: number,
     readonly size: number,
+    /** The server's height the answer carried (`X-Umbra-Height`). */
+    readonly height?: number,
   ) {
     super(`file/${file} holds ${size} bytes, fewer than the ${held} the wallet holds`);
   }
@@ -87,6 +89,16 @@ export interface Tail {
 }
 
 export interface TailOptions {
+  /**
+   * The target height T: the file as of T (`GET /<module>/<T>/file/<name>`), every answer with T's size and `etag`.
+   * Absent: the latest state (`GET /<module>/file/<name>`). A height the server has not reached (`409
+   * height-ahead`) is asked again until served, about every second at first, then up to every 10 seconds.
+   */
+  readonly height?: number;
+  /** Called with what a read as of a height waits for (`409 height-ahead`). */
+  readonly onWait?: (text: string) => void;
+  /** The first wait after a `409 height-ahead`, in ms (1,000 by default). */
+  readonly waitMs?: number;
   /** The file's entry size: the bytes a read brings, all its answers together, are whole entries or none is kept. */
   readonly align?: number;
   /** A closed read: the bytes up to `to` (excluded) and no further, for a file brought to a manifest's counts. */
@@ -204,13 +216,34 @@ export class ModuleClient {
     return bytes;
   }
 
-  /** The latest manifest, parsed and checked (`parseManifest`), with its text. */
+  /**
+   * The server's height now: the `X-Umbra-Height` of a `416` to a range no file reaches, on the latest route of
+   * `file/<name>`. No byte of a file is taken from it: an update takes it as its target height T, and reads every file
+   * as of T.
+   */
+  async serverHeight(name: string): Promise<number> {
+    const path = `${this.module}/file/${name}`;
+    const { response, started } = await this.#send("GET", path, { headers: { range: `bytes=${2 ** 50}-` } });
+    await response.arrayBuffer();
+    this.#count("GET", path, response.status, 0, 0, started);
+    const height = Number(response.headers.get("x-umbra-height") ?? Number.NaN);
+    if (!Number.isSafeInteger(height) || height < 0) throw new ServerError(response.status, "no-height", `${path}: the answer names no X-Umbra-Height`);
+    return height;
+  }
+
+  /**
+   * The latest manifest, parsed and checked (`parseManifest`). An update or a sync never reads it (the files set the
+   * height); only the read of where coins were spent, on demand, does.
+   */
   async latestManifest(): Promise<Manifest> {
     const bytes = await this.#bytes("GET", `${this.module}/manifest`, {}, [200], `${this.module}'s manifest`);
     return parseManifest(this.module, new TextDecoder().decode(bytes), [IPIR_SP_1]);
   }
 
-  /** The manifest of a height of the window. */
+  /**
+   * The manifest of a height of the window (`GET /<module>/<height>/manifest`): an update's, of the height its files
+   * were read at. A height not served yet is refused `409 height-ahead`, one that left the window `410 height-gone`.
+   */
   async manifestAt(height: number, genesis?: string): Promise<Manifest> {
     const query = genesis === undefined ? "" : `?genesis=${genesis}`;
     const bytes = await this.#bytes("GET", `${this.module}/${height}/manifest${query}`, {}, [200], `${this.module}'s manifest of ${height}`);
@@ -257,8 +290,9 @@ export class ModuleClient {
   async tail(name: string, from: number, options: TailOptions = {}): Promise<Tail> {
     const align = options.align ?? 1;
     const to = options.to;
-    const path = `${this.module}/file/${name}`;
-    const what = `file/${name}`;
+    const path = options.height === undefined ? `${this.module}/file/${name}` : `${this.module}/${options.height}/file/${name}`;
+    const what = options.height === undefined ? `file/${name}` : `file/${name} of height ${options.height}`;
+    let waits = 0;
     const parts: Uint8Array[] = [];
     let at = from;
     let first: string | undefined;
@@ -283,7 +317,7 @@ export class ModuleClient {
         this.#count("GET", path, 416, 0, 0, started);
         const s = unsatisfiedSize(response.headers.get("content-range"));
         if (s === undefined) throw new ServerError(416, "no-content-range", `${what}: a 416 to bytes ${at} on with no Content-Range: bytes */<size>`);
-        if (s < at) throw new FileShrank(name, at, s);
+        if (s < at) throw new FileShrank(name, at, s, height);
         if (s > at) throw new ServerError(416, "wrong-range", `${what}: bytes ${at} on refused, though the file holds ${s} bytes`);
         // Nothing at or after the byte asked: the file ends there.
         if (to !== undefined) throw new ServerError(416, "short-file", `${what} holds ${s} bytes, fewer than the ${to} the manifest names`);
@@ -300,6 +334,16 @@ export class ModuleClient {
       if (response.status !== 206 && response.status !== 200) {
         const error = await failure(response, what);
         this.#count("GET", path, response.status, 0, 0, started);
+        // A height the server has not reached yet: the same range asked again until it is served.
+        if (options.height !== undefined && error instanceof Refusal && error.code === "height-ahead") {
+          answers--;
+          const first = options.waitMs ?? 1000;
+          const wait = Math.min(10 * first, waits < 5 ? first : first * 2 ** (waits - 4));
+          waits++;
+          options.onWait?.(`waiting for the server to reach height ${options.height}${error.latest === null ? "" : ` (it serves ${error.latest})`}`);
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          continue;
+        }
         throw error;
       }
       const body = new Uint8Array(await response.arrayBuffer());
@@ -309,7 +353,7 @@ export class ModuleClient {
       if (response.status === 200) {
         // The whole file, whatever was asked: the bytes from `at` on (to `to` for a closed read).
         size = body.length;
-        if (size < at) throw new FileShrank(name, at, size);
+        if (size < at) throw new FileShrank(name, at, size, height);
         const end = to === undefined ? size : to;
         if (end > size) throw new ServerError(200, "short-file", `${what} holds ${size} bytes, fewer than the ${end} the manifest names`);
         parts.push(body.subarray(at, end));
