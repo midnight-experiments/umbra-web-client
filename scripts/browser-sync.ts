@@ -152,17 +152,22 @@ try {
         process.stdout.write(`written ${file}\n`);
       }
     }
-    // The Send sheet, filled for a token and the address given, then Review: the figures show at once with the button
-    // disabled while the checks run (root, proofs, the node's verdict), and the button then turns into Send now. Send
-    // now is never pressed here: nothing reaches the chain.
+    // The Send sheet, filled for a token and the address given, then Review: what the transfer would spend shows at
+    // once, with no request. Send now is never pressed here. The transfer is then built, proved in the page and
+    // checked through the page's hook, the node's verdict asked and nothing submitted: nothing reaches the chain.
     if (values["send-to"] !== undefined) {
       type Review = { checks: string; problem: string | null; hash: string | null; amount: string; fee: string; inputs: unknown[]; change: string | null; bytes: number | null; rootChecked: boolean; nodeAccepts: boolean; steps: { step: string; ms: number }[] };
-      type SendHook = { __wallet: { send(): { phase: string; problem: string; syncing: boolean; waiting: boolean; prepared: Review | null } } };
-      const button = () =>
-        page.evaluate(() => {
-          const b = document.querySelector<HTMLButtonElement>("#send-confirm");
-          return b === null ? "no button" : `"${b.textContent}"${b.disabled ? ", disabled" : ", enabled"}`;
-        });
+      type Plan = { type: string; amount: string; to: string; inputs: unknown[]; change: string | null; proofs: Record<string, number> };
+      type Material = { files: number; of: number; problem: string };
+      type SendHook = {
+        __wallet: {
+          send(): { phase: string; problem: string; syncing: boolean; waiting: boolean; plan: Plan | null; prepared: Review | null };
+          proving(): { kind: string; unavailable: string | null; material: Material } | null;
+          downloadMaterial(): Promise<Material | null>;
+          dryRun(type: string, amount: string, to: string): Promise<Review | null>;
+          cancelDryRun(): Promise<void>;
+        };
+      };
       await page.setViewport({ width: 1280, height: 960, deviceScaleFactor: 2 });
       await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));
       await page.click('nav [data-sheet="send"]');
@@ -171,8 +176,8 @@ try {
       await page.type("#send-amount", values["send-amount"]);
       const pressed = Date.now();
       await page.click('[data-action="send"]');
-      // Review pressed during the sync that opening Send started waits for it, then prepares; a refusal of the form
-      // or of the preparation leaves the form with its text.
+      // Review pressed during the sync that opening Send started waits for it; a refusal of the form leaves the form
+      // with its text.
       await page.waitForFunction(
         () => {
           const send = (window as unknown as SendHook).__wallet.send();
@@ -181,29 +186,40 @@ try {
         { timeout: 180_000 },
       );
       const shown = Date.now() - pressed;
-      const early = await page.evaluate(() => (window as unknown as SendHook).__wallet.send());
-      const earlyButton = await button();
-      await page.screenshot({ path: `${stem}-desktop-send-checking.png` as `${string}.png` });
-      await page.waitForFunction(() => (window as unknown as SendHook).__wallet.send().prepared?.checks !== "running", { timeout: 180_000 });
-      const checked = Date.now() - pressed;
-      const send = await page.evaluate(() => (window as unknown as SendHook).__wallet.send());
-      const r = send.prepared;
-      if (early.phase !== "review" || r === null || r.checks !== "passed") {
-        failed = true;
-        process.stdout.write(`send: not prepared: ${send.problem || r?.problem || "no review"}\n`);
-      } else {
-        process.stdout.write(
-          `send review shown after ${shown} ms (checks ${early.prepared?.checks}, button ${earlyButton}); checks ${r.checks} after ${checked} ms (button ${await button()})\n` +
-            `send prepared in the page: ${r.hash}; amount ${r.amount}, fee ${r.fee} specks, ${r.inputs.length} input(s), change ${r.change ?? "none"}, ${r.bytes} bytes; ` +
-            `root checked with the node: ${r.rootChecked}; the node would take it: ${r.nodeAccepts}; ${r.steps.map((x) => `${x.step} ${x.ms.toFixed(0)} ms`).join(", ")}\n`,
-        );
-      }
+      const reviewed = await page.evaluate(() => (window as unknown as SendHook).__wallet.send());
+      const plan = reviewed.plan;
       await new Promise((resolve) => setTimeout(resolve, 500));
       const file = `${stem}-desktop-send.png` as `${string}.png`;
       await page.screenshot({ path: file });
       process.stdout.write(`written ${file}\n`);
-      if (send.phase === "review") await page.click('[data-action="send-cancel"]');
-      await page.click('[data-action="sheet-close"]');
+      if (reviewed.phase !== "review" || plan === null) {
+        failed = true;
+        process.stdout.write(`send: no review: ${reviewed.problem || "the form was refused"}\n`);
+      } else {
+        process.stdout.write(`send review shown after ${shown} ms: amount ${plan.amount}, ${plan.inputs.length} input(s), change ${plan.change ?? "none"}, proofs ${JSON.stringify(plan.proofs)}\n`);
+        // The page's prover needs its proving material: downloaded here when the profile, new for this run, has none.
+        const proving = await page.evaluate(() => (window as unknown as SendHook).__wallet.proving());
+        if (proving !== null && proving.kind === "page" && proving.unavailable === null && proving.material.files !== proving.material.of) {
+          const material = await page.evaluate(() => (window as unknown as SendHook).__wallet.downloadMaterial());
+          process.stdout.write(`proving material: ${material?.files} of ${material?.of} files${material?.problem ? `; ${material.problem}` : ""}\n`);
+        }
+        await page.click('[data-action="send-back"]');
+        await page.click('#sheet .close');
+        const started = Date.now();
+        await page.evaluate((x) => (window as unknown as SendHook).__wallet.dryRun(x.type, x.amount, x.to), plan);
+        await page.waitForFunction(() => (window as unknown as SendHook).__wallet.send().prepared?.checks !== "running", { timeout: 600_000 });
+        const r = (await page.evaluate(() => (window as unknown as SendHook).__wallet.send())).prepared;
+        if (r === null || r.checks !== "passed") {
+          failed = true;
+          process.stdout.write(`send: not prepared: ${r?.problem ?? "no review"}\n`);
+        } else {
+          process.stdout.write(
+            `send prepared in the page after ${Date.now() - started} ms, not submitted: ${r.hash}; amount ${r.amount}, fee ${r.fee} specks, ${r.inputs.length} input(s), change ${r.change ?? "none"}, ${r.bytes} bytes; ` +
+              `root checked with the node: ${r.rootChecked}; the node would take it: ${r.nodeAccepts}; ${r.steps.map((x) => `${x.step} ${x.ms.toFixed(0)} ms`).join(", ")}\n`,
+          );
+        }
+        await page.evaluate(() => (window as unknown as SendHook).__wallet.cancelDryRun());
+      }
       await new Promise((resolve) => setTimeout(resolve, 400));
     }
     // A fee played on the Dust line, as after a transfer: the figure drops by it and gains it back at the chain's rate.

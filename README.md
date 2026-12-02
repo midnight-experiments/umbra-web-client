@@ -9,8 +9,9 @@ UmbraDB PIR Wallet: a web wallet for Midnight that syncs its shielded tokens and
   reads their records through padded PIR calls; the server never learns which coins are the wallet's.
 - **Keys in the page's memory only**: the wallet's words are typed at each session and handed to a Web Worker; they
   are never stored, and never sent to the UmbraDB server or the node.
-- **Proofs at a proof server of one's own**: a transfer is proved by a Midnight proof server the user runs, which is
-  given the coins' secret keys. The page has no prover.
+- **Proofs made in the page**: a transfer is proved by the ledger's own prover, compiled to WebAssembly, inside the
+  page; the coins' secret keys do not leave it. It takes about a minute on a laptop. A proof server of one's own
+  can be set in its place.
 - **Experimental**: built and tested on Midnight's Preprod network, not audited, not for real funds.
 
 ## What it does
@@ -20,14 +21,14 @@ UmbraDB PIR Wallet: a web wallet for Midnight that syncs its shielded tokens and
 | Create or restore | 24 new words shown once, or a wallet restored from its mnemonic (12 to 24 words) or a 32-byte Zswap seed in hex. The words are hidden as dots until the eye shows them |
 | Private sync | Shielded tokens and Dust synced from an UmbraDB server, every file read at one block height; new heights followed over the server's WebSocket |
 | Receive | The shielded, unshielded and Dust addresses, each with a copy button |
-| Send | A shielded token to a shielded address, typed or picked from the address book; reviewed, proved at the user's proof server, checked with a Midnight node, then submitted to it |
-| Details | Each sync phase by phase with every request the server received, the WebSocket, the transfers sent, the tables' sizes, the scan, the ledger parameters |
-| Config | The three addresses, each with Test; the network, the start date, the scan, the padding of the PIR calls, the following of new heights; Logout |
+| Send | A shielded token to a shielded address, typed or picked from the address book; reviewed with no request, then built, proved in the page, checked with a Midnight node and submitted to it |
+| Details | Each sync phase by phase with every request the server received, the WebSocket, the transfers sent, the prover and its test transactions, the tables' sizes, the scan, the ledger parameters |
+| Config | The addresses, each with Test; the prover; the network, the start date, the scan, the padding of the PIR calls, the following of new heights; Logout |
 
 | | | | |
 |---|---|---|---|
-| <img src="docs/app/03-wallet.png" width="180" alt="The Wallet screen: the Dust total and one row a shielded token"> | <img src="docs/app/10-send-review.png" width="180" alt="Send's review: the amount, the fee, the coin spent, the node's verdict, Send now, the steps with their times"> | <img src="docs/app/12-details-last-full-sync.png" width="180" alt="Details: the last full sync phase by phase"> | <img src="docs/app/13-config.png" width="180" alt="Config: the UmbraDB server, the proof server and the Midnight node, each with Test"> |
-| Wallet | Send's review | Details | Config |
+| <img src="docs/app/03-wallet.png" width="180" alt="The Wallet screen: the Dust total and one row a shielded token"> | <img src="docs/app/11-send-review.png" width="180" alt="Send's review: the amount, the coin it would spend, the change, what the proofs take in this page, Send now"> | <img src="docs/app/12-send-proving.png" width="180" alt="A transfer being sent: its steps, the proofs counted as they are made, Cancel"> | <img src="docs/app/18-config.png" width="180" alt="Config: the UmbraDB server, the prover in this page and its proving material"> |
+| Wallet | Send's review | Proving in the page | Config |
 
 Every screen is in [docs/screens.md](docs/screens.md).
 
@@ -42,16 +43,21 @@ npm ci --ignore-scripts
 npm run dev                                          # the page: http://127.0.0.1:10572/
 ```
 
-**The default servers** are public Preprod servers, so a wallet syncs with no address typed:
+**The defaults** are public Preprod servers and the prover in the page, so a wallet syncs and sends with no address
+typed:
 
 | | Default |
 |---|---|
 | UmbraDB server | `https://preprod-umbradb.zkdojo.com` |
 | Midnight node | `wss://preprod-rpc.zkdojo.com` |
-| Proof server | The page's own path `/prover`, which the dev server forwards to `http://127.0.0.1:10573` |
+| Prover | In the page. Its proving material comes through the page's own path `/srs`, which the dev server forwards to `https://srs.midnight.network` |
 
-**To send as well**, run a proof server of the chain's ledger release on this machine. There is no public one: it is
-given the coins' secret keys.
+**The first transfer** needs the prover's proving material: 12 public files, 29.95 MB, downloaded once from Send's
+review or from Details, each checked against the hash the ledger expects, and kept in the browser.
+
+**A proof server in place of the page's prover** proves in a few seconds where the page takes about a minute. It is
+given the coins' secret keys, so it must be one's own; there is no public one. Run one of the chain's ledger release
+on this machine, and choose "External proof server" in Config:
 
 ```sh
 docker run -d --name web-wallet-proof-server -p 127.0.0.1:10573:6300 midnightntwrk/proof-server:9.0.0
@@ -60,15 +66,18 @@ docker run -d --name web-wallet-proof-server -p 127.0.0.1:10573:6300 midnightntw
 **Servers of one's own** are typed in Config, or given to the dev server, which makes them Config's defaults:
 
 ```sh
-UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT_NODE=ws://<node>:9944 npm run dev
+UMBRA_SERVER=http://127.0.0.1:10540 MIDNIGHT_NODE=ws://<node>:9944 npm run dev
 ```
 
 An UmbraDB server answers a page on another origin only when its `apiCorsOrigins` setting allows the page's origin;
 the public one allows `http://127.0.0.1:10572` and `http://localhost:10572`. For a server that does not, the dev server
-forwards the page's own paths `/umbra`, `/prover` and `/midnight-node`
-([docs/library.md](docs/library.md#the-dev-server-and-the-three-addresses)). UmbraDB's
+forwards the page's own paths `/umbra` and `/midnight-node`, as it does `/srs` and `/prover`
+([docs/library.md](docs/library.md#the-dev-server-and-its-addresses)). UmbraDB's
 [reaching-a-server.md](https://github.com/midnightntwrk/umbradb/blob/main/docs/private-sync/reaching-a-server.md) says
 how to run a server.
+
+**The page must be cross-origin isolated** for its prover's threads: the dev server and `vite preview` send the two
+headers that make it so. Anything else that serves a build must send them too.
 
 ## How the privacy works
 
@@ -91,8 +100,10 @@ wallet's keys and addresses, which coins and records are the wallet's, its balan
 
 The wallet's secret (its mnemonic or Zswap seed) stays in the memory of the page's Web Worker: it is typed again at
 each session, and a reload or Logout drops it. What a sync reads is public chain data, kept in the browser's IndexedDB
-under a digest of the wallet's public keys; Logout deletes it. Beyond the three servers of Config the page asks no
-one for anything: its font is served from its own origin, and it sends no referrer.
+under a digest of the wallet's public keys; Logout deletes it. A transfer's proofs are made in the page, so the
+coins' secret keys go to no server. Beyond the addresses of Config the page asks no one for anything: its font is
+served from its own origin, and it sends no referrer. The proving material's source sees one download of 12 public
+files, the same for every wallet.
 
 UmbraDB's [private-sync documents](https://github.com/midnightntwrk/umbradb/blob/main/docs/private-sync/README.md)
 describe the files, the calls and what each one reveals.
@@ -106,7 +117,10 @@ secret.
 | Setting | Default | What it does |
 |---|---|---|
 | UmbraDB server (base URL) | `https://preprod-umbradb.zkdojo.com` | The private-sync server. Test asks it, as typed, for its height, manifests and topics |
-| Proof server (base URL) | The page's own path `/prover` | Where a transfer is proved. It is given the coins' secret keys, so it must be the user's own. Test asks its version and readiness |
+| Prover | In this page (WebAssembly) | Where a transfer is proved: in the page, or at an external proof server |
+| Proving material (base URL) | The page's own path `/srs` | With the page's prover: where its 12 public files are downloaded from, once. Test reads the smallest and checks its hash |
+| Threads of the page's prover | The processors the browser reports, 8 at most | The size of the prover's pool |
+| Proof server (base URL) | The page's own path `/prover` | With an external proof server: its address. It is given the coins' secret keys, so it must be the user's own. Test asks its version and readiness |
 | Midnight Node RPC | `wss://preprod-rpc.zkdojo.com` | Where a transfer's root is checked, its verdict asked and the transfer submitted. Empty: nothing can be sent. Test asks its chain, genesis and finalized height |
 | Network | Preprod | Preprod, Preview, Mainnet or Undeployed: the addresses' prefix, and for Preprod the genesis it brings |
 | Genesis expected | Preprod's | A server that names another genesis is refused. Empty takes the server's |
@@ -117,7 +131,7 @@ secret.
 | Follow new heights | On | The server's WebSocket of new heights, while the page is open |
 | Blocks to wait before reading what the scan found | 0 | The delay before an update reads privately what it found; 0 reads it at once |
 
-A default is the address the dev server was started with (`UMBRA_SERVER`, `PROOF_SERVER`, `MIDNIGHT_NODE`) when one was
+A default is the address the dev server was started with (`UMBRA_SERVER`, `MIDNIGHT_NODE`, `PROOF_SERVER`) when one was
 given. Logout, in Config under "This wallet", asks first, stops what runs with no server waited for, and deletes the
 wallet's key from the page and everything synced for it from the browser; the settings stay. It waits while a transfer
 is being submitted.
@@ -138,6 +152,8 @@ worker reports.
   unchanged.
 - **The Midnight ledger** (`@midnightntwrk/ledger-v9`, from npm): the coins' decryption, the transfer's parts, the
   fee, the well-formedness check.
+- **The ledger's prover** (`vendor/zkir-mt/`): the prover of midnight-ledger built for WebAssembly with a pool of
+  threads, in a worker of the wallet's worker (`src/prove/`).
 
 | Path | What |
 |---|---|
@@ -146,44 +162,55 @@ worker reports.
 | `src/sync/` | Each module's sync and update, the files read as of a height and checked against their `ETag` |
 | `src/pir/`, `src/net/`, `src/lib/` | The masks file and a PIR call; the requests, their refusals and their meter; the file `etag` |
 | `src/scan/` | The scan: a pool of workers over the CPU kernel, and the check a GPU passes before the WebGPU scan is used |
-| `src/send/` | A transfer: the coins and paths, the Dust fee, the proof server, the node, the address book |
+| `src/send/` | A transfer: the coins and paths, the Dust fee, the node, a proof server's client, the address book |
+| `src/prove/` | The prover in the page: its worker, the proving material's download and checks, two test transactions of made-up keys |
 | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads) |
 | `scripts/` | A sync, a transfer and the page from the command line; the two scripts that copy the vendored parts in |
 | `test/` | The unit tests and their stand-in module and socket |
-| `vendor/` | `umbradb/`, `universal-client/`, `midnight-design-system/`: copied in, each with where it comes from |
+| `vendor/` | `umbradb/`, `universal-client/`, `zkir-mt/`, `midnight-design-system/`: copied in, each with where it comes from |
 | `docs/` | [library.md](docs/library.md), [measured.md](docs/measured.md), [tests.md](docs/tests.md), [screens.md](docs/screens.md), `app/` (the screenshots) |
 | `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The round trip of the IPIR+SP client against the Rust repository's test server |
 | `LICENSE`, `NOTICE` | The licence, and what the repository holds or loads of others |
 
 [docs/library.md](docs/library.md) describes each part: the page's screens, a sync step by step, updates and following,
-what is kept, the transfer and the node's client.
+what is kept, the transfer, the prover in the page and the node's client.
 
 ## Sending and proving
 
 Send takes a shielded token, an address (typed, pasted or picked from the address book) and an amount (a dot or a
-comma as its decimal separator). Opening Send starts a sync, and Review waits for it. **Review** then runs:
+comma as its decimal separator). Opening Send starts a sync, and Review waits for it.
+
+**Review** makes no request and no proof. It shows what the transfer would spend, from what the wallet holds: the
+amount, the coins, the change, the height of the root, and what the proofs will take in the page, from the last
+proofs made there. With no proving material held it offers its download, and Send now waits for it.
+
+**Send now** then runs every step:
 
 1. **Sync**, only when the last sync is more than 3 minutes old;
 2. **Coins and paths**: the coins the transfer spends and their Merkle paths, the payment and the change;
-3. **Fee in Dust**, from one of the wallet's Dust chains. The review is on screen after this step, about 0.2 s in;
+3. **Fee in Dust**, from one of the wallet's Dust chains: the fee shows here;
 4. **Root against the node**: the node's Zswap root at the last sync's block is the one the coins' paths lead to;
-5. **Proofs**, at the proof server: one a coin spent, one a new coin, one for the Dust spend;
+5. **Proofs**, in the page: one a coin spent, one a new coin, one for the Dust spend, counted as they are made;
 6. **Check**: the proved transaction is well-formed under the ledger parameters in force;
-7. **Node's verdict**, asked without submitting.
-
-When they pass, the button reads **Send now**, which submits the transaction and follows it into a block and to
-finality. Nothing is sent before it is pressed.
+7. **Node's verdict**, asked without submitting;
+8. **Submit**: the transaction goes to the node and is followed into a block and to finality.
 
 Each step shows its state, its time and a note. A node that does not answer within 20 seconds fails its step. A verdict
 that names a state the chain has moved past (an expired root, a Dust time or an intent's time to live) is said, and
-the transfer is synced, built and proved again, three builds at most. Cancel stops the checks before their next step.
-The sheet stays open from Send now to the submission's end, then says what came of it. The coins spent show as sent
-until a sync sees them spent, and the transfer's record stays in Details, Transfers sent.
+the transfer is synced, built and proved again, three builds at most. Cancel shows until the submission starts: the
+transfer stops before its next step, the proof under way is ended, and nothing is submitted. The sheet stays open
+while the transfer runs, then says what came of it. The coins spent show as sent until a sync sees them spent, and
+the transfer's record stays in Details, Transfers sent.
 
-**What leaves the page**: to the proof server, the transaction's parts with the coins' secret keys and the Dust
-secret key, which is why it must be the user's own; to the node, its genesis and root questions and the proved
-transaction (for its verdict, then the submission); to the UmbraDB server, the sync's requests and none for the
-transfer.
+**The prover** is the ledger's own, the code a proof server runs, compiled to WebAssembly with a pool of threads. It
+runs in a worker, one proof at a time, with its proving material read from the browser's store and checked again at
+each transaction. Details, Prover, shows the material, the threads and the time of the last proofs, and proves two
+test transactions of made-up keys ([docs/library.md](docs/library.md#the-prover-in-the-page)).
+
+**What leaves the page**: to the node, its genesis and root questions and the proved transaction (for its verdict,
+then the submission); to the UmbraDB server, the sync's requests and none for the transfer; to no one, the coins'
+secret keys. With an external proof server chosen in Config, that server is given the transaction's parts with the
+coins' secret keys and the Dust secret key, which is why it must be the user's own.
 
 ## Measured
 
@@ -193,9 +220,11 @@ On an Apple M4 Max, in headless Chrome; no figure is from a phone.
   server on the same machine; 4.55 s from the public Preprod server (2026-12-02).
 - **The scan on the GPU**: 2.27 µs an entry with WebGPU against 91 µs on 8 CPU threads, a file of 75,000 entries;
   1.84 µs an entry with WebGPU at 1,000,000 (2026-11-27).
-- **A transfer's review** on Preprod, 1 pssUSD from test wallet A: 4 proofs in 2.5 to 3.1 s at a proof server on the
-  same machine, the public node's verdict in 1.1 to 1.2 s, the checks passed about 5 s after the review showed
-  (2026-12-02).
+- **A transfer proved in the page** on Preprod, 1 pssUSD from test wallet A: 4 proofs in 55.1 s with 8 threads (a
+  Zswap spend 24.1 s, two Zswap outputs 13.2 and 12.4 s, a Dust spend 5.3 s), the prover's memory at 580 MiB, and
+  the public node would take it (2026-12-02). With 2 threads the 3 proofs of the test transfer take 58.7 s, against
+  49.8 to 56.0 s with 8.
+- **The same transfer at a proof server** on the same machine: 4 proofs in 2.4 to 3.1 s (2026-12-02).
 - **A transfer submitted** from the command line (`scripts/send.ts --submit`, 2026-11-28): in a block 1.9 s after the
   submission, final 16.5 s after it.
 
@@ -203,10 +232,12 @@ Every figure, with its date and what it ran against: [docs/measured.md](docs/mea
 
 ## Tests
 
-`npm test` runs 89 unit tests in Node: UmbraDB's vectors against this client, and the syncs, the updates, the
-following of new heights and a transfer's pieces against a stand-in module and socket. `npm run typecheck` checks the
+`npm test` runs 101 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
+of new heights and a transfer's pieces against a stand-in module and socket; the proving material's checks and the
+prover's handling of its worker. `npm run typecheck` checks the
 types. Scripts sync a wallet from a real server in Node and in headless Chrome, compare its reading with a reference
-wallet's, and take a transfer to its review. No test types a test wallet's words: a script reads them from an
+wallet's, and prove a transfer in the page for the node's verdict without submitting it. No test types a test
+wallet's words: a script reads them from an
 environment variable and hands them to the wallet in memory. Each kind of test, the scripts and what no test covers:
 [docs/tests.md](docs/tests.md).
 
@@ -215,9 +246,14 @@ environment variable and hands them to the wallet in memory. Each kind of test, 
 - **Experimental**: tested on Preprod only, not audited.
 - **The key is not kept**: the words are typed at each session. Keeping a key in a browser would need it wrapped by a
   passkey or a password, which is not built.
-- **A transfer needs a proof server of the user's own**, which is given the coins' secret keys; the page has no prover.
-- **No transfer was submitted from the page**: Send now was pressed only against a stand-in node. The same code
-  submitted one from the command line.
+- **A transfer takes about a minute to prove in the page** on a laptop, some 20 times a proof server's time on the
+  same machine; the prover's memory reaches about 0.6 GiB. No phone's browser was tried.
+- **The prover needs a cross-origin isolated page** (two headers on every answer) and a browser with WebAssembly
+  threads; without them a proof server can be set in Config.
+- **The prover's module is built from source**, with a pinned nightly Rust toolchain: no package of it is published.
+- **No transfer was submitted from the page**: Send now was pressed only against a stand-in node. A transfer proved
+  in the page was given to the public node for its verdict, which was that it would take it. The same code
+  submitted one from the command line, proved at a proof server.
 - **The server must be of UmbraDB's build `96998ed9` or later**, a test build with changes not yet on UmbraDB's `main`:
   an earlier server gives other `ETag`s and has no route as of a height.
 - **The public server answers the dev server's own origins only** (port 10572); a page on another origin reaches it

@@ -10,7 +10,8 @@ its screens in [screens.md](screens.md).
 | The sync | `src/sync/` | `shielded.ts` and `dust.ts` (each module's one update path, a sync with its calls forced), the coin's decryption, `files.ts` (the files read as of a height and checked against their `ETag`), `common.ts` (the target height, the delay, the manifest of a height and its retries) |
 | PIR and requests | `src/pir/`, `src/net/`, `src/lib/` | The masks file and its setup identifier, a call to a name and the decoding of its rows; the requests to a module (a file read by its tail, `Content-Range` on every answer), their refusals, the meter of bytes, calls and time; the vendored library's entry, the file `etag` (WebCrypto), `public.ts` (the public Preprod addresses and how a default is chosen) |
 | The scan | `src/scan/` | A pool of workers over the CPU kernel, and the check a GPU passes before the WebGPU scan is used |
-| A transfer | `src/send/` | The path as collapsed updates, the shielded inputs and outputs, the Dust fee, the proof server, the node, the amount as typed, the address book, the texts of an outcome |
+| A transfer | `src/send/` | The path as collapsed updates, the shielded inputs and outputs, the Dust fee, the node, a proof server's client, the amount as typed, the address book, the texts of an outcome |
+| The prover | `src/prove/`, `vendor/zkir-mt/` | The ledger's prover built for WebAssembly with threads, the worker it runs in, the proving material's download and checks, two test transactions of made-up keys |
 | Browser and Node | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads): the scripts and the tests run the same wallet in Node |
 | Copied in | `vendor/` | UmbraDB's client library and vectors, the Rust repository's builds, the design system's tokens ("What is copied in", below) |
 
@@ -49,15 +50,21 @@ a wallet is open.
   log keeps, the last frame as received; whether the files are in step with the topic, the updates run while it was
   down and those run to get in step, counted apart, and the delay), the **transfers sent** (there with none sent
   too: each with the node's verdict, the coins it spends, its change, and what the syncs since found of its coins),
+  the **prover** (its proving material with Download and Delete, its threads, the time of its last proofs, and
+  **Prove the test transactions**, which proves two transactions of made-up keys and shows each one's time, memory
+  and hash),
   the sizes (each table's records and shape, one request and one answer, what the browser holds), a measurement of
   the scan, the ledger parameters, and the **earlier syncs**: the last 4 reports that are not at the top, and a
   button that opens them all. **Stop WebSocket** closes the socket: no new height reaches the wallet. **Resync**
   then syncs what is missing by byte ranges from the counts held and opens the socket again.
-- **Config** tab. First the three addresses, each with a **Test** button: the UmbraDB server, the proof server and
-  the Midnight Node RPC (by default the addresses the dev server was started with; for one it was not given, the
-  public Preprod server and node, and the page's own `/prover` path). A test
+- **Config** tab. First the addresses, each with a **Test** button: the UmbraDB server and the Midnight Node RPC (by
+  default the addresses the dev server was started with; for one it was not given, the public Preprod server and
+  node), and between them the **Prover**, a choice of two. **In this page (WebAssembly)**, the default, shows where
+  the proving material is downloaded from and how many threads the prover takes. **External proof server** shows that
+  server's address in their place. A test
   uses the address as typed, saved or not, and sends nothing of the wallet: the server's height, manifests and
-  topics; the proof server's version and readiness; the node's chain, genesis and finalized height. Then the network
+  topics; the material's smallest file and its hash; the proof server's version and readiness; the node's chain,
+  genesis and finalized height. Then the network
   and the genesis expected, the wallet's start date, the scan, the padding of the calls, whether synced data is kept
   in the browser, and the following of new heights. It is kept in the browser's local storage. Two buttons, each a
   row wide: **Save Changes and Sync** applies it to the open wallet with the keys it holds (the words are not typed
@@ -73,12 +80,13 @@ a wallet is open.
   button. **Send** asks for the token, a shielded address and an amount (a dot or a comma as its decimal separator;
   a comma shows as a dot). Opening it starts a sync, and the form says so while it runs, or what it failed with;
   **Review** pressed during it waits for it. A book beside the address opens the **address book**: named addresses
-  that come with the wallet (three Preprod test wallets), without the wallet's own. **Review** shows the transfer at
-  once: the amount, the fee in Dust, the coins spent and the change. Its checks then run in the background (the root
-  against the node, the proofs, the node's verdict), listed under **Steps** with each one's state, time and note, and
-  the button reads **Checking tokens…** and cannot be pressed until they pass. It then reads **Send now**, which
-  submits the transfer and follows it to finality; the sheet stays open until that ends, then says what came of it
-  ("A transfer", below). Nothing is sent before it is pressed.
+  that come with the wallet (three Preprod test wallets), without the wallet's own. **Review** shows at once what
+  the transfer would spend, with no request and no proof: the amount, the coins and the change, the root's height,
+  and what the proofs will take (or, with no proving material held, its download). **Send now** then runs the whole
+  transfer, listed under **Steps** with each one's state, time and note: the build, the root against the node, the
+  proofs, the check, the node's verdict, the submission. **Cancel** shows until the submission starts. The sheet
+  stays open until the transfer ends, then says what came of it ("A transfer", below). Nothing is built, proved or
+  sent before Send now is pressed.
 - **One column with a phone's proportions**, on any screen: in a desktop's window the wallet stands as a framed app
   (412 points wide) in the middle of the page; on a phone it fills the screen.
 - **Each tab has its colour**: the Wallet on the brand's blue, the Details on white, the Config on black. A tab change
@@ -93,23 +101,34 @@ a wallet is open.
   on top of it. Outfit is served from the page's own origin (`@fontsource/outfit`) rather than from Google Fonts, so
   the page asks no third party for anything.
 
-## The dev server and the three addresses
+## The dev server and its addresses
 
-`vite.config.ts` starts the page on `127.0.0.1:10572` and gives it three addresses, from the environment:
+`vite.config.ts` starts the page on `127.0.0.1:10572` and gives it four addresses, from the environment:
 
 | Variable | Not set | Forwarded path of the page's own origin |
 |---|---|---|
 | `UMBRA_SERVER` | The public Preprod server, `https://preprod-umbradb.zkdojo.com` | `/umbra/…`, HTTP and the topics' WebSocket |
-| `PROOF_SERVER` | `http://127.0.0.1:10573` | `/prover/…` |
 | `MIDNIGHT_NODE` | The public Preprod node, `wss://preprod-rpc.zkdojo.com` | `/midnight-node`, a WebSocket, sent with no `Origin` header |
+| `PROVING_MATERIAL` | The ledger's own source, `https://srs.midnight.network` | `/srs/…` |
+| `PROOF_SERVER` | `http://127.0.0.1:10573` | `/prover/…` |
 
-Config's default for each (`defaultAddress`, `src/net/public.ts`):
+Config's default for the server and the node (`defaultAddress`, `src/net/public.ts`):
 
 - **An address given, on this machine** (`localhost`, `127.0.0.1`): that address, called directly.
 - **An address given, on another machine**: its forwarded path. A browser may refuse a local page a connection to the
   local network.
-- **None given**: the public Preprod server or node, called directly. The proof server has no public one, since it is
-  given the coins' secret keys: its default stays the forwarded path `/prover`.
+- **None given**: the public Preprod server or node, called directly.
+
+The proving material's default is always the forwarded path `/srs`: its public source sends no
+`Access-Control-Allow-Origin`, so a page cannot read it directly. A proof server, for a wallet set to use one, has no
+public address, since it is given the coins' secret keys: its default is the one given on this machine, or the
+forwarded path `/prover`.
+
+**The page is served cross-origin isolated**: every answer of the dev server, and of `vite preview`, carries
+`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without them a browser
+gives a page no `SharedArrayBuffer`, and the prover's threads cannot share their memory. Whatever else serves a build
+of the page must send both. Under them the page still calls the public server and node directly: a request answered
+with CORS headers and a WebSocket are both allowed.
 
 An UmbraDB server answers a page on another origin only when its `apiCorsOrigins` setting allows the page's origin.
 The public server allows the dev server's own origins only (`http://127.0.0.1:10572`, `http://localhost:10572`); a
@@ -223,17 +242,22 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | Outputs | The payment, encrypted to the recipient's key; the change back to this wallet | The recipient's shielded address |
 | Fee | A Dust spend of a chain's last coin: a one-use `DustLocalState` built from the coin's commitment path and its Night record's generation path, dated at the block time of the height both were read at. The fee is the transaction's `feesWithMargin` (5 blocks) under the ledger parameters the last sync read | The last Dust sync; `src/send/dust.ts` |
 | Root check | The node's own Zswap root after the manifest's height must be the root the inputs state | The node (`midnight_zswapStateRoot`) |
-| Proofs | One for each input, each output and the Dust spend, then the binding | The proof server (`/prove`); `src/send/prove.ts` |
+| Proofs | One for each input, each output and the Dust spend, then the binding | The prover in the page (`src/prove/`), or a proof server's `/prove` when Config sets one (`src/send/prove.ts`) |
 | Check | Well-formed against a blank ledger state with the parameters in force: balanced, within limits, proofs verified | The ledger package |
 | Node's verdict | The node validates the finished transaction against its newest state as its pool would, and takes nothing (`TaggedTransactionQueue_validate_transaction`) | The node |
 | Submission | Only after **Send now**: the unsigned extrinsic `Midnight.send_mn_transaction`, its indexes read from the node's metadata, followed to finality | The node; `src/send/node.ts` |
 
-- **Figures first, checks behind them.** The coins, the paths and the fee are local work (about 0.2 s), after which
-  the review is on screen. The root check, the proofs, the well-formedness check and the node's verdict follow in
-  the worker; each updates its line of the review, and a failed one leaves the review with its reason and no way to
-  send. Every step is listed with its state (waiting, running, done, failed, cancelled), its time and a note.
-  **Cancel** drops the transfer while they run: the checks stop before their next step, and a proof under way at the
-  proof server ends on its own, its result dropped.
+- **Review makes no request.** It works out, from what the wallet holds, the coins the transfer would spend, its
+  change and the height of the root, and counts its proofs: one a coin spent, one a new coin (the payment, the
+  change), one for the Dust spend. The fee is not on it: it is known once the transfer is built, and shows in the
+  step "Fee in Dust".
+- **Send now runs every step**, in one request to the wallet's worker: a sync when the last one is more than 3
+  minutes old, the coins and paths, the fee, the root against the node, the proofs, the well-formedness check, the
+  node's verdict, the submission. Every step is listed with its state (waiting, running, done, failed, cancelled),
+  its time and a note; the proofs' step counts them as they are made. **Cancel** shows until the submission starts:
+  the transfer stops before its next step, and a proof under way in the page is ended with its prover (one at a
+  proof server ends on its own, its result dropped). A transfer that ends before its submission says what happened,
+  with the steps it went through, and nothing was submitted.
 - **A node that does not answer.** Each step that asks the node (the root, the verdict, the submission) has 20
   seconds for an answer, the opening of the connection included; past it the connection is closed and the step fails
   with "the node at … did not answer in 20 s". For a submission the time runs until the node's first status; after
@@ -241,18 +265,18 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
   reach the chain, and no coin is marked.
 - **A state the chain has moved past.** A verdict of `Custom` 241 (the root its coins' paths lead to is no longer
   taken), 171 (the Dust spend is outside its time), 242 or 228 (the intent's time to live has passed) is not shown
-  as a refusal: the review says so, the wallet syncs whatever the last sync's age, and the transfer is built, proved
-  and checked again, three builds at most. The same happens at **Send now** when the Dust spend's time has passed
-  since the review. (`Custom 170`, an invalid Dust spend proof, is a refusal.)
+  as a refusal: the sheet says so, the wallet syncs whatever the last sync's age, and the transfer is built, proved
+  and checked again, three builds at most. (`Custom 170`, an invalid Dust spend proof, is a refusal.)
 - **While it is sent.** The sheet stays open from **Send now** to the submission's end: its Close button, a click
   beside it, Escape and a change of screen leave it, and Config's Logout waits. It then says one of: accepted and
   finalized in a block; accepted in a block and not finalized within 3 minutes; submitted with no block yet; taken,
   after which the node stopped answering; refused; or not answered. The record stays in Details, Transfers sent.
 - **The sync before a transfer.** Opening **Send** starts a sync, as opening the wallet does; a wallet whose last sync
-  is older than three minutes when **Review** is pressed syncs first. The fee is priced with that sync's parameters and
-  dated at its Dust height.
-- **Until when a prepared transfer is good.** The chain takes a Dust spend while its declared time is within
-  `dustGracePeriodSeconds` (3 hours on Preprod) of the block that holds it. The review shows that time.
+  is older than three minutes when **Send now** is pressed syncs first, as its first step. The fee is priced with
+  that sync's parameters and dated at its Dust height.
+- **Until when a transfer is good.** The chain takes a Dust spend while its declared time is within
+  `dustGracePeriodSeconds` (3 hours on Preprod) of the block that holds it. A transfer submitted with no block seen
+  shows that time.
 - **After Send now.** The coins and the Dust coin are set aside from the moment the node takes the transaction, and
   are shown as sent until a sync sees them spent. The page then syncs until it does: the change comes back as a new
   coin, found by the scan like any other. A node's refusal frees them at once; a transaction the page lost sight of
@@ -263,12 +287,48 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
   balance then keeps the last fee and that time, with **Play** to see it again. This is played, not read: the ledger
   dates a Dust spend at the block time of the wallet's last sync, so a coin at its cap (5 DUST a Night) is usually
   full again before the transaction is in a block, and a sync after it reads the same balance as before.
-- **Who sees what.** The proof server is given the coins' secret keys and the Dust secret key in the proofs' inputs,
-  so it must be the user's own: the default is one on this machine. The node sees the finished transaction, as the
-  whole chain will. The transfer states the root of the wallet's last sync and a Dust time that names the height of
-  the last Dust sync: both name a height at which the wallet synced.
-- **A prover in the page is not built.** The ledger package's `prove` takes any provider, and the wallet SDK has one
-  over WebAssembly with keys of its own to download.
+- **Who sees what.** With the prover in the page, the coins' secret keys and the Dust secret key stay in the page. A
+  proof server, when Config sets one, is given them in the proofs' inputs, so it must be the user's own. The node
+  sees the finished transaction, as the whole chain will. The transfer states the root of the wallet's last sync and
+  a Dust time that names the height of the last Dust sync: both name a height at which the wallet synced.
+- **From the command line** (`scripts/send.ts`) the two halves are apart: a transfer is prepared and checked, and
+  submitted only with `--submit`. Node has no prover of its own here, so it proves at a proof server (`--prover`).
+
+## The prover in the page
+
+A transfer's proofs are made in the page by the ledger's own prover, the code a proof server runs, compiled to
+WebAssembly with a pool of threads (`vendor/zkir-mt/`, whose `README.md` says how it was built).
+
+- **Where it runs.** The wallet's worker starts a worker of its own for the prover (`src/prove/prover-worker.ts`)
+  at the first proof. That worker loads the module, starts the pool from inside itself and waits for the pool while a
+  proof runs; the pool's threads are workers too, and all share one WebAssembly memory. The wallet's worker hands it
+  one proof's input at a time and takes the proof back (`src/prove/page-prover.ts`): the ledger package, which builds
+  the transaction, and the prover share nothing but bytes.
+- **One proof at a time.** The ledger asks for a transfer's proofs together; they are proved in turn, which peaks
+  lower in memory and takes about as long. A transfer of one coin has 4: a Zswap spend, two Zswap outputs and a Dust
+  spend.
+- **The proving material** (`src/prove/material.ts`): 12 public files, 29,947,618 bytes: for each of the three
+  circuits a prover key, a verifier key and the circuit's description, and the public parameters for 2^13, 2^14 and
+  2^15 rows. They are the same for every wallet. The page downloads them once, on Download in Details or on Send's
+  review, from Config's "Proving material (base URL)". Each file is checked before it is stored: its status, its
+  size and its SHA-256 against the one the ledger expects; a file that fails is named and nothing of it is kept. A
+  later Download fetches only what is missing. The files are kept with what is synced (IndexedDB), outside any
+  wallet's data, so a Logout leaves them.
+- **Checked again at each use.** The prover's worker asks the wallet's worker for a file when it needs one; the file
+  is read from the store and its hash computed again, and one that no longer matches is deleted and fails the proof.
+  The worker drops the files it held before each transaction.
+- **Stopping a proof.** A proof cannot be interrupted from inside. Cancel ends the prover's worker with its pool, and
+  the next proof starts a new one. The same happens when a proof fails inside the prover (a trap for lack of memory
+  shows only as an error of its worker) or runs past 15 minutes.
+- **The threads** are a setting of Config: by default the processors the browser reports, 8 at most. The pool's size
+  is fixed when the prover's worker starts, so a change takes effect with the next one. Proving gains little past 2
+  threads ([measured.md](measured.md)).
+- **The estimate on the review** is the time of the last proof of each circuit made in this browser, times how many
+  the transfer needs. Before one was made of each, the review says so; Details' test transactions make one of each.
+- **Where it cannot run.** A page that is not cross-origin isolated has no shared memory: the Prover section and
+  Send's review say so, and a proof server can be set in Config instead. Node has no prover of its own here.
+- **The test transactions** (`src/prove/transactions/`) are two unproved transactions of made-up keys, a Zswap
+  transfer of 3 proofs and a Dust spend of 1. Nothing of a wallet is in them, and they cannot be submitted anywhere.
 
 ## What is copied in
 
@@ -277,6 +337,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `vendor/umbradb/` | UmbraDB's client-side library (the table layer, the Merkle library, the IPIR+SP client's TypeScript layer) and the test vectors, copied unchanged by `scripts/vendor-umbradb.sh` | UmbraDB at `96998ed9` (`vendor/umbradb/COMMIT`), Apache-2.0 (`vendor/umbradb/LICENSE`) |
 | `vendor/universal-client/` | The IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, and the WebGPU scan, copied unchanged by `scripts/import-universal-client.sh` | [universal-gpu-reinspire-client](https://github.com/midnight-experiments/universal-gpu-reinspire-client) at the commit `vendor/universal-client/COMMIT` names, Apache-2.0 |
 | `vendor/midnight-design-system/` | The design system's tokens, stylesheet and readme, copied unchanged | An export of the Midnight design system (`vendor/midnight-design-system/readme.md`) |
+| `vendor/zkir-mt/` | The ledger's prover built for WebAssembly with threads: the module, its loader and the script its threads run | [midnight-ledger](https://github.com/midnightntwrk/midnight-ledger) at tag `ledger-9.1.0.2`, built from its unchanged source (`vendor/zkir-mt/README.md`), Apache-2.0 |
 
 - **One WebAssembly, checked.** UmbraDB's IPIR+SP layer names UmbraDB's own build of its WebAssembly; the wallet
   checks every load against the digest the Rust repository ships beside the one it builds
@@ -292,7 +353,7 @@ transfer to Swift. Where the two differ:
 | | The iOS wallet | Here |
 |---|---|---|
 | The key | Kept in the Keychain; the next launch opens the wallet | Typed at each session and held in the worker's memory. A page has no Keychain; a kept key would need a passkey (WebAuthn PRF) or a password to wrap it |
-| The proofs | Made on the phone by the ledger's prover inside the app | Made at a proof server of the user's own, which is given the secret keys |
-| Send's order | Review is local; Send now builds, proves, asks the node and submits | Review builds, proves and asks the node; Send now submits |
+| The proofs | Made on the phone by the ledger's prover compiled natively: 7.1 s for the 3 proofs of the test transfer on an iPhone 13 | Made in the page by the same prover compiled to WebAssembly: 50 to 56 s for the same 3 proofs on a laptop. A proof server of the user's own can be set instead |
+| The steps of a transfer | Sync, Build, Root against the node, Prove, Node's verdict, Submit | The same order, with the build as "Coins and paths" and "Fee in Dust", and the proofs followed by "Check" |
 | The scan on the GPU | Metal, 32-bit limbs | WebGPU, 13-bit limbs (WGSL has no 64-bit integers), or the CPU's threads |
 | What is synced | Application Support, excluded from backups | IndexedDB, under a digest of the wallet's public keys |

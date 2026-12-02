@@ -111,11 +111,59 @@ under each of the five paddings and for a wallet started from a date. The readin
 wallet's coins at positions below the Zswap tree's size at the reference's height, spent when the spend's height is at
 or below it.
 
+## The prover in the page
+
+2026-12-02, headless Chrome 16 processors reported, the page served by the dev server (cross-origin isolated), the
+prover's pool of 8 threads unless said, one proof at a time. "Memory" is the prover's WebAssembly memory after the
+proofs, which the page reads; the browser's own peak was not measured here.
+
+**The test transactions** of made-up keys (Details, Prover), five runs with 8 threads and one with 2:
+
+| Transaction | 8 threads | 2 threads | Memory |
+|---|---|---|---|
+| Zswap transfer, 3 proofs | 49.8, 50.0, 51.2, 52.1 and 56.0 s | 58.7 s | 535 MiB (524 MiB with 2 threads) |
+| Dust spend, 1 proof | 5.3, 5.3, 5.4, 5.4 and 6.1 s | 6.0 s | the same memory, not grown |
+
+The 50.0 s and one of the 5.3 s are from a production build of the page (`vite build`, served by `vite preview`); the
+others from the dev server.
+
+**A real transfer**, test wallet A, 1 base unit of pssUSD to an address of the address book, the public Preprod node:
+one coin spent, two new coins, a fee of 0.3855 DUST, 18,526 bytes. Built, proved and checked through the page's hook
+for automated runs, the node's verdict asked and nothing submitted.
+
+| Step | Time | Note |
+|---|---|---|
+| Coins and paths | 40 ms | |
+| Fee in Dust | 120 ms | |
+| Root against the node | 941 ms | The node's root is the wallet's |
+| Proofs (4) | 55,073 ms | A Dust spend 5.3 s, a Zswap spend 24.1 s, two Zswap outputs 13.2 and 12.4 s |
+| Check | 122 ms | |
+| Node's verdict | 1,178 ms | The node would take it |
+
+- The prover's memory after a real transfer: 580 MiB.
+- From Send now to the outcome, in the Send sheet against a stand-in node ([tests.md](tests.md)): 61.7 s, the
+  proofs 55.9 s of it.
+- **The proving material's download**, 29.95 MB through the dev server's path from `https://srs.midnight.network`,
+  each file checked: 13.9, 13.9 and 20.8 s.
+- **The same transfer at a proof server** 9.0.0 on the same machine, chosen in place of the page's prover: 4 proofs
+  in 2,443 ms. The page's prover takes about 22 times as long.
+- **Checked outside the page**: the ledger package in Node accepted and applied the Zswap test transfer the page
+  proved, its hash the one the page showed, and refused all 65 copies with one byte changed. That package does not
+  verify a Dust spend's proof; the Preprod node, which does, would take the real transfer.
+
+The two WebAssembly provers measured before one was chosen (2026-12-01, Chromium, the same machine, each proof
+verified by a native ledger verifier): the wallet SDK's single-threaded prover took 54.6 s for the Zswap test transfer
+with its 3 workers at once at a peak of 4.9 GiB, where 4 of 5 attempts ended the page for lack of memory, and 105.6 to
+107.6 s one proof at a time at 3.1 GiB; the threaded build used here took 48.4 to 53.7 s at 0.69 to 0.72 GiB.
+
 ## A transfer
 
-**The review, 2026-12-02**: headless Chrome, test wallet A, 1 pssUSD to an address of the address book, the public
-Preprod node (`wss://preprod-rpc.zkdojo.com`), a proof server 9.0.0 on the same machine. One coin spent, two new
-coins, a fee of 0.3855 DUST. Send now was not pressed.
+Until 2026-12-02 Review ran a transfer's checks at a proof server and Send now only submitted. The figures below are
+of that order; the steps and their code are the ones Send now runs today.
+
+**The checks at a proof server, 2026-12-02**: headless Chrome, test wallet A, 1 pssUSD to an address of the address
+book, the public Preprod node (`wss://preprod-rpc.zkdojo.com`), a proof server 9.0.0 on the same machine. One coin
+spent, two new coins, a fee of 0.3855 DUST. Send now was not pressed.
 
 | Step | First run | Second run |
 |---|---|---|

@@ -441,6 +441,11 @@ textarea.secret:not(.shown) {
   border-radius: inherit;
   background: var(--text-primary);
 }
+/* A field of Config that belongs to the prover not chosen. */
+.field[hidden],
+.hint[hidden] {
+  display: none;
+}
 .one-line {
   white-space: nowrap;
   overflow: hidden;

@@ -1,0 +1,15 @@
+{
+  "name": "midnight-zkir-wasm-mt",
+  "type": "module",
+  "version": "2.0.0-alpha",
+  "files": [
+    "midnight_zkir_wasm_mt_bg.wasm",
+    "midnight_zkir_wasm_mt.js",
+    "midnight_zkir_wasm_mt.d.ts"
+  ],
+  "main": "midnight_zkir_wasm_mt.js",
+  "types": "midnight_zkir_wasm_mt.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

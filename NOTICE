@@ -20,6 +20,13 @@ This repository holds work of others:
   looks of its components from their values, and index.html and public/ hold its logo mark. The export states no
   licence.
 
+- vendor/zkir-mt/: the Midnight ledger's prover built for WebAssembly with threads: the crate
+  wasm-proving-demos/zkir-mt of https://github.com/midnightntwrk/midnight-ledger at tag ledger-9.1.0.2, built from
+  its unchanged source; vendor/zkir-mt/README.md says how. Licensed under the Apache License, Version 2.0. Its
+  snippets/ folder holds workerHelpers.js of wasm-bindgen-rayon, copyright 2022 Google Inc., licensed under the Apache
+  License, Version 2.0. The module holds the compiled crates the prover is made of, each under the licence its own
+  source names.
+
 The page loads work of others that this repository does not hold. npm installs each, under the licence its own
 package names:
 
@@ -28,3 +35,7 @@ package names:
 - @midnightntwrk/wallet-sdk-hd, the wallet SDK's key derivation, licensed under the Apache License, Version 2.0.
 - @polkadot-api/substrate-bindings, @scure/base, @scure/bip39 and zod, licensed under the MIT License.
 - @fontsource/outfit: the Outfit typeface, licensed under the SIL Open Font License, Version 1.1.
+
+The page's prover downloads its proving material (the circuits' keys and the public parameters of the Midnight
+ledger, 12 public files) from https://srs.midnight.network/ when its user asks; this repository holds none of it,
+only each file's size and SHA-256 (src/prove/material.ts).
