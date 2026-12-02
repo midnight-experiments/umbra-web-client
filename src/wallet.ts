@@ -835,9 +835,9 @@ export class Wallet {
    * about every 10 seconds; out of step with the socket up, one manifest puts them in step. A sync runs every
    * `everyHeights` heights when that setting is on (0, the default: never on its own).
    */
-  follow(everyHeights: number, onChange: () => void, tailReadMs = TAIL_READ_MS): void {
+  follow(everyHeights: number, onChange: () => void, timing: FollowTiming = {}): void {
     this.stopFollowing();
-    this.#follow = new Follow(this, everyHeights, onChange, tailReadMs);
+    this.#follow = new Follow(this, everyHeights, onChange, { tailReadMs: timing.tailReadMs ?? TAIL_READ_MS, reconnectMs: timing.reconnectMs ?? RECONNECT_MS });
   }
 
   stopFollowing(): void {
@@ -871,6 +871,14 @@ interface TopicMessage {
 
 /** How often the files' tails are read while the topic does not deliver, and the files are put in step while it is out of step. */
 export const TAIL_READ_MS = 10_000;
+/** How long after the socket closed it is opened again. */
+const RECONNECT_MS = 3000;
+
+/** The follower's intervals; tests shorten them. */
+export interface FollowTiming {
+  readonly tailReadMs?: number;
+  readonly reconnectMs?: number;
+}
 /** How long after a message the files it grew are saved, at most. */
 const SAVE_AFTER_MS = 30_000;
 
@@ -909,7 +917,7 @@ class Follow {
     readonly wallet: Wallet,
     readonly everyHeights: number,
     readonly onChange: () => void,
-    readonly tailReadMs: number,
+    readonly timing: { readonly tailReadMs: number; readonly reconnectMs: number },
   ) {
     this.#connect();
     this.#schedule();
@@ -944,13 +952,21 @@ class Follow {
 
   /**
    * The next tail read or step: none while the socket is up and the files in step; at once (`soon`) for files that just
-   * went out of step with the socket up; else in about 10 seconds.
+   * went out of step with the socket up; else in about 10 seconds. A tick already due keeps its time: a socket that
+   * fails to open again every few seconds does not put the tail reads off.
    */
   #schedule(soon = false): void {
-    if (this.#timer !== undefined) clearTimeout(this.#timer);
-    this.#timer = undefined;
-    if (this.#stopped || (this.#connected && this.inStep)) return;
-    this.#timer = setTimeout(() => void this.#tick(), soon && this.#connected ? 0 : this.tailReadMs);
+    if (this.#stopped || (this.#connected && this.inStep)) {
+      if (this.#timer !== undefined) clearTimeout(this.#timer);
+      this.#timer = undefined;
+      return;
+    }
+    const now = soon && this.#connected;
+    if (this.#timer !== undefined) {
+      if (!now) return;
+      clearTimeout(this.#timer);
+    }
+    this.#timer = setTimeout(() => void this.#tick(), now ? 0 : this.timing.tailReadMs);
   }
 
   async #tick(): Promise<void> {
@@ -1084,7 +1100,7 @@ class Follow {
       // Nothing is replayed after a reconnect: until then the files' tails are read about every 10 seconds.
       this.#schedule();
       this.onChange();
-      if (!this.#stopped) this.#retry = setTimeout(() => this.#connect(), 3000);
+      if (!this.#stopped) this.#retry = setTimeout(() => this.#connect(), this.timing.reconnectMs);
     };
     socket.onerror = () => undefined;
   }

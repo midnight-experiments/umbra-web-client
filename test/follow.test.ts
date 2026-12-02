@@ -69,7 +69,8 @@ describe("the topic, applied only without a gap, and tail reads while it does no
     const outcome = () => wallet.view().socket!.log.at(-1)!.messages[0]!.outcome;
     const pending = () => wallet.shielded.state.candidates.map((c) => c.position);
     try {
-      wallet.follow(0, () => undefined, 40);
+      // Tail reads every 60 ms; a socket that closes is opened again 15 ms later, as a refused one closes again at once.
+      wallet.follow(0, () => undefined, { tailReadMs: 60, reconnectMs: 15 });
       const first = sockets[0]!;
       first.onopen?.({});
       expect(JSON.parse(first.sent[0]!)).toEqual({ type: "subscribe", topics: ["mod-shielded.generations"] });
@@ -96,13 +97,22 @@ describe("the topic, applied only without a gap, and tail reads while it does no
       await sleep(200);
       expect(module.requests.length).toBe(3);
 
-      // The socket cut: tail reads about every interval, the files' reads alone; a coin of the wallet's in a block of
-      // the cut shows as incoming before the socket is back.
+      // The socket cut: every attempt to open it again is refused (it closes at once), and the tail reads go on about
+      // every interval, the files' reads alone; a coin of the wallet's in a block of the cut shows as incoming before
+      // the socket is back.
       module.height = 6;
       const cut = module.requests.length;
+      let refusing = true;
+      const refused = sockets.length;
+      const refuse = setInterval(() => {
+        for (const s of sockets.slice(refused)) if (refusing && s.onclose !== null && !s.sent.length) s.onclose({});
+      }, 5);
       first.onclose?.({});
       await until(() => pending().includes(13));
-      await sleep(150);
+      await sleep(200);
+      refusing = false;
+      clearInterval(refuse);
+      expect(sockets.length - refused).toBeGreaterThan(5);
       const during = module.lines(cut);
       expect(during.length).toBeGreaterThanOrEqual(4);
       expect(during.every((l) => /^mod-shielded\/file\/(commitments|nullifiers) bytes=\d+- (206|416)$/.test(l))).toBe(true);
@@ -111,9 +121,10 @@ describe("the topic, applied only without a gap, and tail reads while it does no
       expect(wallet.view().socket!.tailReads).toBeGreaterThanOrEqual(2);
 
       // Back: out of step, so one manifest and the files brought to its counts; then in step, nothing more is sent.
-      await until(() => sockets.length === 2);
+      const opened = sockets.length;
+      await until(() => sockets.length > opened);
       module.height = 7;
-      const second = sockets[1]!;
+      const second = sockets.at(-1)!;
       second.onopen?.({});
       const back = module.requests.length;
       second.deliver(JSON.stringify({ type: "subscribed" }));
