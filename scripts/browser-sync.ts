@@ -204,7 +204,7 @@ try {
           process.stdout.write(`proving material: ${material?.files} of ${material?.of} files${material?.problem ? `; ${material.problem}` : ""}\n`);
         }
         await page.click('[data-action="send-back"]');
-        await page.click('[data-action="sheet-close"]');
+        await page.click('#sheet .close');
         const started = Date.now();
         await page.evaluate((x) => (window as unknown as SendHook).__wallet.dryRun(x.type, x.amount, x.to), plan);
         await page.waitForFunction(() => (window as unknown as SendHook).__wallet.send().prepared?.checks !== "running", { timeout: 600_000 });

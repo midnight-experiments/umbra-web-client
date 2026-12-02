@@ -205,7 +205,7 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
       wallet!.stopProver();
       return state();
     case "test-proofs":
-      return { proved: Object.fromEntries(wallet!.testProved) };
+      return { proved: Object.fromEntries(wallet!.platform.prover?.testProved ?? []) };
     case "forget":
       await wallet!.forget(request.everywhere === true);
       return state();

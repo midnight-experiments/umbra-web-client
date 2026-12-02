@@ -34,6 +34,21 @@ export interface ProverWorker {
   onerror: ((event: ErrorEvent) => void) | null;
 }
 
+/** One of the Prover section's test transactions, of made-up keys, as last proved here. */
+export interface TestProof {
+  readonly name: string;
+  readonly label: string;
+  readonly state: "waiting" | "running" | "done" | "failed" | "stopped";
+  readonly proofs: number;
+  readonly ms: number;
+  readonly threads: number;
+  /** The prover's shared memory after it, in bytes. */
+  readonly memoryBytes: number;
+  readonly hash: string | null;
+  readonly bytes: number | null;
+  readonly error: string;
+}
+
 /** A prover inside the page (`Platform.prover`). */
 export interface PageProver {
   readonly material: MaterialStore;
@@ -53,6 +68,13 @@ export interface PageProver {
   stop(reason?: string): void;
   /** The two synthetic transactions of made-up keys the Prover section proves. */
   testTransactions(): Promise<readonly TestTransaction[]>;
+  /**
+   * The test transactions' last run, kept here so it outlives the wallet that asked for it: each one's result, whether
+   * a run is under way, and the transactions as proved and bound, by name, for a verifier outside the page.
+   */
+  tests: readonly TestProof[];
+  testing: boolean;
+  readonly testProved: Map<string, Uint8Array>;
 }
 
 export interface TestTransaction {
@@ -82,6 +104,9 @@ export class ThreadedProver implements PageProver {
   readonly maxThreads: number;
   threads: number;
   memoryBytes = 0;
+  tests: readonly TestProof[] = [];
+  testing = false;
+  readonly testProved = new Map<string, Uint8Array>();
   readonly testTransactions: () => Promise<readonly TestTransaction[]>;
   readonly #make: () => ProverWorker;
   readonly #now: () => number;

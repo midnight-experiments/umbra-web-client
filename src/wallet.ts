@@ -36,7 +36,7 @@ import { deleteUnder } from "./storage/storage.js";
 import { notTheFile } from "./sync/files.js";
 import { isSpent, markFound as markFoundShielded, readSpendPlaces, type ShieldedSummary, ShieldedWallet, updateShielded } from "./sync/shielded.js";
 import { MATERIAL_BYTES, MATERIAL_FILES, type MaterialStatus } from "./prove/material.js";
-import { ProofStopped } from "./prove/page-prover.js";
+import { ProofStopped, type TestProof } from "./prove/page-prover.js";
 import { feeChains } from "./send/dust.js";
 import type { ProofCall } from "./send/prove.js";
 import { chooseCoins, decodeShieldedAddress, spendable } from "./send/shielded.js";
@@ -161,21 +161,6 @@ export function estimateProofs(last: LastProof | null, proofs: Readonly<Record<s
     ms += one * count;
   }
   return ms;
-}
-
-/** One of the Prover section's test transactions, of made-up keys. */
-export interface TestProof {
-  readonly name: string;
-  readonly label: string;
-  readonly state: "waiting" | "running" | "done" | "failed" | "stopped";
-  readonly proofs: number;
-  readonly ms: number;
-  readonly threads: number;
-  /** The prover's shared memory after it, in bytes. */
-  readonly memoryBytes: number;
-  readonly hash: string | null;
-  readonly bytes: number | null;
-  readonly error: string;
 }
 
 /** How a transfer is proved, for the page. */
@@ -457,12 +442,8 @@ export class Wallet {
   transfers: SentTransfer[] = [];
   /** Rises at each `cancelSend`: a transfer being sent in one call (`send`) sees that it was cancelled. */
   #sendRun = 0;
-  /** The page's prover: its last proofs' time, and the test transactions' results. */
+  /** The page's prover: the time of its last proof of each circuit. */
   #lastProof: LastProof | null = null;
-  #tests: TestProof[] = [];
-  #testing = false;
-  /** The test transactions as proved and bound, by name: for a verifier outside the page. */
-  readonly testProved = new Map<string, Uint8Array>();
   #syncedAt: number | undefined;
   #prefix: string;
   #syncing: Promise<SyncReport> | undefined;
@@ -830,8 +811,8 @@ export class Wallet {
       maxThreads: inPage?.maxThreads ?? 0,
       memoryBytes: inPage?.memoryBytes ?? 0,
       last: this.#lastProof,
-      tests: this.#tests,
-      testing: this.#testing,
+      tests: inPage?.tests ?? [],
+      testing: inPage?.testing ?? false,
     };
   }
 
@@ -874,18 +855,18 @@ export class Wallet {
     if (inPage === undefined) throw new Error("this platform has no prover of its own");
     if (inPage.unavailable !== undefined) throw new Error(inPage.unavailable);
     if (!inPage.material.complete) throw new Error(`the prover needs its proving material: ${inPage.material.status.files} of ${MATERIAL_FILES.length} files are held`);
-    if (this.#testing) return;
-    this.#testing = true;
+    if (inPage.testing) return;
+    inPage.testing = true;
     const { ledger } = this.platform;
     try {
       const transactions = await inPage.testTransactions();
-      this.#tests = transactions.map((t) => ({ name: t.name, label: t.label, state: "waiting", proofs: 0, ms: 0, threads: inPage.threads, memoryBytes: 0, hash: null, bytes: null, error: "" }));
-      this.testProved.clear();
+      inPage.tests = transactions.map((t): TestProof => ({ name: t.name, label: t.label, state: "waiting", proofs: 0, ms: 0, threads: inPage.threads, memoryBytes: 0, hash: null, bytes: null, error: "" }));
+      inPage.testProved.clear();
       onChange?.();
       let stopped = false;
       for (const [at, transaction] of transactions.entries()) {
         const put = (change: Partial<TestProof>): void => {
-          this.#tests = this.#tests.map((t, i) => (i === at ? { ...t, ...change } : t));
+          inPage.tests = inPage.tests.map((t, i) => (i === at ? { ...t, ...change } : t));
           onChange?.();
         };
         if (stopped) {
@@ -900,7 +881,7 @@ export class Wallet {
           const proven = await unproven.prove(inPage.provider(calls), ledger.CostModel.initialCostModel());
           const bound = proven.bind();
           const bytes = bound.serialize();
-          this.testProved.set(transaction.name, bytes);
+          inPage.testProved.set(transaction.name, bytes);
           put({ state: "done", proofs: calls.length, ms: this.platform.now() - started, memoryBytes: inPage.memoryBytes, hash: bound.transactionHash(), bytes: bytes.length });
           await this.#keepLastProof(calls);
         } catch (e) {
@@ -909,7 +890,7 @@ export class Wallet {
         }
       }
     } finally {
-      this.#testing = false;
+      inPage.testing = false;
       onChange?.();
     }
   }
