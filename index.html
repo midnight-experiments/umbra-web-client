@@ -26,14 +26,15 @@
           <span id="sync-status" class="sync-status" tabindex="0" role="status" hidden></span>
           <span id="network" class="badge accent"></span>
         </div>
-        <nav role="tablist" aria-label="Sections">
-          <button id="tab-wallet" class="tab active" type="button" role="tab" data-action="tab" data-tab="wallet">Wallet</button>
-          <button id="tab-details" class="tab" type="button" role="tab" data-action="tab" data-tab="details">Details</button>
-          <button id="tab-config" class="tab" type="button" role="tab" data-action="tab" data-tab="config">Config</button>
+        <nav aria-label="Screens">
+          <button id="tab-wallet" class="tab active" type="button" data-action="tab" data-tab="wallet" aria-current="page">Wallet</button>
+          <button id="bar-receive" class="tab" type="button" data-action="sheet" data-sheet="receive" aria-description="Opens the Receive sheet over this screen. The screen does not change." hidden>Receive</button>
+          <button id="bar-send" class="tab" type="button" data-action="sheet" data-sheet="send" aria-description="Opens the Send sheet over this screen. The screen does not change." hidden>Send</button>
+          <button id="tab-details" class="tab" type="button" data-action="tab" data-tab="details">Details</button>
+          <button id="tab-config" class="tab" type="button" data-action="tab" data-tab="config">Config</button>
         </nav>
       </header>
       <main id="app"></main>
-      <footer id="bar" hidden></footer>
       <div id="sheet" hidden></div>
     </div>
     <script type="module" src="/src/ui/main.ts"></script>

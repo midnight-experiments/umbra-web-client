@@ -26,6 +26,7 @@ import type { Padding } from "../pir/reader.js";
 import type { TransferStep } from "../send/transfer.js";
 import type { ChainView, CoinView, SentTransfer, SyncReport, WalletOptions } from "../wallet.js";
 import type { Reply, Request, State } from "../worker.js";
+import { syncProgress } from "./progress.js";
 
 /** The shielded test tokens of Preprod the page names; any other token type is shown by its first bytes, in base units. */
 const TOKENS: Record<string, { symbol: string; decimals: number }> = {
@@ -168,6 +169,12 @@ const ui = {
   newWords: "",
   /** With no wallet open: false shows the choice between a new wallet and a restored one, true the mnemonic's field. */
   restoring: false,
+  /** Whether the words typed on Restore show as dots: so each time that screen opens. */
+  wordsHidden: true,
+  /** The request under way, by its method; empty when none is. */
+  running: "" as Request["method"] | "",
+  /** Why the last sync failed; empty when it passed. Kept apart from `error`, which the next request clears. */
+  syncFailure: "",
   /** The last test of each address in Config. */
   tests: {} as Partial<Record<UrlKey, UrlTest>>,
   notice: "",
@@ -240,6 +247,7 @@ async function call(request: Request, transfer: Transferable[] = []): Promise<St
 
 async function run(what: string, request: Request): Promise<boolean> {
   ui.busy = what;
+  ui.running = request.method;
   ui.error = "";
   ui.phases = [];
   render(true);
@@ -259,6 +267,8 @@ async function run(what: string, request: Request): Promise<boolean> {
     ui.error = (error as Error).message;
   } finally {
     ui.busy = "";
+    ui.running = "";
+    if (request.method === "sync") ui.syncFailure = ui.error;
     render(true);
   }
   return ui.error === "";
@@ -327,6 +337,11 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${int(n)} 
 
 /** The accordion's toggle: a plus of 1.5px strokes that turns to a cross when its row is open. */
 const PLUS = `<span class="plus" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg></span>`;
+/** The eye of the Restore screen's field: an eye while the words are hidden, a crossed one while they show. */
+const eyeIcon = (crossed: boolean): string =>
+  `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${crossed ? `<path d="M4 4l16 16"/>` : ""}</svg>`;
+const EYE = eyeIcon(false);
+const EYE_CROSSED = eyeIcon(true);
 const badge = (text: string, tone = ""): string => `<span class="badge ${tone}">${esc(text)}</span>`;
 
 /** A table whose rows become cards on a narrow screen: each cell carries its column's name. */
@@ -445,7 +460,10 @@ function welcome(): string {
     <h2>Restore wallet</h2>
     <p class="dim small">Type your wallet's words. They stay in this tab's memory: they are never stored or sent.</p>
     <label for="secret">Mnemonic (12 to 24 words)</label>
-    <textarea id="secret" class="secret" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" ${off}></textarea>
+    <div class="secret-box">
+      <textarea id="secret" class="secret${ui.wordsHidden ? "" : " shown"}" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" ${off}></textarea>
+      <button id="words-eye" class="ghost small eye" type="button" data-action="words-eye" aria-label="${ui.wordsHidden ? "Show the words" : "Hide the words"}" aria-pressed="${!ui.wordsHidden}">${ui.wordsHidden ? EYE : EYE_CROSSED}</button>
+    </div>
     <div class="actions">
       <button class="primary" type="button" data-action="open" ${off}>OK</button>
       <button type="button" data-action="choose" ${off}>Back</button>
@@ -555,22 +573,47 @@ function drawSyncStatus(): void {
  * The banner at the top of the Wallet tab while the wallet knows of incoming coins: the scan of a height's entries (a
  * topic's message, or the files' tails) found an output of this wallet's, or a call left one unread. Its record, the
  * amount with it, comes with a PIR call: an update reads it once the delay set in Config has passed (at once by
- * default), and Sync now reads it at once.
+ * default), and Sync now reads it at once. The banner counts the blocks left of that delay (`WalletView.readIn`).
  */
 function pendingBanner(s: State): string {
   const v = s.view;
   const coins = v.shielded.pending;
   const dust = v.dust?.pending ?? 0;
   if (coins + dust === 0) return "";
-  const k = v.socket;
   const what = [coins > 0 ? plural(coins, "incoming coin") : "", dust > 0 ? plural(dust, "incoming Dust coin") : ""].filter((t) => t !== "").join(" and ");
-  const delay = k?.delayBlocks ?? ui.config.delay;
-  const when = delay > 0 ? `after ${plural(delay, "block")}, or at once with Sync now` : "now, or with Sync now";
+  // When its amount comes: the blocks left of the delay, counted down as heights arrive.
+  const its = coins + dust === 1 ? "its amount" : "their amounts";
+  const left = v.readIn;
+  const when = left === null ? `Sync now reads ${its}.` : left === 0 ? `the next update reads ${its} privately, or Sync now.` : `an update reads ${its} privately in ${plural(left, "block")}, or Sync now at once.`;
   const running = ui.busy !== "";
   return `<section class="card warn banner" id="pending-banner">
     <div class="banner-text"><strong>${what}</strong>
-      <span class="small">Seen on the chain by this device's scan; ${coins + dust === 1 ? "its amount is" : "their amounts are"} read ${when}.</span></div>
+      <span class="small">Seen on the chain by this device's scan; ${when}</span></div>
     <button class="primary small" type="button" data-action="sync" ${running ? "disabled" : ""}>${running ? "Syncing…" : "Sync now"}</button>
+  </section>`;
+}
+
+/** The first sync while it runs: a bar of its phases ended, the phases under way in words, and where it reads from. */
+function firstSyncProgress(s: State): string {
+  const p = syncProgress(ui.phases, s.view.dust !== null);
+  const percent = Math.round((100 * p.done) / p.total);
+  const step = Math.min(p.done + 1, p.total);
+  return `<section class="card first-sync" id="first-sync">
+    <h2>Syncing</h2>
+    <div class="progress" role="progressbar" aria-label="The first sync" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${percent} percent: ${esc(p.step)}, step ${step} of ${p.total}"><span style="width: ${percent}%"></span></div>
+    <p id="first-sync-step">${esc(p.step)}</p>
+    <p class="small dim">Step ${step} of ${p.total}. The balances show when the sync ends.</p>
+    <p class="small dim one-line">From ${esc(s.view.server)}</p>
+  </section>`;
+}
+
+/** The first sync that failed: its reason, and a button that syncs again. */
+function firstSyncFailed(s: State): string {
+  return `<section class="card first-sync" id="first-sync">
+    <h2>The first sync failed</h2>
+    <p class="bad small break">${esc(ui.syncFailure)}</p>
+    <p class="small dim">Nothing of it was kept. The wallet syncs from ${esc(s.view.server)}.</p>
+    <div class="actions"><button class="primary" type="button" data-action="sync">Try again</button></div>
   </section>`;
 }
 
@@ -592,7 +635,10 @@ function walletTab(): string {
 
   const dust =
     v.dust === null
-      ? ""
+      ? `<section class="hero" id="no-dust">
+        <span class="overline">Dust</span>
+        <p class="small">This wallet has no Dust key: it was opened from a Zswap seed, which holds shielded keys only. Its Dust is not read, and it cannot pay a fee.</p>
+      </section>`
       : `<section class="hero">
         <button class="row-button" type="button" data-action="toggle" data-key="dust" aria-expanded="${ui.open.has("dust")}">
           <span class="row-main"><span class="overline">Dust</span><span class="big"><span id="dust-figure">${dustFigure(s)}</span> <span class="unit">DUST</span></span></span>
@@ -626,6 +672,11 @@ function walletTab(): string {
       </div>`;
     })
     .join("");
+
+  // A wallet with nothing synced yet shows its first sync, or why it failed, in place of balances of nothing.
+  if (v.shielded.height === null && (ui.running === "sync" || (ui.busy === "" && ui.syncFailure !== ""))) {
+    return `${words}${ui.running === "sync" ? firstSyncProgress(s) : firstSyncFailed(s)}${ui.notice ? `<section class="card"><p class="good small">${esc(ui.notice)}</p></section>` : ""}`;
+  }
 
   // A problem or a notice shows on the screen itself; the sync's status is in the header.
   const messages = ui.error || ui.notice ? `<section class="card">${ui.error ? `<p class="bad small">${esc(ui.error)}</p>` : ""}${ui.notice ? `<p class="good small">${esc(ui.notice)}</p>` : ""}</section>` : "";
@@ -1111,7 +1162,7 @@ function configTab(): string {
   }`;
 }
 
-// ── the bar at the foot, and its sheets ─────────────────────────────────────────────────────────────────────────
+// ── the sheets the bar opens ────────────────────────────────────────────────────────────────────────────────────
 
 /** A decimal amount as a token's base units; undefined for text that is no amount of that many decimals. */
 function parseUnits(text: string, decimals: number): bigint | undefined {
@@ -1421,20 +1472,19 @@ async function confirmSend(): Promise<void> {
   }
 }
 
-/** Draws the bar and, when one is open, its sheet. The sheet is drawn once when it opens, so what is typed in it stays. */
+/**
+ * Draws the bar's two entries that open a sheet (Receive and Send, there only while a wallet is open) and, when one is
+ * open, its sheet. The sheet is drawn once when it opens, so what is typed in it stays.
+ */
 function renderBar(redrawSheet = false): void {
-  const bar = document.getElementById("bar")!;
   const sheet = document.getElementById("sheet")!;
   const s = ui.state;
-  bar.hidden = s === undefined;
+  for (const id of ["bar-receive", "bar-send"]) document.getElementById(id)!.hidden = s === undefined;
   if (s === undefined) {
     ui.sheet = "";
     sheet.hidden = true;
     sheet.innerHTML = "";
     return;
-  }
-  if (bar.childElementCount === 0) {
-    bar.innerHTML = `<button type="button" data-action="sheet" data-sheet="receive">Receive</button><button class="primary" type="button" data-action="sheet" data-sheet="send">Send</button>`;
   }
   if (ui.sheet === "") return;
   if (redrawSheet || sheet.hidden) {
@@ -1481,7 +1531,7 @@ function render(force = false): void {
   const app = document.getElementById("app")!;
   renderBar();
   drawSyncStatus();
-  for (const tab of ["wallet", "details", "config"] as const) document.getElementById(`tab-${tab}`)!.classList.toggle("active", ui.tab === tab);
+  markTab(ui.tab);
   // Each tab has its context of the design system: the Wallet on blue, the Details on white, the Config on black.
   const frame = document.getElementById("frame")!;
   frame.classList.toggle("theme-blue", ui.tab === "wallet");
@@ -1502,6 +1552,16 @@ function render(force = false): void {
     if (openDetails[i] === true) d.open = true;
   });
   app.scrollTop = scroll;
+}
+
+/** Marks `tab` as the screen shown, in the bar. Receive and Send open a sheet over it and are never marked. */
+function markTab(tab: Tab): void {
+  for (const t of TABS) {
+    const entry = document.getElementById(`tab-${t}`)!;
+    entry.classList.toggle("active", t === tab);
+    if (t === tab) entry.setAttribute("aria-current", "page");
+    else entry.removeAttribute("aria-current");
+  }
 }
 
 /** The tab changes started so far: each takes the next number, and none is used twice. */
@@ -1542,7 +1602,7 @@ function switchTab(tab: Tab, animate = true): void {
   // The colours start crossing over at once: the tab's context is the frame's class, set here ahead of the screen.
   frame.classList.toggle("theme-blue", tab === "wallet");
   frame.classList.toggle("theme-light", tab === "details");
-  for (const t of TABS) document.getElementById(`tab-${t}`)!.classList.toggle("active", t === tab);
+  markTab(tab);
   app.classList.remove("entering");
   app.classList.add("leaving");
   setTimeout(() => {
@@ -1638,10 +1698,23 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       await openWallet(secret);
       return;
     }
+    case "words-eye": {
+      // In place, with no redraw: what is typed and the caret stay.
+      ui.wordsHidden = !ui.wordsHidden;
+      const field = document.getElementById("secret");
+      field?.classList.toggle("shown", !ui.wordsHidden);
+      target.setAttribute("aria-label", ui.wordsHidden ? "Show the words" : "Hide the words");
+      target.setAttribute("aria-pressed", String(!ui.wordsHidden));
+      target.innerHTML = ui.wordsHidden ? EYE : EYE_CROSSED;
+      field?.focus();
+      return;
+    }
     case "restore":
     case "choose":
       // The choice and the mnemonic's field are two screens of the same card; a problem shown on one is not carried over.
       ui.restoring = action === "restore";
+      // The words show as dots each time the field's screen opens.
+      ui.wordsHidden = true;
       ui.error = "";
       render(true);
       if (ui.restoring) document.getElementById("secret")?.focus();
@@ -1700,6 +1773,7 @@ async function act(action: string, target: HTMLElement): Promise<void> {
     case "remove":
       await call({ method: "close" });
       ui.state = undefined;
+      ui.syncFailure = "";
       ui.newWords = "";
       ui.restoring = false;
       ui.open.clear();
@@ -1707,6 +1781,7 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       render(true);
       return;
     case "forget":
+      ui.syncFailure = "";
       if (await run("Forgetting…", { method: "forget" })) ui.notice = "Synced data dropped: the next sync reads everything again.";
       render(true);
       return;

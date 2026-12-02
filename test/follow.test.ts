@@ -166,17 +166,23 @@ describe("one update path: what the scan finds is read after the delay, whatever
     const { module, wallet, follow, kinds } = await setup(7, 7, 3);
     try {
       const socket = follow();
+      expect(wallet.view().readIn).toBeNull();
       for (const h of [8, 9, 10]) {
         module.height = h;
         socket.deliver(frame(h));
         await sleep(120);
         expect(module.requests, `after height ${h}`).toEqual([]);
+        // The blocks left before the private read, counted down as the heights arrive: 3, 2, 1.
+        expect(wallet.view().readIn, `after height ${h}`).toBe(11 - h);
       }
       module.height = 11;
       socket.deliver(frame(11));
       await readDone(module, wallet);
       expect(isRead(kinds(0))).toBe(true);
       expect(wallet.shielded.state.foundAt).toBeUndefined();
+      // Read once: the candidate a zero answer did not settle waits for no delay.
+      expect(wallet.view().shielded.pending).toBe(1);
+      expect(wallet.view().readIn).toBeNull();
     } finally {
       wallet.close();
     }

@@ -1,6 +1,6 @@
 # umbra-web-client: a web wallet over UmbraDB's private sync
 
-![The wallet's first screen: the Dust balance, the last sync and the shielded tokens, with Receive and Send at the foot](docs/wallet.png)
+![The Wallet screen: the bar of Wallet, Receive, Send, Details and Config, the Dust balance and the shielded tokens](docs/wallet.png)
 
 A proof of concept. A browser page takes a Midnight wallet's mnemonic, derives the keys in the page, and finds the
 wallet's shielded tokens and its Dust through UmbraDB's private sync: it downloads the same public files as every
@@ -45,15 +45,20 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   set leaves its default at the forwarded path.
 - **Wallet** tab. At first it offers two choices. **Create new wallet** makes 24 random words, shown once to write
   down. **Restore wallet** shows a field for the mnemonic (12 to 24 words; a 32-byte Zswap seed in hex is taken too)
-  and an **OK** button. The words go to the wallet's Web Worker in memory and are never stored or sent; the field is
-  emptied at once. Then: the Dust total and one row a shielded token with its unspent balance (a click opens its coins, one
+  and an **OK** button. The words show as dots; an eye at the field's corner shows them and hides them again, and
+  what was typed stays. The words go to the wallet's Web Worker in memory and are never stored or sent; the field is
+  emptied at once. A wallet with nothing synced yet shows its first sync in place of balances of nothing: a bar of the
+  phases ended (21 with Dust, 10 without), the phases under way in words, and the server it reads from; when that
+  sync fails, its reason and **Try again**. Then: the Dust total (for a wallet opened from a Zswap seed, a line that
+  it has no Dust key and cannot pay a fee) and one row a shielded token with its unspent balance (a click opens its coins, one
   line each with the amount and spent or not; a click on a coin shows its position, where it was spent, its path and
   its commitment). The wallet's addresses are in **Receive**. The sync's status is in the header's top right on every tab: a dot
   and the height the files are at; with the pointer or the focus on it, the last sync, the following of new heights
   (in step with the topic, putting the files in step, or not connected) and **Sync now**. While the scan has found
   coins no PIR call has read yet (a new height's entries, or the files' missing bytes, held an output of its own), a
   banner at the top shows them as incoming, with its own **Sync now**: an update reads them after the delay set in
-  Config (at once by default), and **Sync now** at once.
+  Config (at once by default), and **Sync now** at once. The banner counts the blocks left of that delay as the
+  heights arrive.
 - **Details** tab. The last sync phase by phase (requests, PIR calls, bytes up and down, time), every request the
   server received, the **WebSocket** to the topics (its state, the last 4 frames with each entry's size and what
   became of it, a button that opens all 50 the log keeps, the last frame as received), the sizes (each table's records and shape, one request and one answer, what the browser holds), a
@@ -69,7 +74,8 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   and the genesis expected, the wallet's start date, the scan, the padding of the calls, whether synced data is kept
   in the browser, and the following of new heights. It is kept in the browser's local storage. **Save and sync** applies it to the open wallet with the keys it holds: the words are not
   typed again. **Remove key** and **Forget synced data** are here.
-- **A bar at the foot, Receive and Send**, while a wallet is open. **Receive** shows the wallet's addresses, one for
+- **Receive and Send, in the bar of screens** between Wallet and Details, while a wallet is open. Each opens its
+  sheet over the screen shown, which does not change; neither is ever marked as the screen shown. **Receive** shows the wallet's addresses, one for
   each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
   button. **Send** asks for the token, a shielded address and an amount; opening it starts a sync. **Review** shows the transfer at once:
   the amount, the fee in Dust, the coins spent and the change. Its checks then run in the background (the root

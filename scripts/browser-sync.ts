@@ -163,7 +163,7 @@ try {
         });
       await page.setViewport({ width: 1280, height: 960, deviceScaleFactor: 2 });
       await page.evaluate(() => (window as unknown as Show).__wallet.show("wallet", false));
-      await page.click('#bar [data-sheet="send"]');
+      await page.click('nav [data-sheet="send"]');
       if (values["send-token"] !== undefined) await page.select("#send-token", values["send-token"]);
       await page.type("#send-address", values["send-to"], { delay: 0 });
       await page.type("#send-amount", values["send-amount"]);
