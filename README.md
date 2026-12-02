@@ -7,8 +7,10 @@ wallet's shielded tokens and its Dust through UmbraDB's private sync: it downloa
 other wallet, scans them on the device, and reads its own records by private information retrieval (IPIR+SP), so the
 server sees which tables are read and when, never which records.
 
-It speaks the protocol of UmbraDB's client documents (`docs/private-sync/` at commit `ea2d629b`, branch
-`00065-ps-32-client-documents`). The features follow the iOS app
+It speaks the protocol of UmbraDB's client documents (`docs/private-sync/` at commit `ee3a27cb`, a test build that
+joins two changes not yet on UmbraDB's `main`: binary routes that answer conditional requests as HTTP defines, and a
+file `etag` that hashes the file's bytes with its chain, ledger era, module and name). A server of an earlier build
+gives other `etag`s: this wallet refuses its files. The features follow the iOS app
 [`ios-shielded-umbra-sync`](https://github.com/midnight-experiments/ios-shielded-umbra-sync), which speaks an older
 protocol; the code base is this repository's WebAssembly shell, which stays as `round-trip.html`.
 
@@ -47,14 +49,16 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   line each with the amount and spent or not; a click on a coin shows its position, where it was spent, its path and
   its commitment). The wallet's addresses are in **Receive**. The sync's status is in the header's top right on every tab: a dot
   and the height the files are at; with the pointer or the focus on it, the last sync, the following of new heights
-  and **Sync now**. While the wallet knows of coins it has not fetched (a height's frame showed an output of its own,
-  whose amount comes only with the next sync's PIR call), a banner at the top counts them, says in how many blocks
-  that call is due, and has its own **Sync now**. With a sync at every height (the default) there is no banner: the
-  next block's sync fetches them.
+  (in step with the topic, putting the files in step, or not connected) and **Sync now**. While the scan has found
+  coins a sync has not confirmed (a new height's entries or the files' tails held an output of its own, whose amount
+  comes only with a sync's PIR call), a banner at the top shows them as incoming, with its own **Sync now**. A sync
+  runs only when asked: opening the wallet, **Sync now**, opening **Send**.
 - **Details** tab. The last sync phase by phase (requests, PIR calls, bytes up and down, time), every request the
   server received, the **WebSocket** to the topics (its state, the last 4 frames with each entry's size and what
   became of it, a button that opens all 50 the log keeps, the last frame as received), the sizes (each table's records and shape, one request and one answer, what the browser holds), a
-  measurement of the scan, the ledger parameters, and the earlier syncs. **Stop WebSocket** closes the socket: no new
+  measurement of the scan, the ledger parameters, and the earlier syncs, tail reads and steps. The WebSocket card also
+  says whether the files are in step with the topic and counts the tail reads and the manifests read to put them in
+  step. **Stop WebSocket** closes the socket: no new
   height reaches the wallet. **Resync** then syncs what is missing by byte ranges from the counts held and opens the
   socket again.
 - **Config** tab. First the three URLs, each with a **Test** button: the UmbraDB server, the proof server and the
@@ -67,7 +71,7 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   typed again. **Remove key** and **Forget synced data** are here.
 - **A bar at the foot, Receive and Send**, while a wallet is open. **Receive** shows the wallet's addresses, one for
   each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
-  button. **Send** asks for the token, a shielded address and an amount. **Review** shows the transfer at once:
+  button. **Send** asks for the token, a shielded address and an amount; opening it starts a sync. **Review** shows the transfer at once:
   the amount, the fee in Dust, the coins spent and the change. Its checks then run in the background (the root
   against the node, the proofs, the node's verdict), and the button reads **Checking tokens…** and cannot be pressed
   until they pass. It then reads **Send now**, which submits the transfer and follows it to finality ("Sending",
@@ -88,17 +92,22 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
 
 ## What a sync does
 
-One sync reads both modules, each at its own height, the way the documents recommend for each read.
+A sync reads both modules at the same time, each at its own height, the way the documents recommend for each read.
+It runs only when the wallet's user asks: opening the wallet, **Sync now**, opening **Send** (Config's sync every N
+heights is off by default). The scan finding a coin never starts one: the coin shows as incoming until a sync
+confirms it, so the server cannot tell from the time of a call whether a block held something of the wallet's.
 
 | Step | Shielded (`mod-shielded`) | Dust (`mod-dust`) |
 |---|---|---|
-| Manifest | The latest; its genesis checked against Preprod's | The latest; genesis and ledger era checked |
-| Public files, by range with `If-Match` | `commitments`, `nullifiers`, the group roots `paths`, from the counts held (or the date map's pointer after a step back of 0 to 30 days) | The first-coins map, its change log (a returning wallet), `spends` from the chunk held with its index, the group roots of both trees |
-| On the device | The scan of the new commitment entries (WebGPU, or the CPU's threads): every match is a candidate | The map against the Dust public key: every match is a candidate; the walk of each chain through the spend entries, every matching entry a branch |
+| Manifest, first sync only | Read first: its genesis is part of every file's `etag` | The same, with its ledger era |
+| Public files by their tails, at the same time | `commitments`, `nullifiers`, the group roots `paths`: `Range: bytes=<bytes held>-`, no `If-Match`, again from the byte after the last received until an answer reaches the file's end (or from the date map's pointer after a step back of 0 to 30 days) | The first-coins map, its change log (a returning wallet), the group roots of the commitment tree; `spends` from the chunk holding its next entry, after that chunk's entry of `spends-chunks`, its further ranges under the first answer's `ETag` |
+| Checks of the files | Each copy held from byte 0, after the answer that reached the file's end: its `etag` computed again (the SHA-256 of the bytes, hashed with the genesis, the era, the module and the name) equals the answer's `ETag`. A difference keeps nothing of that read: the manifest says whether the chain or the era changed, otherwise the file is read again from its start | The same, `spends` included |
+| On the device | The scan of the new commitment entries (WebGPU, or the CPU's threads): every match is a candidate | The map against the Dust public key: every match is a candidate |
+| Manifest | The latest (the first sync's while under 45 s old); the files brought to its counts by closed ranges. A manifest behind the files limits the sync to its counts and drops nothing | The same, genesis and era checked; the generation tree's group roots read under its `etag` (`If-Match`): they change in place |
 | Masks | Every block served of `commitments` and `paths`; a returning wallet only the blocks that changed | The same for `paths`, `first-coins`, `generation-paths` |
 | PIR calls, padded | `commitments`: the candidates' records, each settled by decrypting the coin and recomputing its commitment. `paths`: the groups of the coins it holds no full record of | `first-coins`: the candidates' records. `paths`: the group of every coin the walk reached. `generation-paths`: the groups of the chains' Night records |
-| Checks | The files against the manifest's `etag`; each coin's path to the manifest's root | The files' `etag`s; each chain's last coin's slot and path; each Night record's leaf and path |
-| With no request | Spends, from the nullifier file's 7 bytes | Where a chain goes, from the spend file's 4 bytes |
+| Checks | Each coin's path to the manifest's root | Each chain's last coin's slot and path; each Night record's leaf and path |
+| With no request | Spends, from the nullifier file's 7 bytes | Where a chain goes, from the spend file's 4 bytes (the walk) |
 
 - **Five PIR calls a sync**: one to each name above, also when the wallet has nothing to read, so their number and
   time say nothing of what it found. A candidate that does not settle is read again only inside the next syncs'
@@ -122,57 +131,62 @@ One sync reads both modules, each at its own height, the way the documents recom
 - **A shielded coin's group, once read full, is kept**: at every later sync its path is assembled against the new
   root from the record, the group roots and the manifest, with no call.
 - **Kept between sessions** (IndexedDB, under a digest of the wallet's public keys): the files, the masks, the coins
-  and chains, the group records, the manifests. Never the mnemonic, a seed or a secret key. A second sync, in the same
-  session or after a reload, reads only what is new.
+  and chains, the group records, the manifests. The spend file is kept as its bytes, as read from the server, and its
+  chunks are decoded into memory at each start (Mainnet's 1,264,762 spends, 10.9 MB: 0.33 s in Node on an Apple M4
+  Max; their `etag` 5 ms). Never the mnemonic, a seed or a secret key. A second sync, in the same session or after a
+  reload, reads only what is new.
 - **New heights**: **Follow new heights**, on by default, subscribes to `mod-shielded.generations` and
-  `mod-dust.generations`. Each frame's bytes are appended to the files held and compared with the wallet's keys on
-  the device (a spend shows at once); the PIR calls stay on a schedule fixed in advance, a sync every N heights (by default 0: at every height).
-  After a gap or a reconnect the next sync catches up through the routes.
+  `mod-dust.generations`. A message whose height follows the height the files are at is appended to the files held
+  and scanned on the device (a spend shows at once, a coin of the wallet's as incoming), and the wallet sends nothing.
+  After a gap or a reconnect, one manifest per module brings the files to exactly its counts, with no mask or call;
+  the next message then applies. While the socket is down, the files' tails are read and scanned about every 10
+  seconds. The Dust spends a message brings are kept in memory only: the spend file's bytes change only by a read.
 
 ## What it cost
 
-Wallet A on Preprod (16 shielded coins of 5 tokens, 6 of them spent; 2 Dust chains, one with 30 spends), against a
-local server at heights near 3,607,700: 75,592 shielded outputs, 60,000 nullifiers, 3,820 first coins, 169,879 Dust
-spends, 173,700 Dust leaves. Headless Chrome on an Apple M4 Max, the server on the same machine, 2026-11-27.
-
-The first four rows and the phase table are with `full` calls.
+Wallet A on Preprod (28 shielded coins of 5 tokens, 19 of them spent; 2 Dust chains), against a local server of
+UmbraDB `ee3a27cb` at heights near 3,665,970: 76,110 shielded outputs, 60,197 nullifiers, 4,616 first coins, 207,385
+Dust spends. Apple M4 Max, the server on the same machine, padding `pow2` (the default), 2026-12-01.
 
 | Sync | Time | Requests | PIR calls | Up | Down |
 |---|---|---|---|---|---|
-| First, scan on WebGPU | 2.45 s | 24 | 5 | 8.04 MB | 6.38 MB |
-| First, scan on 8 CPU threads | 9.40 s | 24 | 5 | 8.04 MB | 6.38 MB |
-| Second, 15 s later | 2.09 s | 11 | 5 | 8.04 MB | 1.49 MB |
-| After a reload of the page | 2.09 s | 8 | 5 | 8.04 MB | 1.46 MB |
-| First, padded to a power of two (Node) | 6.55 s | 24 | 5 | 1.45 MB | 5.24 MB |
-| Second, padded to a power of two (Node) | 0.45 s | 8 | 5 | 0.34 MB | 0.06 MB |
-| Where 6 coins were spent, on demand | 0.27 s | 3 | 1 | 1.29 MB | 0.20 MB |
+| First, headless Chrome, scan on WebGPU | 1.23 s | 24 | 5 | 2.49 MB | 5.70 MB |
+| Second, 15 s later | 0.47 s | 17 | 5 | 0.34 MB | 0.10 MB |
+| After a reload of the page | 0.47 s | 16 | 5 | 0.34 MB | 0.09 MB |
+| First, Node, scan on 8 CPU threads | 6.8 to 7.5 s | 24 | 5 | 2.49 MB | 5.70 MB |
 
-The first sync, phase by phase:
+The first sync in headless Chrome, phase by phase, in the order the phases began (the two modules run at the same
+time):
 
 | Phase | Requests | PIR calls | Up | Down | Time | What it did |
 |---|---|---|---|---|---|---|
-| shielded · manifest | 1 | 0 | 0 | 1.1 kB | 10 ms | height 3,607,713 |
-| shielded · files | 3 | 0 | 0 | 3.15 MB | 15 ms | 75,592 commitments, 60,000 nullifiers, 295 group roots; three `etag`s checked |
-| shielded · scan | 0 | 0 | 0 | 0 | 206 ms | 75,592 entries on WebGPU: 16 candidates |
-| shielded · masks | 3 | 0 | 0 | 44.5 kB | 7 ms | 3 blocks |
-| shielded · read coins | 1 | 1 | 1.29 MB | 182.4 kB | 308 ms | 1 full call, 6 of its 32 rows the wallet's: 16 coins settled |
-| shielded · spends | 0 | 0 | 0 | 0 | 4 ms | 6 coins spent, from the file alone |
-| shielded · paths | 1 | 1 | 1.29 MB | 362.6 kB | 521 ms | 1 full call reading 5 groups; 10 paths lead to the root |
-| dust · manifest | 1 | 0 | 0 | 1.7 kB | 6 ms | height 3,607,714, era from 3,348,434 |
-| dust · files | 5 | 0 | 0 | 1.65 MB | 74 ms | 3,820 first coins, 169,879 spends, 678 and 14 group roots; three `etag`s checked |
+| shielded · manifest | 1 | 0 | 0 | 1.1 kB | 11 ms | height 3,665,971: its genesis is in every file's `etag` |
+| dust · manifest | 1 | 0 | 0 | 1.7 kB | 13 ms | the same, era from 3,348,434 |
+| shielded · files | 3 | 0 | 0 | 3.17 MB | 13 ms | the three files by their tails; three `etag`s checked |
+| dust · files | 4 | 0 | 0 | 2.02 MB | 81 ms | first coins, `spends-chunks`, `spends`, group roots; three `etag`s checked |
+| shielded · scan | 0 | 0 | 0 | 0 | 676 ms | 76,110 entries on WebGPU: 28 candidates |
 | dust · scan | 0 | 0 | 0 | 0 | 0 ms | 2 candidates |
-| dust · masks | 5 | 0 | 0 | 74.2 kB | 12 ms | 5 blocks |
-| dust · read first coins | 1 | 1 | 1.29 MB | 182.4 kB | 278 ms | 1 full call, 1 row the wallet's |
-| dust · walk | 0 | 0 | 0 | 0 | 36 ms | 2 chains: 32 coins reached, no request |
-| dust · check chains | 1 | 1 | 2.89 MB | 362.6 kB | 611 ms | 1 full call reading 6 groups for 32 coins: 2 chains |
-| dust · generation paths | 1 | 1 | 1.29 MB | 362.6 kB | 331 ms | 1 full call reading 1 group: 2 paths lead to the root |
-| parameters | 1 | 0 | 0 | 1.9 kB | 6 ms | the ledger parameters |
-| **Total** | 24 | 5 | 8.04 MB | 6.38 MB | 2.45 s | |
+| dust · to the manifest | 1 | 0 | 0 | 0.6 kB | 7 ms | the files hold its counts; the generation tree's roots, `etag` checked |
+| dust · masks | 5 | 0 | 0 | 74.2 kB | 5 ms | 5 blocks |
+| dust · read first coins | 1 | 1 | 40.2 kB | 5.7 kB | 74 ms | 1 request, the wallet's row |
+| dust · walk | 0 | 0 | 0 | 0 | 55 ms | 2 chains through 207,385 spend entries: 45 coins reached, no request |
+| dust · check chains | 1 | 1 | 1.45 MB | 181.3 kB | 386 ms | 16 requests reading 13 groups: 2 chains |
+| dust · generation paths | 1 | 1 | 40.2 kB | 11.3 kB | 120 ms | 1 group: 2 paths lead to the root |
+| shielded · to the manifest | 0 | 0 | 0 | 0 | 0 ms | the files hold its counts |
+| shielded · masks | 3 | 0 | 0 | 44.5 kB | 46 ms | 3 blocks |
+| shielded · read coins | 1 | 1 | 643.6 kB | 91.2 kB | 192 ms | 16 requests, 10 rows the wallet's: 28 coins settled |
+| shielded · spends | 0 | 0 | 0 | 0 | 6 ms | 19 coins spent, from the file alone |
+| shielded · paths | 1 | 1 | 321.8 kB | 90.7 kB | 268 ms | 8 requests reading 5 groups; 9 paths lead to the root |
+| parameters | 1 | 0 | 0 | 1.9 kB | 5 ms | the ledger parameters |
+| **Total** | 24 | 5 | 2.49 MB | 5.70 MB | 1.23 s | the Dust sync ended at 0.90 s, inside the shielded scan |
 
-- **The calls are the cost of a sync that finds nothing new**: 8.04 MB up and about 1.4 MB down, 2 s, of which the
-  server's answers take 20 to 70 ms each and building 32 requests about 250 ms (8 ms a request at 2,048 rows, more at
-  the Dust `paths` table's 10,240).
-- **A wallet with no coin sends the same**: a fresh mnemonic gave 24 requests, 5 calls, 8.04 MB up and 6.38 MB down.
+- **A first sync sends what it sent before the files were read by their tails**: the same 24 requests and the same
+  5 calls, each with the same count of requests (both test wallets, headless, against the readings of the build
+  before). Its balances, coins and chains are the same.
+- **A later sync reads every file's tail** before its manifest: 16 or 17 requests where it sent 8, each tail a
+  `416` when the file did not grow, and the `spends` chunk still filling (about 24 kB). The calls are the same.
+- **Between syncs, a wallet in step with the topic sends nothing.** Over 100 blocks followed, the server received no
+  request from it; while its socket was cut, only the files' tails, about every 10 seconds.
 - **The scan** is the one step that grows with the chain:
 
   | Scanner | Entries | Time | Per entry |
@@ -190,7 +204,7 @@ The first sync, phase by phase:
 ## Test it
 
 ```sh
-npm test                 # the documents' vectors against this client's code, the padding rules, a transfer's pieces (13 tests)
+npm test                 # the vectors, the padding, a transfer's pieces, the reads against a stand-in module (37 tests)
 npm run typecheck
 ```
 
@@ -200,8 +214,8 @@ Against a server, with the mnemonic in an environment file (never printed, writt
 # Node: first sync, a second one, where coins were spent, and the wallet's reading as JSON
 node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --server http://127.0.0.1:10540 \
      --syncs 2 --wait 20 --history --out results/wallet.json
-# the topics for 75 s, a sync every 5 heights
-node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --follow 75 --every 5
+# then the topics for 75 s: nothing sent in step, tail reads while the socket is down; then a sync, as a Sync now
+node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --follow 75
 # the comparison with a reference reading of the same wallet by the ordinary wallet sync
 node --import tsx scripts/compare-reference.ts --wallet results/wallet.json --reference <classic-sync.json>
 # the page in headless Chrome (the dev server running): first sync, second sync, a reload, the scan measured
@@ -274,8 +288,9 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
   the review is on screen. The root check, the proofs, the well-formedness check and the node's verdict follow in
   the worker; each updates its line of the review, and a failed one leaves the review with its reason and no way to
   send. Cancel drops the transfer while they run.
-- **The sync before a transfer.** A wallet whose last sync is older than three minutes syncs first, as it does when it
-  opens: the fee is priced with that sync's parameters and dated at its Dust height.
+- **The sync before a transfer.** Opening **Send** starts a sync, as opening the wallet does; a wallet whose last sync
+  is older than three minutes when **Review** is pressed syncs first. The fee is priced with that sync's parameters and
+  dated at its Dust height.
 - **Until when a prepared transfer is good.** The chain takes a Dust spend while its declared time is within
   `dustGracePeriodSeconds` (3 hours on Preprod) of the block that holds it. The review shows that time.
 - **After Send now.** The coins and the Dust coin are set aside from the moment the node takes the transaction, and
@@ -312,9 +327,10 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `index.html`, `src/ui/` | The page: Wallet, Details and Config tabs |
 | `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker: keys, both modules' sync, costs, the topics, the transfers |
 | `src/send/` | A transfer: the path as collapsed updates, the shielded inputs and outputs, the Dust fee, the proof server, the node |
-| `src/sync/` | `shielded.ts`, `dust.ts`, the coin's decryption, the loops around a moving server |
+| `src/sync/` | `shielded.ts`, `dust.ts`, the coin's decryption, `files.ts` (the files read by their tails and checked against their `ETag`), the loops around a moving server |
 | `src/pir/` | The masks file and its setup identifier; a call to a name and the decoding of its rows |
-| `src/net/` | The requests to a module, their refusals, and the meter of bytes, calls and time |
+| `src/net/` | The requests to a module (a file read by its tail, `Content-Range` on every answer), their refusals, and the meter of bytes, calls and time, a lane for each module |
+| `src/lib/` | The vendored library's entry, the file `etag` (`etag.ts`, WebCrypto), byte helpers |
 | `src/scan/` | The scan: a pool of workers over the CPU kernel, and the check a GPU passes before the WebGPU scan is used |
 | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads) |
 | `vendor/umbradb/` | UmbraDB's client-side library (the table layer, the Merkle library, the IPIR+SP client's TypeScript layer) and the vectors, copied unchanged from `ee3a27cb` by `scripts/vendor-umbradb.sh` (Apache-2.0). The IPIR+SP layer names UmbraDB's own build of its WebAssembly; the wallet gives every load the digest of the one it ships (`IPIR_CLIENT_WASM` in `src/lib/umbradb.ts`) |
@@ -322,13 +338,13 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `vendor/universal-client/` | What [`universal-gpu-reinspire-client`](https://github.com/midnight-experiments/universal-gpu-reinspire-client) builds for the Web, copied unchanged by `scripts/import-universal-client.sh`: the IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, and the WebGPU scan; `COMMIT` names the commit |
 | `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |
 | `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `send.ts`, `addresses.ts`, `vendor-umbradb.sh`, `import-universal-client.sh`; `test.sh` is the base's round trip |
-| `test/` | The documents' vectors against this client: the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths |
+| `test/` | The documents' vectors against this client (the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths, the file `etag`); against a stand-in module (`stand-in.ts`): the tail read, the files of a sync and their checks, the spend file kept as bytes, the topic in and out of step |
 | `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the IPIR+SP client against the Rust repository's test server, on the same WebAssembly the wallet loads |
 
 ## Limits
 
 - One wallet key (account 0, index 0), one server. A wallet that changes servers syncs from nothing.
-- The sync of the two modules is one after the other, and a sync is not cancelled once started.
+- A sync is not cancelled once started.
 - The page was run in Chrome on macOS only. Without WebGPU the first sync's scan runs on the CPU's threads.
 - No unshielded Night, no transaction history beyond where a coin was spent and the transfers this browser sent.
 - A transfer needs a proof server of the user's own and a node; the page has no prover of its own.

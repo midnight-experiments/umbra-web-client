@@ -3,12 +3,17 @@
  *
  *   node --env-file=<file with the mnemonic> --import tsx scripts/headless-sync.ts [--server URL] [--env NAME]
  *        [--syncs N] [--history] [--out FILE] [--genesis HEX|any] [--start-date YYYY-MM-DD] [--calls N]
- *        [--padding full|pad8|pad4|pow2|none] (pow2 by default; --short is none)
+ *        [--padding full|pad8|pad4|pow2|none] (pow2 by default; --short is none) [--follow SECONDS [--every N]]
  *
  * The mnemonic is read from the environment variable `--env` names (PSS_MNEMONIC_A by default) and handed to the
  * wallet in memory: it is never printed or written. The wallet's storage is in memory, so each run starts from
  * nothing; `--syncs 2` shows a first sync and an incremental one. `--out` writes the wallet's view and each sync's
  * costs as JSON (coins, balances, chains: nothing secret).
+ *
+ * `--follow SECONDS` then follows the topics for that long, as the page does: in step the wallet sends nothing; out of
+ * step it puts its files in step with one manifest; while the socket is down it reads the files' tails about every
+ * 10 seconds. No sync runs on its own unless `--every N` (above 0) asks for one every N heights. A sync after it, as
+ * a user's Sync now, confirms what the scan showed as incoming.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -35,7 +40,7 @@ const { values } = parseArgs({
     calls: { type: "string", default: "4" },
     "no-dust": { type: "boolean", default: false },
     follow: { type: "string", default: "0" },
-    every: { type: "string", default: "5" },
+    every: { type: "string", default: "0" },
   },
 });
 
@@ -89,18 +94,24 @@ if (values.history && !failed) {
   failed ||= report.error !== undefined;
 }
 
-// Following the topics for a while: each frame's bytes are appended to the files held; a sync runs on the schedule
-// alone. The sync after it checks the files held against the manifest's etags, the bytes the topic brought included.
+// Following the topics for a while: a message of the next height is appended to the files held and scanned, and
+// nothing is sent; tail reads while the socket is down, one manifest to put the files in step. The sync after it, as a
+// user's, checks the files held against the ETags, the bytes the topic brought included, and confirms the incoming.
 if (Number(values.follow) > 0 && !failed) {
   const before = wallet.reports.length;
   wallet.follow(Number(values.every), () => undefined);
   await new Promise((resolve) => setTimeout(resolve, Number(values.follow) * 1000));
   const status = wallet.view().following;
+  const socket = wallet.view().socket;
+  const incoming = { shielded: wallet.view().shielded.pending, dust: wallet.view().dust?.pending ?? 0 };
   wallet.stopFollowing();
-  process.stdout.write(`\nfollowed for ${values.follow} s: ${JSON.stringify(status)}; ${wallet.reports.length - before} scheduled syncs\n`);
+  process.stdout.write(
+    `\nfollowed for ${values.follow} s: ${JSON.stringify(status)}; ${socket?.tailReads ?? 0} tail reads, ${socket?.steps ?? 0} steps; ` +
+      `${wallet.reports.length - before} reports; incoming: ${JSON.stringify(incoming)}\n`,
+  );
   for (const report of wallet.reports.slice(before)) {
     reports.push(report);
-    process.stdout.write(`  ${report.kind} sync at ${report.startedAt}: ${report.totals.ms.toFixed(0)} ms, ${report.totals.requests} requests, ${report.totals.calls} calls, ${kb(report.totals.bytesDown)} down${report.error === undefined ? "" : `  FAILED: ${report.error}`}\n`);
+    process.stdout.write(`  ${report.kind} at ${report.startedAt}: ${report.totals.ms.toFixed(0)} ms, ${report.totals.requests} requests, ${report.totals.calls} calls, ${kb(report.totals.bytesDown)} down${report.error === undefined ? "" : `  FAILED: ${report.error}`}\n`);
     failed ||= report.error !== undefined;
   }
   const last = await wallet.sync();
