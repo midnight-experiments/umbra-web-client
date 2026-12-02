@@ -50,15 +50,14 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   its commitment). The wallet's addresses are in **Receive**. The sync's status is in the header's top right on every tab: a dot
   and the height the files are at; with the pointer or the focus on it, the last sync, the following of new heights
   (in step with the topic, putting the files in step, or not connected) and **Sync now**. While the scan has found
-  coins a sync has not confirmed (a new height's entries or the files' tails held an output of its own, whose amount
-  comes only with a sync's PIR call), a banner at the top shows them as incoming, with its own **Sync now**. A sync
-  runs only when asked: opening the wallet, **Sync now**, opening **Send**.
+  coins no PIR call has read yet (a new height's entries, or the files' missing bytes, held an output of its own), a
+  banner at the top shows them as incoming, with its own **Sync now**: an update reads them after the delay set in
+  Config (at once by default), and **Sync now** at once.
 - **Details** tab. The last sync phase by phase (requests, PIR calls, bytes up and down, time), every request the
   server received, the **WebSocket** to the topics (its state, the last 4 frames with each entry's size and what
   became of it, a button that opens all 50 the log keeps, the last frame as received), the sizes (each table's records and shape, one request and one answer, what the browser holds), a
-  measurement of the scan, the ledger parameters, and the earlier syncs, tail reads and steps. The WebSocket card also
-  says whether the files are in step with the topic and counts the tail reads and the manifests read to put them in
-  step. **Stop WebSocket** closes the socket: no new
+  measurement of the scan, the ledger parameters, and the earlier syncs and updates. The WebSocket card also says
+  whether the files are in step with the topic, counts the updates and gives the delay. **Stop WebSocket** closes the socket: no new
   height reaches the wallet. **Resync** then syncs what is missing by byte ranges from the counts held and opens the
   socket again.
 - **Config** tab. First the three URLs, each with a **Test** button: the UmbraDB server, the proof server and the
@@ -90,27 +89,47 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
   on top of it. Outfit is served from the page's own origin (`@fontsource/outfit`) rather than from Google Fonts, so
   the page asks no third party for anything.
 
-## What a sync does
+## What a sync and an update do
 
-A sync reads both modules at the same time, each at its own height, the way the documents recommend for each read.
-It runs only when the wallet's user asks: opening the wallet, **Sync now**, opening **Send** (Config's sync every N
-heights is off by default). The scan finding a coin never starts one: the coin shows as incoming until a sync
-confirms it, so the server cannot tell from the time of a call whether a block held something of the wallet's.
+The wallet has one path to bring itself up to date, for both modules at the same time. An **update** runs it on its
+own; a **sync** runs it with its PIR calls forced, on the user's request (opening the wallet, **Sync now**, opening
+**Send**, Save and sync, Resync). No sync runs on a schedule.
+
+1. **A target height T**, the same for both modules: the topic message's height while in step; otherwise the server's
+   height now (the `X-Umbra-Height` of a first answer, a `416` with no body), never below a height the wallet saw.
+2. **Every file's missing bytes as of T**, at the same time: `GET /<module>/<T>/file/<name>` with `Range:
+   bytes=<bytes held>-`, `Content-Range` read on every answer. So every file ends at T, which is stored beside them: no
+   file is ever a block ahead of another. A height the server has not reached (`409 height-ahead`, a second server
+   behind the first) is asked again until served, every second at first, then up to every 10 seconds; the page says
+   what it waits for. A height gone from the window (`410`), or a file whose bytes of T are no longer kept (`spends`,
+   `generation-paths`), sends both modules to a newer T.
+3. **The scan** of the new bytes, on the device; for Dust also the change log and each chain's last coin against the
+   new spend entries. What it finds shows as incoming.
+4. **The manifest of T, the masks that changed and the PIR calls at T**, only at a sync, or when something found is to
+   be read privately and the wallet's delay has passed: Config's "Blocks to wait before reading what the scan found",
+   0 by default (at once), counted from the height it was found at. Each module decides for itself: shielded, a
+   candidate no call has read; Dust, such a candidate, a chain whose last coin a new spend entry names, or a change to
+   one of its own Night records. Each file held from byte 0 is checked against the manifest's `etag` before the calls.
+   An update with nothing to read sends no manifest, no masks and no call. The server then sees calls after some
+   updates and not others, and learns that the wallet found something since its last update.
+
+An update runs when the page comes back after a minute or more away, when the topic missed a height (a message that
+is not the next one, or the WebSocket connected again), about every 10 seconds while the WebSocket is down, and when
+something a topic message brought comes due.
 
 | Step | Shielded (`mod-shielded`) | Dust (`mod-dust`) |
 |---|---|---|
-| Manifest, first sync only | Read first: its genesis is part of every file's `etag` | The same, with its ledger era |
-| Public files by their tails, at the same time | `commitments`, `nullifiers`, the group roots `paths`: `Range: bytes=<bytes held>-`, no `If-Match`, again from the byte after the last received until an answer reaches the file's end (or from the date map's pointer after a step back of 0 to 30 days) | The first-coins map, its change log (a returning wallet), the group roots of the commitment tree; `spends` from the chunk holding its next entry, after that chunk's entry of `spends-chunks`, its further ranges under the first answer's `ETag` |
-| Checks of the files | Each copy held from byte 0, after the answer that reached the file's end: its `etag` computed again (the SHA-256 of the bytes, hashed with the genesis, the era, the module and the name) equals the answer's `ETag`. A difference keeps nothing of that read: the manifest says whether the chain or the era changed, otherwise the file is read again from its start | The same, `spends` included |
-| On the device | The scan of the new commitment entries (WebGPU, or the CPU's threads): every match is a candidate | The map against the Dust public key: every match is a candidate |
-| Manifest | The latest (the first sync's while under 45 s old); the files brought to its counts by closed ranges. A manifest behind the files limits the sync to its counts and drops nothing | The same, genesis and era checked; the generation tree's group roots read under its `etag` (`If-Match`): they change in place |
+| Files as of T, at the same time | `commitments`, `nullifiers`, the group roots `paths` (or from the date map's pointer after a step back of 0 to 30 days) | The first-coins map, its change log (a returning wallet), the group roots of the commitment tree; `spends` from the chunk holding its next entry, after that chunk's entry of `spends-chunks`, its further ranges under the first answer's `ETag` |
+| Checks of the files | Each copy held from byte 0: its `etag` computed again (the SHA-256 of the bytes, hashed with the genesis, the era, the module and the name) equals T's `ETag`, and the manifest's when one is read. A difference keeps nothing of that read: the manifest of T says whether the chain or the era changed, otherwise the file is read again from its start. A first sync checks its files once its manifest gave genesis and era | The same, `spends` included |
+| On the device | The scan of the new commitment entries (WebGPU, or the CPU's threads): every match is a candidate | The map against the Dust public key (every match a candidate), the change log, each chain's last coin against the spend entries |
+| Manifest of T | At a sync, or for something due to read | The same; then the generation tree's group roots as of T: they change in place |
 | Masks | Every block served of `commitments` and `paths`; a returning wallet only the blocks that changed | The same for `paths`, `first-coins`, `generation-paths` |
-| PIR calls, padded | `commitments`: the candidates' records, each settled by decrypting the coin and recomputing its commitment. `paths`: the groups of the coins it holds no full record of | `first-coins`: the candidates' records. `paths`: the group of every coin the walk reached. `generation-paths`: the groups of the chains' Night records |
+| PIR calls at T, padded | `commitments`: the candidates' records, each settled by decrypting the coin and recomputing its commitment. `paths`: the groups of the coins it holds no full record of | `first-coins`: the candidates' records. `paths`: the group of every coin the walk reached. `generation-paths`: the groups of the chains' Night records |
 | Checks | Each coin's path to the manifest's root | Each chain's last coin's slot and path; each Night record's leaf and path |
 | With no request | Spends, from the nullifier file's 7 bytes | Where a chain goes, from the spend file's 4 bytes (the walk) |
 
-- **Five PIR calls a sync**: one to each name above, also when the wallet has nothing to read, so their number and
-  time say nothing of what it found. A candidate that does not settle is read again only inside the next syncs'
+- **Five PIR calls a sync**: one to each name above, also when the wallet has nothing to read, so a sync's number and
+  time of calls say nothing of what it found. An update that reads a module sends that module's calls, the same ones. A candidate that does not settle is read again only inside the next syncs'
   calls, then dropped.
 - **How a call is padded is a choice** on the page and `--padding` on the command line. A call's requests to a table
   are the wallet's rows first, then dummies up to the policy's count; the server sees the count, never which rows.
@@ -137,9 +156,9 @@ confirms it, so the server cannot tell from the time of a call whether a block h
   reload, reads only what is new.
 - **New heights**: **Follow new heights**, on by default, subscribes to `mod-shielded.generations` and
   `mod-dust.generations`. A message whose height follows the height the files are at is appended to the files held
-  and scanned on the device (a spend shows at once, a coin of the wallet's as incoming), and the wallet sends nothing.
-  After a gap or a reconnect, one manifest per module brings the files to exactly its counts, with no mask or call;
-  the next message then applies. While the socket is down, the files' tails are read and scanned about every 10
+  and scanned on the device (a spend shows at once, a coin of the wallet's as incoming): with nothing of the wallet's
+  it sends nothing; with something, an update reads it after the delay. After a gap or a reconnect, an update brings
+  every file to one height, and the next message then applies. While the socket is down, an update about every 10
   seconds. The Dust spends a message brings are kept in memory only: the spend file's bytes change only by a read.
 
 ## What it cost
@@ -156,7 +175,10 @@ Dust spends. Apple M4 Max, the server on the same machine, padding `pow2` (the d
 | First, Node, scan on 8 CPU threads | 6.8 to 7.5 s | 24 | 5 | 2.49 MB | 5.70 MB |
 
 The first sync in headless Chrome, phase by phase, in the order the phases began (the two modules run at the same
-time):
+time). These are the phases of that build (a manifest first, then the files brought to its counts); the build with
+reads as of a height has, per module: `height` (the server's, once for both), `files` (as of T), `scan`, then for a
+sync or something due `manifest` (of T), `check` (each file against its `etag`), Dust's `generation roots`, `masks`,
+the calls, `spends` (shielded) and `save`:
 
 | Phase | Requests | PIR calls | Up | Down | Time | What it did |
 |---|---|---|---|---|---|---|
@@ -183,10 +205,14 @@ time):
 - **A first sync sends what it sent before the files were read by their tails**: the same 24 requests and the same
   5 calls, each with the same count of requests (both test wallets, headless, against the readings of the build
   before). Its balances, coins and chains are the same.
-- **A later sync reads every file's tail** before its manifest: 16 or 17 requests where it sent 8, each tail a
-  `416` when the file did not grow, and the `spends` chunk still filling (about 24 kB). The calls are the same.
-- **Between syncs, a wallet in step with the topic sends nothing.** Over 100 blocks followed, the server received no
-  request from it; while its socket was cut, only the files' tails, about every 10 seconds.
+- **A later sync reads every file's missing bytes** before its manifest: 16 or 17 requests where it sent 8, each tail
+  a `416` when the file did not grow, and the `spends` chunk still filling (about 24 kB). The calls are the same.
+- **These figures are of the build before the reads as of a height**: the server's route `/<module>/<T>/file/<name>`
+  is not on the local Preprod server yet. With it, each update adds one request (the server's height) and reads
+  every file at that height.
+- **Between syncs, a wallet in step with the topic sends nothing** while the blocks hold nothing of its own. Over 100
+  blocks followed, the server received no request from it; while its socket was cut, only the files' tails, about
+  every 10 seconds.
 - **The scan** is the one step that grows with the chain:
 
   | Scanner | Entries | Time | Per entry |
@@ -204,7 +230,7 @@ time):
 ## Test it
 
 ```sh
-npm test                 # the vectors, the padding, a transfer's pieces, the reads against a stand-in module (37 tests)
+npm test                 # the vectors, the padding, a transfer's pieces, the reads and updates against a stand-in (48 tests)
 npm run typecheck
 ```
 
@@ -214,8 +240,11 @@ Against a server, with the mnemonic in an environment file (never printed, writt
 # Node: first sync, a second one, where coins were spent, and the wallet's reading as JSON
 node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --server http://127.0.0.1:10540 \
      --syncs 2 --wait 20 --history --out results/wallet.json
-# then the topics for 75 s: nothing sent in step, tail reads while the socket is down; then a sync, as a Sync now
-node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --follow 75
+# then the topics for 75 s: nothing sent in step for nothing of the wallet's, updates while the socket is down; then a
+# sync, as a Sync now; --delay N waits N blocks before reading what the scan found
+node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --follow 75 --delay 0
+# a return to the page after 70 s away: one update
+node --env-file=<secrets file> --import tsx scripts/headless-sync.ts --update-after 70
 # the comparison with a reference reading of the same wallet by the ordinary wallet sync
 node --import tsx scripts/compare-reference.ts --wallet results/wallet.json --reference <classic-sync.json>
 # the page in headless Chrome (the dev server running): first sync, second sync, a reload, the scan measured
@@ -327,7 +356,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `index.html`, `src/ui/` | The page: Wallet, Details and Config tabs |
 | `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker: keys, both modules' sync, costs, the topics, the transfers |
 | `src/send/` | A transfer: the path as collapsed updates, the shielded inputs and outputs, the Dust fee, the proof server, the node |
-| `src/sync/` | `shielded.ts`, `dust.ts`, the coin's decryption, `files.ts` (the files read by their tails and checked against their `ETag`), the loops around a moving server |
+| `src/sync/` | `shielded.ts`, `dust.ts` (each module's one update path, a sync with its calls forced), the coin's decryption, `files.ts` (the files read as of a height and checked against their `ETag`), `common.ts` (the target height, the delay, the manifest of a height and its retries) |
 | `src/pir/` | The masks file and its setup identifier; a call to a name and the decoding of its rows |
 | `src/net/` | The requests to a module (a file read by its tail, `Content-Range` on every answer), their refusals, and the meter of bytes, calls and time, a lane for each module |
 | `src/lib/` | The vendored library's entry, the file `etag` (`etag.ts`, WebCrypto), byte helpers |
@@ -338,7 +367,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `vendor/universal-client/` | What [`universal-gpu-reinspire-client`](https://github.com/midnight-experiments/universal-gpu-reinspire-client) builds for the Web, copied unchanged by `scripts/import-universal-client.sh`: the IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, and the WebGPU scan; `COMMIT` names the commit |
 | `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |
 | `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `send.ts`, `addresses.ts`, `vendor-umbradb.sh`, `import-universal-client.sh`; `test.sh` is the base's round trip |
-| `test/` | The documents' vectors against this client (the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths, the file `etag`); against a stand-in module (`stand-in.ts`): the tail read, the files of a sync and their checks, the spend file kept as bytes, the topic in and out of step |
+| `test/` | The documents' vectors against this client (the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths, the file `etag`); against a stand-in module and socket (`stand-in.ts`, with the routes as of a height): the tail read, every file as of one height and their checks, `409` and `410`, the spend file kept as bytes, the update path and the delay, the topic in and out of step |
 | `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the IPIR+SP client against the Rust repository's test server, on the same WebAssembly the wallet loads |
 
 ## Limits
