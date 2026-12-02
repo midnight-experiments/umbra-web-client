@@ -161,30 +161,35 @@ function grow<T extends Uint32Array | Float64Array>(held: T, count: number, more
   return out;
 }
 
-/** A chunk's 4-byte prefixes as little-endian words, from its entry `skip` on. */
-function words(chunk: SpendChunk, skip = 0): Uint32Array {
-  const out = new Uint32Array(chunk.count - skip);
-  const p = chunk.prefixes;
-  for (let i = skip; i < chunk.count; i++) {
-    const at = i * 4;
-    out[i - skip] = (p[at]! | (p[at + 1]! << 8) | (p[at + 2]! << 16) | (p[at + 3]! << 24)) >>> 0;
-  }
-  return out;
-}
-
-/** `held`'s first `count` entries, then `chunks`' entries from entry `count` of the file on (entries already held skipped). */
+/**
+ * `held`'s first `count` entries, then `chunks`' entries from entry `count` of the file on (entries already held
+ * skipped). The columns are allocated once, at their length.
+ */
 export function withChunks(held: SpendColumns, count: number, chunks: readonly SpendChunk[]): SpendColumns {
-  let n = count - held.first;
-  const out: SpendColumns = { first: held.first, prefixes: held.prefixes.subarray(0, n), declaredTimes: held.declaredTimes.subarray(0, n), positions: held.positions.subarray(0, n), fees: held.fees.slice(0, n) };
-  for (const c of chunks) {
-    const skip = Math.max(0, held.first + n - c.first);
-    if (skip >= c.count) continue;
-    if (c.first + skip !== held.first + n) throw new RangeError(`spend entries from ${c.first + skip} do not follow the ${held.first + n} held`);
-    out.prefixes = grow(out.prefixes, n, words(c, skip));
-    out.declaredTimes = grow(out.declaredTimes, n, c.declaredTimes.slice(skip));
-    out.positions = grow(out.positions, n, c.positions.slice(skip));
-    out.fees.push(...c.fees.slice(skip));
-    n += c.count - skip;
+  const kept = count - held.first;
+  const parts: { chunk: SpendChunk; skip: number }[] = [];
+  let next = count;
+  for (const chunk of chunks) {
+    const skip = Math.max(0, next - chunk.first);
+    if (skip >= chunk.count) continue;
+    if (chunk.first + skip !== next) throw new RangeError(`spend entries from ${chunk.first + skip} do not follow the ${next} held`);
+    parts.push({ chunk, skip });
+    next += chunk.count - skip;
+  }
+  const total = next - held.first;
+  const out: SpendColumns = { first: held.first, prefixes: new Uint32Array(total), declaredTimes: new Float64Array(total), positions: new Float64Array(total), fees: held.fees.slice(0, kept) };
+  out.prefixes.set(held.prefixes.subarray(0, kept));
+  out.declaredTimes.set(held.declaredTimes.subarray(0, kept));
+  out.positions.set(held.positions.subarray(0, kept));
+  let at = kept;
+  for (const { chunk, skip } of parts) {
+    const p = chunk.prefixes;
+    for (let i = skip; i < chunk.count; i++, at++) {
+      out.prefixes[at] = (p[i * 4]! | (p[i * 4 + 1]! << 8) | (p[i * 4 + 2]! << 16) | (p[i * 4 + 3]! << 24)) >>> 0;
+      out.declaredTimes[at] = chunk.declaredTimes[i]!;
+      out.positions[at] = chunk.positions[i]!;
+      out.fees.push(chunk.fees[i]!);
+    }
   }
   return out;
 }
