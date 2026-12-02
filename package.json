@@ -2,6 +2,7 @@
   "name": "umbra-web-wallet",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Proof of concept: a web wallet that syncs shielded tokens and Dust through UmbraDB's private sync",
   "engines": {
