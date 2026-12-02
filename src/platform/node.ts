@@ -7,7 +7,7 @@ import { Worker } from "node:worker_threads";
 import * as ledger from "@midnightntwrk/ledger-v9";
 
 import { compileKernel, Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
-import { instantiateIpirClient } from "../lib/umbradb.js";
+import { instantiateIpirClient, shippedDigest } from "../lib/umbradb.js";
 import { MemoryStorage, type Storage } from "../storage/storage.js";
 import type { Platform, SocketLike } from "./types.js";
 
@@ -24,7 +24,9 @@ export async function nodePlatform(options: NodePlatformOptions = {}): Promise<P
   const kernelModule = await compileKernel(await readFile(vendored("universal-client/pss-kernel.wasm")));
   const kernel = new Kernel(kernelModule);
   const threads = options.scanThreads ?? Math.max(1, Math.min(8, availableParallelism() - 1));
-  const ipir = await instantiateIpirClient(await readFile(vendored("universal-client/ipir-sp-client.wasm")));
+  // Checked against the digest the universal client ships beside it.
+  const sha256 = shippedDigest(await readFile(vendored("universal-client/ipir-sp-client.wasm.sha256"), "utf8"));
+  const ipir = await instantiateIpirClient(await readFile(vendored("universal-client/ipir-sp-client.wasm")), { sha256 });
   return {
     ledger,
     kernel,

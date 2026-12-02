@@ -3,4 +3,4 @@
  * a load checks the bytes against a value the caller's code carries, not one read from beside the file. Written by
  * `native/ipir-sp/build.sh wasm` with the file and its `.sha256`; `build.sh --check` compares all three.
  */
-export const IPIR_CLIENT_WASM_SHA256 = "1d01ff7e4462e3d6feeef9040d848e7d16a9c58e2195034b83efe416eb102f39";
+export const IPIR_CLIENT_WASM_SHA256 = "0811482a08ec20ac22c4cd82278709907151711fda45963bf8b9e4fc5bf81b3e";

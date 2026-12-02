@@ -1,5 +1,5 @@
 {
-  "about": "Shielded nullifiers with their entry of file/nullifiers (bytes 0 to 6) and their 33-byte record (bytes 7 to 31, height and transaction index, u32 little-endian); the file of those entries in chain order; and a wallet's coins: every position whose entry matches the coin's nullifier, and where the records at all of them settle it spent (null: the file does not show it spent). Written by test/private-sync/tables/nullifier-matches.test.ts.",
+  "about": "Shielded nullifiers with their entry of file/nullifiers (bytes 0 to 6) and their 33-byte record (bytes 7 to 31, height and transaction index, u32 little-endian); the file of those entries in chain order; and a wallet's coins: every position whose entry matches the coin's nullifier, and where the records at all of them settle it spent (null: no record completes it, a clean read; the coin is shown unspent only after two clean reads at different heights). Written by test/private-sync/tables/nullifier-matches.test.ts.",
   "stream": "nullifier entries",
   "spent": [
     {

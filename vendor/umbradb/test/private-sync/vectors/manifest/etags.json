@@ -1,0 +1,2550 @@
+{
+ "about": "What each etag of the example manifests of this folder stands for. No file lies behind an example manifest, so each etag is that of a file whose bytes are the ASCII bytes of its label: contentHash is the label's SHA-256, and etag is the file etag of docs/private-sync/common/public-files.md over it, with the genesis, era (the manifest's eraFirstHeight, 0 when absent) and module of the manifest it is in, and the name. One entry per manifest: a file of one manifest by its file name, a manifest of changes.json by its case and side (copy or now), one of refusals.json by its case. A changes.json case's recorded ifMatch is its new manifest's etag of the name. The labels name the module or the example, the file and the height where the example has more than one state of a file. Written by test/private-sync/vectors/manifest/write-etags.ts from the labels, which are given, never computed.",
+ "manifests": [
+  {
+   "file": "shielded-mainnet.json",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "dust-mainnet.json",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "shielded-50-million.json",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "50 million commitments etag",
+     "contentHash": "ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa",
+     "etag": "4eb0b967f9dfdf82ca21e194f410a8158986dd77893f49e898392c7364d461fb"
+    },
+    "nullifiers": {
+     "label": "50 million nullifiers etag",
+     "contentHash": "8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2",
+     "etag": "ce72fb9ef1489560c069ac3d1a3610524f2e4c95c34e56dc527e1af446103380"
+    },
+    "paths": {
+     "label": "50 million paths etag",
+     "contentHash": "2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133",
+     "etag": "1ba01f41b3b14d0a7bdd7a908cb11fc36041c064b18f395008043c6db3d2bfca"
+    },
+    "date-map": {
+     "label": "50 million date-map etag",
+     "contentHash": "a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75",
+     "etag": "567c3c4749b5493abccbcfbca8b8b0ecd66cdb9e6ecee65e4fface64c33bbe93"
+    }
+   }
+  },
+  {
+   "file": "shielded-table-0-ahead.json",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "table 0 ahead commitments etag",
+     "contentHash": "026c618a8e8897803d48d8667ab12364c5fb0fab01eb8ec0732581edf82c8d9e",
+     "etag": "f252fa9e80e108dd2fd968a33a91546cf869a56a03dd212689e320378ec8031b"
+    },
+    "nullifiers": {
+     "label": "table 0 ahead nullifiers etag",
+     "contentHash": "05671a8859386e5fdf2911d38016aa359858c18c7dc8c8774ab101f48e3c9c22",
+     "etag": "7ef91f1f6e213a2ad175b705732c3f74fc46299e474ad855306cfc2a255036ef"
+    },
+    "paths": {
+     "label": "table 0 ahead paths etag",
+     "contentHash": "0700fc2096f5e44dea0ebe6b46a324f772eb6a4e4fd7882d57664c290646260e",
+     "etag": "c264dffce44e2fb447c402da23277bcd34571ef1df4293939ad468c5dd42f7e1"
+    },
+    "date-map": {
+     "label": "table 0 ahead date-map etag",
+     "contentHash": "5084b2ffa87bc53944dc0c9583fa1c93f89287c361512e7ccc9249e57bf9bfb8",
+     "etag": "b94c046d1584504dd4c44784e766cfe384b3cdb7cafc84c47cf2d498617e9a73"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Nothing grew",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Nothing grew",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Entries appended within a block; the open group gained leaves",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Entries appended within a block; the open group gained leaves",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001, entries within a block",
+     "contentHash": "b66e0bb751d35c45a3b487c9dbab61b2dd44a2441694dec6dae41e5aae2328b4",
+     "etag": "7bc56860c89f2000b24b1c78b815d975ab9fdb6eb59932e6d83a66f3e0955972"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers at 3605001, entries within a block",
+     "contentHash": "4682e2cb16db047db1cc9333177011ea2163b60c0a98e15eb7b913c16e21cc53",
+     "etag": "1434efe7fa47792d7ca2fbf251858614c96beea28fe104c6a986ad105543b1ec"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Entries across a block boundary; a group became full",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605000",
+     "contentHash": "6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a",
+     "etag": "36d2689bd296b92b16f9b869b54fea35ccf25b1aa5ced26a1ac92c0c32ea495f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605000",
+     "contentHash": "35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975",
+     "etag": "8f6da3c9fed763fccca872f19e571f40cda1e22530b6f8d63d32764352543bad"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Entries across a block boundary; a group became full",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A new column block after a full one",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605000",
+     "contentHash": "6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a",
+     "etag": "36d2689bd296b92b16f9b869b54fea35ccf25b1aa5ced26a1ac92c0c32ea495f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605000",
+     "contentHash": "35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975",
+     "etag": "8f6da3c9fed763fccca872f19e571f40cda1e22530b6f8d63d32764352543bad"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A new column block after a full one",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A group unit that was full: the next unit read whole",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605000",
+     "contentHash": "6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a",
+     "etag": "36d2689bd296b92b16f9b869b54fea35ccf25b1aa5ced26a1ac92c0c32ea495f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605000",
+     "contentHash": "35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975",
+     "etag": "8f6da3c9fed763fccca872f19e571f40cda1e22530b6f8d63d32764352543bad"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A group unit that was full: the next unit read whole",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Leaves within one half of a group: that half's block",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605000",
+     "contentHash": "6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a",
+     "etag": "36d2689bd296b92b16f9b869b54fea35ccf25b1aa5ced26a1ac92c0c32ea495f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605000",
+     "contentHash": "35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975",
+     "etag": "8f6da3c9fed763fccca872f19e571f40cda1e22530b6f8d63d32764352543bad"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Leaves within one half of a group: that half's block",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "The copy's open group from its first half into its second: both blocks",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605000",
+     "contentHash": "6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a",
+     "etag": "36d2689bd296b92b16f9b869b54fea35ccf25b1aa5ced26a1ac92c0c32ea495f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605000",
+     "contentHash": "35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975",
+     "etag": "8f6da3c9fed763fccca872f19e571f40cda1e22530b6f8d63d32764352543bad"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "The copy's open group from its first half into its second: both blocks",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Leaves across groups: the halves of each, joined per block",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605000",
+     "contentHash": "6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a",
+     "etag": "36d2689bd296b92b16f9b869b54fea35ccf25b1aa5ced26a1ac92c0c32ea495f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605000",
+     "contentHash": "35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975",
+     "etag": "8f6da3c9fed763fccca872f19e571f40cda1e22530b6f8d63d32764352543bad"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Leaves across groups: the halves of each, joined per block",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Leaves across units: the last group's half, and the new unit whole",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605000",
+     "contentHash": "6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a",
+     "etag": "36d2689bd296b92b16f9b869b54fea35ccf25b1aa5ced26a1ac92c0c32ea495f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605000",
+     "contentHash": "35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975",
+     "etag": "8f6da3c9fed763fccca872f19e571f40cda1e22530b6f8d63d32764352543bad"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Leaves across units: the last group's half, and the new unit whole",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Leaves in two group tables: each group's half in its own table",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "50 million commitments etag",
+     "contentHash": "ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa",
+     "etag": "4eb0b967f9dfdf82ca21e194f410a8158986dd77893f49e898392c7364d461fb"
+    },
+    "nullifiers": {
+     "label": "50 million nullifiers etag",
+     "contentHash": "8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2",
+     "etag": "ce72fb9ef1489560c069ac3d1a3610524f2e4c95c34e56dc527e1af446103380"
+    },
+    "paths": {
+     "label": "50 million paths etag",
+     "contentHash": "2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133",
+     "etag": "1ba01f41b3b14d0a7bdd7a908cb11fc36041c064b18f395008043c6db3d2bfca"
+    },
+    "date-map": {
+     "label": "50 million date-map etag",
+     "contentHash": "a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75",
+     "etag": "567c3c4749b5493abccbcfbca8b8b0ecd66cdb9e6ecee65e4fface64c33bbe93"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "Leaves in two group tables: each group's half in its own table",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 8861001",
+     "contentHash": "fa8b2b27c74c88b4a68e13ef86da01abed6abe68b962529e7f0c1fb882890747",
+     "etag": "71f80c7e61358e62562f0df16a269b0ef7e9416f3f2ebb79ab535b356d6ba92a"
+    },
+    "nullifiers": {
+     "label": "50 million nullifiers etag",
+     "contentHash": "8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2",
+     "etag": "ce72fb9ef1489560c069ac3d1a3610524f2e4c95c34e56dc527e1af446103380"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 8861001",
+     "contentHash": "002a738d4b3abe9e8c058a7578f0672502e2d7f767498d3f42daee1ac98ebe68",
+     "etag": "9d0c15d99de7b2e397e79bbdc0e8b144436b6bef912328ba406e06704edf5466"
+    },
+    "date-map": {
+     "label": "50 million date-map etag",
+     "contentHash": "a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75",
+     "etag": "567c3c4749b5493abccbcfbca8b8b0ecd66cdb9e6ecee65e4fface64c33bbe93"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "`changed` newer on one block",
+   "side": "copy",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins at 3605000",
+     "contentHash": "326bc7268835372957f44a88142a3d1db737c3a4ee8c12b697b570d316c5f815",
+     "etag": "05afeacbddb4c6cddda8fc3776023f85e04e58dc1e1a307f8676ff037ababf3f"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths at 3605000",
+     "contentHash": "9064d82e3fad84067096dba22344f4aca720f418e412dab92d83eb9846d0a7b5",
+     "etag": "beff3636e91657fa08c6e185aa71baea85eae387a9b6921691049607b6610c71"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "`changed` newer on one block",
+   "side": "now",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins at 3605002",
+     "contentHash": "8c1e17d28625746d51ecbc5d4c446789b514510d19dd74da8f2dc865583dfd59",
+     "etag": "33b23127acc54ff34bd68414bbe2ca7487170908dadb0462d4ead1754647968c"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes at 3605002",
+     "contentHash": "f191243951a03fc7d94695d13dc6252e230d82642775a5ee8ffb35523680aeaa",
+     "etag": "924c26c5cb7b0348338052bf17b17978b1e222ea4b4ad2c96b09431562b587aa"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths at 3605002",
+     "contentHash": "8e9a46e15a38e575c644cd703d7e573dbdb53fb48ae56a377d1a3dc919312b75",
+     "etag": "ff13a7cb2a55382abddcb9c03da83871d77053769765ab792d31f721355fd144"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A changed generation unit: its masks and its group roots",
+   "side": "copy",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths at 3605000",
+     "contentHash": "9064d82e3fad84067096dba22344f4aca720f418e412dab92d83eb9846d0a7b5",
+     "etag": "beff3636e91657fa08c6e185aa71baea85eae387a9b6921691049607b6610c71"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A changed generation unit: its masks and its group roots",
+   "side": "now",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths at 3605002, a changed unit",
+     "contentHash": "7a5cf3b92b710d604a55dccb39625cbebc7dfd8315d5d7ffdbcf8c6b63bb5bcd",
+     "etag": "d2c0591a686d6b91589d724c64dc06271761dab053e32f1d80ada43242ff3acd"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A changed generation unit in two tables: the unit's roots across both",
+   "side": "copy",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins at 3605000",
+     "contentHash": "326bc7268835372957f44a88142a3d1db737c3a4ee8c12b697b570d316c5f815",
+     "etag": "05afeacbddb4c6cddda8fc3776023f85e04e58dc1e1a307f8676ff037ababf3f"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths at 3605000",
+     "contentHash": "9064d82e3fad84067096dba22344f4aca720f418e412dab92d83eb9846d0a7b5",
+     "etag": "beff3636e91657fa08c6e185aa71baea85eae387a9b6921691049607b6610c71"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A changed generation unit in two tables: the unit's roots across both",
+   "side": "now",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins at 3605000",
+     "contentHash": "326bc7268835372957f44a88142a3d1db737c3a4ee8c12b697b570d316c5f815",
+     "etag": "05afeacbddb4c6cddda8fc3776023f85e04e58dc1e1a307f8676ff037ababf3f"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths at 3605002, a changed unit in two tables",
+     "contentHash": "5642bb9ef92bf8fe982178ee85415803042a11bb3bd42b50b5fc3727c99b1687",
+     "etag": "6a8b11fbbadff389be69e01d615bc4df4723a5cb303d11e96dcdd71a709c0f96"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "New nullifiers: the file from the count held, no masks at a sync",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "50 million commitments etag",
+     "contentHash": "ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa",
+     "etag": "4eb0b967f9dfdf82ca21e194f410a8158986dd77893f49e898392c7364d461fb"
+    },
+    "nullifiers": {
+     "label": "50 million nullifiers etag",
+     "contentHash": "8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2",
+     "etag": "ce72fb9ef1489560c069ac3d1a3610524f2e4c95c34e56dc527e1af446103380"
+    },
+    "paths": {
+     "label": "50 million paths etag",
+     "contentHash": "2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133",
+     "etag": "1ba01f41b3b14d0a7bdd7a908cb11fc36041c064b18f395008043c6db3d2bfca"
+    },
+    "date-map": {
+     "label": "50 million date-map etag",
+     "contentHash": "a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75",
+     "etag": "567c3c4749b5493abccbcfbca8b8b0ecd66cdb9e6ecee65e4fface64c33bbe93"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "New nullifiers: the file from the count held, no masks at a sync",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "50 million commitments etag",
+     "contentHash": "ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa",
+     "etag": "4eb0b967f9dfdf82ca21e194f410a8158986dd77893f49e898392c7364d461fb"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers at 8861001",
+     "contentHash": "4c92c4fd598c9596a894620bc95f6f7dc8d6d939ce83fa3b95483e983a225bc3",
+     "etag": "75f064f1cdddafcef459fa75681e9ebc4a189687dc445aba9682019259b1043e"
+    },
+    "paths": {
+     "label": "50 million paths etag",
+     "contentHash": "2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133",
+     "etag": "1ba01f41b3b14d0a7bdd7a908cb11fc36041c064b18f395008043c6db3d2bfca"
+    },
+    "date-map": {
+     "label": "50 million date-map etag",
+     "contentHash": "a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75",
+     "etag": "567c3c4749b5493abccbcfbca8b8b0ecd66cdb9e6ecee65e4fface64c33bbe93"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A split nullifier table: no masks at a sync",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A split nullifier table: no masks at a sync",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers at 3605001",
+     "contentHash": "f8fe2180c12abfdbd5c34f06747617453e73ce6e7e5a6ef385e8154427a28e57",
+     "etag": "1f88c54caf6c0097fcf1567bddbc0d7c1c806c56f945e618e3529d4fb912ce8b"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A rebuild: the rows changed",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605000",
+     "contentHash": "6ccca42b65ead4ad09c422d0585fef8d3c0f99fde629cf7c1cb515c6c8aca53a",
+     "etag": "36d2689bd296b92b16f9b869b54fea35ccf25b1aa5ced26a1ac92c0c32ea495f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605000",
+     "contentHash": "35950230033f855465298d5290cbc8dda0c42e1241954d375f3b556468f17975",
+     "etag": "8f6da3c9fed763fccca872f19e571f40cda1e22530b6f8d63d32764352543bad"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A rebuild: the rows changed",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A split: the tables changed",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A split: the tables changed",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 3605001",
+     "contentHash": "239ef1b2c7ac13c5a6c1b791e2e4e7022de4df97bd3558b80837dfb39c28599c",
+     "etag": "0daa5a4b5e018e7d968b2f944cb42ee461dba7c9ae2e7df45589ca9a6553d3ff"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 3605001",
+     "contentHash": "f79353ce9abab66c7e883834a6b7cfe170ad13a630b2f476be4093476867eddf",
+     "etag": "207c5a3fa1f74426a2064cdde98e41a34a4deeac02248034ae82fe7a40c661f7"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A new ledger era",
+   "side": "copy",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A new ledger era",
+   "side": "now",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3605001,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends at 3605010",
+     "contentHash": "3f5667fb239f5420c8084231a8f26e561c8970b0382b784e556084372893e977",
+     "etag": "1b1c0271c58bc858a3b9a75cd10c67df38e60e9e4ac3300ffe0eed7b6ff7fdf3"
+    },
+    "paths": {
+     "label": "mod-dust paths at 3605010",
+     "contentHash": "083e9f43a3315a56f6b7af66a2000a5d5b36596a49846397245a5e5ca2438203",
+     "etag": "f439ee3fd3c910788b465e318579728ebb9ea25ace6ed27e6a9f1dc540e55324"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins at 3605010",
+     "contentHash": "27730a535b749e071fe11bfb875544e17ef1f83b2b071637544992f74b46f6f6",
+     "etag": "edd3e9b9d88fbc926c8e2c4be7431de97ab2e3246673344bec5dcc91eda9b9a9"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes at 3605010",
+     "contentHash": "3300603049397c59f6dc240a73696792d074c34b585d1f876bb08f8164926638",
+     "etag": "7b49140968170ae3aac137b10ce786fbbb3f1b4e7f75e2f88348e7d1e069af7b"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths at 3605010",
+     "contentHash": "933ae1f9baeddd06c926c3ae13c457620105336ab52aa3308ecd1b4e335f2c45",
+     "etag": "6423d8bd79e95d15fb76a4ee13a1f68d13f095c7eba0bb359dc1ee30e650d9aa"
+    },
+    "date-map": {
+     "label": "mod-dust date-map at 3605010",
+     "contentHash": "755406a5f29c32acbd1c1510ffc4b81c49a1c5a8ffd28e6373dc39231627e940",
+     "etag": "158fdcae4c5527b0ce55b85c17bb5b3196a5eb00e9f8b9ff156148d1a05c69fe"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A new genesis",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A new genesis",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "c930bea7823229cfaf610f2e84dd16370178200cb4424f76ad7cd2311f89a6c8",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments at 30",
+     "contentHash": "b2316f681ed3136090eaf2c864cbe01d3d3ef5e1ad59e750836341b837329a0a",
+     "etag": "618bbd750e773f68c5ee086c8ad56d9088f5068b941aea5966001d855abdfdc8"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers at 30",
+     "contentHash": "95847561382a29b8ee186b3ddb2712479b76e48cd9ccbe89646d0ee44d2c39d8",
+     "etag": "bc6c07c5ffe19d5ffd571d2a5f8ea5af740ba664ffad90fb273dec8518923a4c"
+    },
+    "paths": {
+     "label": "mod-shielded paths at 30",
+     "contentHash": "0ec44616e4c01b4c8d13069ba227d0f4f9598280283653ea617c96a91f4940a3",
+     "etag": "f29cf3cac2d82eecb50329aa2b34aec9b31a1e8d9fbfdbe42be3384fd8ad389b"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "32202efb28d889e99d182387f403e162629f5730f0cea1df280e233494629355"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A name appeared",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A name appeared",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A name disappeared",
+   "side": "copy",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "A name disappeared",
+   "side": "now",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "The spend file and the date map",
+   "side": "copy",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "changes.json",
+   "case": "The spend file and the date map",
+   "side": "now",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends at 3605001",
+     "contentHash": "4216deacfea8792f12cfde2e51aa42144762b274ade3b4542efacae85b59de76",
+     "etag": "337cfed378c6236b3e87b2447e9adb76b6bf90ddb10f144799024c607918a692"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map at 3605001",
+     "contentHash": "de8a1ee966af128b805796adf3cbe78f66891dbd7533e1d0107f54e8999c38de",
+     "etag": "43585e783be7e8e48de616db43b627bd29c6b4f79c9bbdd7cde4ae8a0779ac8f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "An unknown format",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "Another profile",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A profile value other than the name's",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A field the name must not have",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A Dust field in a shielded manifest",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 1,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "c84efbebdc30b404e3026548cc475208d32eaa545a03915d1ddecea30a89235f"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "cbc2ab6fa501607fd5c8550b02fe255a536839974a6b12a79399dea7aef4c34d"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "766b358c46dfe0f4c1d9f2ca1fecaa36b09bbff37f7dad5c5bc7e077b5aa449b"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "09111ed99839e410468f2d1e9a5dac265006a1ddf6c91b5e9f01ac2874b8a1bc"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "An unknown name",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "5b1b08c260cef421af04a8cf35f4d165d205c847917b2e9108b597c8f40eac84"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A missing field",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A non-integer count",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A count written as a string",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A file entry size other than the format's",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A hash with upper-case digits",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A time with fractions of a second",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A Dust parameter past 64 bits",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "oldestHeight above height",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "eraFirstHeight above height",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3605001,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "91867edae4ff461b870efe20b86427f53fe4e87eda3714ef17e4a966de05ada6"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "e73ca55a0599e50afe000ceac7428ba7ad8aa5c5404787c8386da7f0ee1b9858"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "d1ae8cb8e4e19d8755bf1a5b66a9d958706032efcc86cb4e3529f4156ded5dcc"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "5bd44419a3ecb41e3ef009679662a82b0773e4ffe8785fbe85ff8f8c470ff901"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "c4a7354d722bd1b29cc15304c328d5f398407d88f2b8ccde59a663f9495df63a"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "a267a3f37a461cdbae2f9329c315e083aa963356ed7db8f7f55de02ea0cc11ba"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "cols not a multiple of the ring",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "rows above maxRows",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "rows × cols above maxCells",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "Columns too few for the records",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "50 million commitments etag",
+     "contentHash": "ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa",
+     "etag": "4eb0b967f9dfdf82ca21e194f410a8158986dd77893f49e898392c7364d461fb"
+    },
+    "nullifiers": {
+     "label": "50 million nullifiers etag",
+     "contentHash": "8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2",
+     "etag": "ce72fb9ef1489560c069ac3d1a3610524f2e4c95c34e56dc527e1af446103380"
+    },
+    "paths": {
+     "label": "50 million paths etag",
+     "contentHash": "2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133",
+     "etag": "1ba01f41b3b14d0a7bdd7a908cb11fc36041c064b18f395008043c6db3d2bfca"
+    },
+    "date-map": {
+     "label": "50 million date-map etag",
+     "contentHash": "a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75",
+     "etag": "567c3c4749b5493abccbcfbca8b8b0ecd66cdb9e6ecee65e4fface64c33bbe93"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A group table's columns not whole units of two blocks",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A group table wider than 8 column blocks",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "50 million commitments etag",
+     "contentHash": "ae66b84407a2a90beaaa1c92f2b7452e8306bde93d5be338f8bed983ff82e5aa",
+     "etag": "4eb0b967f9dfdf82ca21e194f410a8158986dd77893f49e898392c7364d461fb"
+    },
+    "nullifiers": {
+     "label": "50 million nullifiers etag",
+     "contentHash": "8e89b15306a0056084baf466a8c946064c8feaefe84d1b8247e277bd0d5ca0c2",
+     "etag": "ce72fb9ef1489560c069ac3d1a3610524f2e4c95c34e56dc527e1af446103380"
+    },
+    "paths": {
+     "label": "50 million paths etag",
+     "contentHash": "2ea0242f9767c4118bfc11c77ba2b006593fdc2b1e778a17b0779e8c6dae2133",
+     "etag": "1ba01f41b3b14d0a7bdd7a908cb11fc36041c064b18f395008043c6db3d2bfca"
+    },
+    "date-map": {
+     "label": "50 million date-map etag",
+     "contentHash": "a89287e7275ed595e948ce45b1cbbaccd443e642a8e26ede8e06f2688b7dca75",
+     "etag": "567c3c4749b5493abccbcfbca8b8b0ecd66cdb9e6ecee65e4fface64c33bbe93"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "More nullifiers than the columns hold",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A nullifier file entry size other than the format's",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A nullifier record size other than the format's",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "The second part of the nullifier file, a name the format no longer has",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "nullifiers-next": {
+     "label": "mod-shielded nullifiers-next etag",
+     "contentHash": "861313ff47c4bf8ce60d833fe1b23494734f86556c2924daa68295aa01a761f7",
+     "etag": "c7b822d2bc7e5b998b83a1caa728eaae8932f72bec743d4458d33a5dec9209e0"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "`changed` with a list per table missing",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "`changed` with a height per block missing",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "`changed` above the height",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A group table whose tree size is absent",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "More tables than a call has requests",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A file longer than 2^53 − 1 bytes",
+   "module": "mod-dust",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 3346139,
+   "etags": {
+    "spends": {
+     "label": "mod-dust spends etag",
+     "contentHash": "90fdb7c8b1211df94ab9a9591b8e934cfb12f4abd7fb62307f044460d57af781",
+     "etag": "335bbfe7739bedfa6e7cc865eaea88d70d4edcd48bdef434569ea3ccdfa07d3c"
+    },
+    "paths": {
+     "label": "mod-dust paths etag",
+     "contentHash": "ccf269daa37bef01bfdef0e35e5defe12ea7083a0255589044ad3b04abc34a91",
+     "etag": "490e8aa88d11ad72dfd32201ca8fc58765b5ef7c18005e9bf4001d4d420e3b73"
+    },
+    "first-coins": {
+     "label": "mod-dust first-coins etag",
+     "contentHash": "a60f4bd442a348f787c013cde6703ccae7bddbbe89de33e75d52bc50c9b494dd",
+     "etag": "25b2fd8736fc9c44014d2b98ce59e412218a53096a4350853bdf48b7141cb55e"
+    },
+    "first-coins-changes": {
+     "label": "mod-dust first-coins-changes etag",
+     "contentHash": "8dd25f2b3e781dba8777e6e1f4559dbccfcf189da0db1ae8dfd21576b79de765",
+     "etag": "ac7cf74a9fe68f83781e0883bc5ca9592921acbbfe188680974bc51db0f67be7"
+    },
+    "generation-paths": {
+     "label": "mod-dust generation-paths etag",
+     "contentHash": "7951ad2340e4205b1a48adf76187c32215830f0a11ac57773f3af0e3e08631cb",
+     "etag": "e0c873feb1c218117bc347d03fd9f4233bee684b165b005e146f09a8bc333cbf"
+    },
+    "date-map": {
+     "label": "mod-dust date-map etag",
+     "contentHash": "5b45f57415775eedb9ce83a320844375fc956abc232c9f4c9152561ef3ac5403",
+     "etag": "be20e7de06337a7b67d8bd5d4175a3bea1a3156a146c4bfd84ceb174c2391c9c"
+    }
+   }
+  },
+  {
+   "file": "refusals.json",
+   "case": "A key written twice",
+   "module": "mod-shielded",
+   "genesis": "99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+   "era": 0,
+   "etags": {
+    "commitments": {
+     "label": "mod-shielded commitments etag",
+     "contentHash": "37a1f600edcdad3c2ac885e3adabbed0c51ff6cc1934c3d6fcc9350a9b3ac125",
+     "etag": "10d999f8bd3d2722bfbc329727deb23c698bcb591fb7c2e53ff9ee87270fdc3d"
+    },
+    "nullifiers": {
+     "label": "mod-shielded nullifiers etag",
+     "contentHash": "9ec4a7bc0224de987c0bfff64ee6b93bf1bd250d4d740c2a974f09912901c6d9",
+     "etag": "84e7e6b43dd9664a24bb18108a90c5861208d23c370bb70fd35f43a2874db3ed"
+    },
+    "paths": {
+     "label": "mod-shielded paths etag",
+     "contentHash": "b018697fc5cd780477c452c422e0499fb716453fea78da32d5e0e70dab46f5e7",
+     "etag": "383c4c7eaf8910899636bccf8b143420f7b721ef1952a88ce46e8f9e147daa29"
+    },
+    "date-map": {
+     "label": "mod-shielded date-map etag",
+     "contentHash": "19e9d9c5b5a869eeb9e158d2db44f19858b81f6e57e7c7b91dd01ab62fd77944",
+     "etag": "03194916f224fb22849dbfc2c67ebbcf7ff7866e9bc676b609cd5ff7af4fa97f"
+    }
+   }
+  }
+ ]
+}

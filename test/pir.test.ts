@@ -3,15 +3,17 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
 import { fromHex, sha256Hex, toHex } from "../src/lib/bytes.js";
-import { instantiateIpirClient } from "../src/lib/umbradb.js";
+import { instantiateIpirClient, shippedDigest } from "../src/lib/umbradb.js";
 import { BLOCK_MASKS_BYTES, masksFile, setupIdentifier } from "../src/pir/masks.js";
 import { vectorBytes, vectorJson } from "./helpers.js";
 
 /** An instance of the client whose next request draws the 32 bytes a test sets; every other draw is fresh. */
 async function seededClient() {
   const bytes = await readFile(new URL("../vendor/universal-client/ipir-sp-client.wasm", import.meta.url));
+  const digest = shippedDigest(await readFile(new URL("../vendor/universal-client/ipir-sp-client.wasm.sha256", import.meta.url), "utf8"));
   const seed: { next: Uint8Array | undefined } = { next: undefined };
   const ipir = await instantiateIpirClient(bytes, {
+    sha256: digest,
     random: (target) => {
       if (seed.next !== undefined && target.length === 32) {
         target.set(seed.next);

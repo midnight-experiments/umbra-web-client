@@ -19,6 +19,10 @@
  *
  * `not-found` is answered in the core's own envelope `{ "error": { "code", "message" } }`, as for a path no route has,
  * so its refusal has no body. A message never repeats what the request sent.
+ *
+ * A height's file route (`GET /<module>/<height>/file/<name>`) refuses its height the same way, then a name it does not
+ * serve (`404`), then {@link FILE_CHANGED}: `410 file-changed`, a file rewritten since that height (`spends`,
+ * `generation-paths`), whose bytes of it are no longer kept.
  */
 
 import { checkCount } from "./profile.js";
@@ -27,7 +31,7 @@ import { type CallLayout, MAX_CALL_TABLES } from "./call.js";
 import { queryNames, tablesOf } from "./derive.js";
 
 /** The refusals' codes. */
-export type RouteRefusalCode = "not-ready" | "chain-changed" | "era-changed" | "height-gone" | "height-ahead" | "bad-call" | "not-found";
+export type RouteRefusalCode = "not-ready" | "chain-changed" | "era-changed" | "height-gone" | "height-ahead" | "bad-call" | "not-found" | "file-changed";
 
 /** The core's `RouteError` kind of each refusal: what a transport other than HTTP writes. */
 export type RouteRefusalKind = "unavailable" | "failed-precondition" | "out-of-range" | "invalid-argument" | "not-found";
@@ -54,7 +58,10 @@ export const ROUTE_REFUSALS: readonly RouteRefusalRule[] = Object.freeze([
   { code: "bad-call", status: 400, kind: "invalid-argument", body: true },
 ] satisfies RouteRefusalRule[]);
 
-const ruleOf = (code: RouteRefusalCode): RouteRefusalRule => ROUTE_REFUSALS.find((rule) => rule.code === code)!;
+/** A height's file route's own refusal: the file was rewritten since the height, and its bytes of it are not kept. */
+export const FILE_CHANGED: RouteRefusalRule = Object.freeze({ code: "file-changed", status: 410, kind: "out-of-range", body: true });
+
+const ruleOf = (code: RouteRefusalCode): RouteRefusalRule => [...ROUTE_REFUSALS, FILE_CHANGED].find((rule) => rule.code === code)!;
 
 /** The JSON body of a refusal. */
 export interface RouteRefusalBody {
@@ -199,6 +206,15 @@ export function badCall(state: ServedState, layout?: CallLayout): RouteRefusal {
       ? "a request of the call is not one the scheme answers at this height"
       : `the body is not a call of this name at this height: requests of ${layout.requestBytes} bytes, ${layout.requestsPerTable} to each of its ${tables} in the full call (${layout.requestsPerTable * layout.tables * layout.requestBytes} bytes), or in a short call as many as its counts name, from 0 to ${layout.requestsPerTable} a table and one at least`;
   return refusal("bad-call", state, `${why}; the latest height is ${latest}`);
+}
+
+/**
+ * `410 file-changed`: a file rewritten since the height asked (`spends`, `generation-paths`), whose bytes of that height
+ * are no longer kept. The wallet reads every file as of a newer height, `latest`.
+ */
+export function fileChanged(state: ServedState): RouteRefusal {
+  const latest = latestOf(state);
+  return refusal("file-changed", state, `this file was rewritten since that height, and its bytes of it are not kept: read every file as of height ${latest}`);
 }
 
 /** What a route does not serve at the height: a name with no table, a table, or a column block. */

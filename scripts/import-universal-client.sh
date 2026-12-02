@@ -11,8 +11,9 @@
 #
 # The path defaults to RUST_CLIENT, then to ../universal-gpu-reinspire-client. Its dist/web/ is made by its
 # scripts/build-web.sh, which this script does not run. Before anything is copied, each WebAssembly is checked against
-# the digest beside it and against the digest this repository's code refuses to load another for: the IPIR+SP layer's
-# (vendor/umbradb/src/private-sync/ipir-sp/client/wasm-digest.ts) and the kernel wrapper's own.
+# the digest beside it (which the wallet's build compiles in and checks every load against: src/platform/browser.ts
+# and node.ts read vendor/universal-client/ipir-sp-client.wasm.sha256), and the scan kernel against the digest its
+# wrapper names. A new import needs no change to the wallet's code.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 RUST="$(cd "${1:-${RUST_CLIENT:-$HERE/../universal-gpu-reinspire-client}}" && pwd)"
@@ -29,10 +30,6 @@ for name in ipir-sp-client pss-kernel; do
     exit 1
   }
 done
-grep -q "\"$(sha256 "$SRC/ipir-sp-client.wasm")\"" "$HERE/vendor/umbradb/src/private-sync/ipir-sp/client/wasm-digest.ts" || {
-  echo "the IPIR+SP WebAssembly is not the one vendor/umbradb's client layer loads (wasm-digest.ts)" >&2
-  exit 1
-}
 grep -q "\"$(sha256 "$SRC/pss-kernel.wasm")\"" "$SRC/scan/web/kernel.ts" || {
   echo "the scan kernel is not the one its wrapper loads (scan/web/kernel.ts)" >&2
   exit 1

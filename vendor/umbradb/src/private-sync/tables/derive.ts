@@ -26,8 +26,8 @@
  * - **A nullifier's entry and record.** Entry i of `file/nullifiers` is the nullifier's bytes 0 to 6; record i of its
  *   table, 33 bytes, is its bytes 7 to 31, the height it was spent at and the transaction's index in that block, both
  *   u32 little-endian. Two nullifiers can share their first 7 bytes: a wallet collects every entry its coin's
- *   nullifier matches, reads the records at all their positions, and keeps the one whose 25 bytes complete it; when
- *   none does, the file does not show the coin spent.
+ *   nullifier matches, reads the records at all their positions, and keeps the one whose 25 bytes complete it; it
+ *   shows the coin unspent only after two reads at different heights in which none does and none is unreadable.
  * - **Date map.** Pointer j is the sum of the pairs 0 to j, j = ⌊(date − T0) / 86,400⌋ kept within 0 and
  *   `entries` − 1, less a step back in days the wallet draws at each first sync (never below 0); a map with no pair
  *   gives the start, positions 0 and 0.
@@ -501,16 +501,18 @@ export interface NullifierSpendAt extends NullifierSpend {
 
 /**
  * A coin settled from the records at every position its nullifier's 7 bytes matched ({@link nullifierMatches}): the
- * one record whose 25 bytes complete the nullifier gives where it was spent. `undefined` when none does: every
- * matching entry is another nullifier's, and the file does not show the coin spent (no match at all gives the same).
+ * one record whose 25 bytes complete the nullifier gives where it was spent. `undefined` when none does: this read
+ * places no spend (no match at all gives the same).
  *
  * Cells that are no record (the 34th byte not zero: a stale or mixed answer, or masks of another height) count as a
- * record that does not complete the nullifier, and their position is given to `unread`: when nothing completes the
- * nullifier and a position was given, the coin is not settled by this read and stays as the file shows it, spent. A
- * wallet sends no call because of it (a call made after a failed read shows the server that it failed); its next read
- * of the table, made when it reads anyway, reads every matching position again. Throws when two records complete the
- * nullifier, which the ledger never writes (a nullifier is spent once), for a position given twice, and for a record
- * of another length.
+ * record that does not complete the nullifier, and their position is given to `unread`. A read in which nothing
+ * completes the nullifier and no position was given is clean: its matching entries were other nullifiers', or the
+ * answer was wrong with a 34th byte of zero, which a wrong answer has about once in 256. So one clean read never shows
+ * the coin unspent: the wallet shows it unspent only after two clean reads at different heights, each of every
+ * matching position, and until then keeps it as the file shows it, spent. A wallet sends no call because of a read
+ * (a call made after a failed read shows the server that it failed): the second read is its next read of the table,
+ * made when it reads anyway, of every matching position again. Throws when two records complete the nullifier, which
+ * the ledger never writes (a nullifier is spent once), for a position given twice, and for a record of another length.
  */
 export function settleNullifier(
   nullifier: Uint8Array,

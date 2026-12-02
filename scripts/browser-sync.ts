@@ -6,9 +6,10 @@
  *   node --env-file=<file with the mnemonic> --import tsx scripts/browser-sync.ts [--url http://127.0.0.1:10572/]
  *        [--env PSS_MNEMONIC_A] [--scanner auto|cpu|webgpu] [--out FILE] [--screenshot FILE] [--wait SECONDS]
  *
- * It runs a first sync, a second sync after `--wait` seconds, then reloads the page and opens the wallet again: with
- * what the first session stored in the profile's IndexedDB, that sync is incremental too. `--out` gets the wallet's
- * view and every sync's costs (coins, balances, chains: nothing secret).
+ * It runs a first sync (opening the wallet), a second sync after `--wait` seconds (Sync now), then reloads the page and
+ * opens the wallet again: with what the first session stored in the profile's IndexedDB, that sync is incremental too.
+ * The page syncs only on these requests. `--out` gets the wallet's view and every sync's costs (coins, balances,
+ * chains: nothing secret).
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -46,7 +47,7 @@ interface Hook {
   open(server: string, secret: string, options: Record<string, unknown>, persist: boolean, scanner: string): Promise<string>;
   sync(): Promise<string>;
   measureScan(): Promise<string>;
-  state(): { view: unknown; reports: { kind: string; scanner: string; error?: string; totals: { ms: number; requests: number; calls: number; bytesUp: number; bytesDown: number }; phases: { phase: string; ms: number; note?: string }[] }[]; scanner: string } | undefined;
+  state(): { view: unknown; reports: { kind: string; scanner: string; error?: string; totals: { ms: number; requests: number; calls: number; bytesUp: number; bytesDown: number }; phases: { phase: string; at?: number; ms: number; note?: string }[] }[]; scanner: string } | undefined;
 }
 
 const profile = mkdtempSync(join(tmpdir(), "umbra-wallet-profile-"));
@@ -70,13 +71,15 @@ try {
   const runs: { label: string; report: unknown }[] = [];
   const report = async (label: string): Promise<void> => {
     const state = await page.evaluate(() => (window as unknown as { __wallet: Hook }).__wallet.state());
-    const last = state?.reports.at(-1);
+    // The sync's own report: the topic's tail reads and steps add theirs.
+    const last = state?.reports.findLast((r) => r.kind === "first" || r.kind === "incremental");
     if (last === undefined) throw new Error(`${label}: no report`);
     runs.push({ label, report: last });
     const scan = last.phases.find((p) => p.phase === "shielded · scan");
+    const dust = last.phases.filter((p) => p.phase.startsWith("dust")).reduce((end, p) => Math.max(end, (p.at ?? 0) + p.ms), 0);
     process.stdout.write(
       `${label}: ${last.kind}, ${(last.totals.ms / 1000).toFixed(2)} s, ${last.totals.requests} requests, ${last.totals.calls} PIR calls, ` +
-        `${(last.totals.bytesUp / 1e6).toFixed(2)} MB up, ${(last.totals.bytesDown / 1e6).toFixed(2)} MB down; scan ${scan?.ms.toFixed(0)} ms (${scan?.note})` +
+        `${(last.totals.bytesUp / 1e6).toFixed(2)} MB up, ${(last.totals.bytesDown / 1e6).toFixed(2)} MB down; scan ${scan?.ms.toFixed(0)} ms (${scan?.note}); the Dust sync ended at ${dust.toFixed(0)} ms` +
         `${last.error === undefined ? "" : `  FAILED: ${last.error}`}\n`,
     );
     failed ||= last.error !== undefined;

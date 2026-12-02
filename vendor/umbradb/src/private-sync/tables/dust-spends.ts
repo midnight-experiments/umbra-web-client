@@ -29,6 +29,7 @@
  * coin from each, and keeps the one whose chain the Dust commitment check confirms.
  *
  * **The index** `file/spends-chunks` is 8 bytes a chunk, the byte where it starts in `file/spends`, little-endian.
+ * {@link spendIndexStarts} reads it whole, or from entry k as a returning wallet reads it.
  *
  * `docs/private-sync/dust/spend-file.md` is the client document. The bytes are the proof of concept's
  * (`shared/dust-file.ts`) for the prefix width 4.
@@ -290,8 +291,14 @@ export function spendIndexEntry(start: number): Uint8Array {
   return entry;
 }
 
-/** The chunk starts `file/spends-chunks` holds. Throws for bytes that are not whole entries, or starts that do not rise. */
-export function spendIndexStarts(bytes: Uint8Array): number[] {
+/**
+ * The chunk starts `file/spends-chunks` holds, from its entry `firstChunk`: the whole index with 0, or the part a
+ * returning wallet reads from entry k (bytes 8 k on) with k, as {@link decodeSpendChunks} takes a range of the file.
+ * Chunk 0 starts at 0 and every other chunk after the one before it, so a part from k > 0 begins above 0. Throws for
+ * bytes that are not whole entries, or starts that do not rise.
+ */
+export function spendIndexStarts(bytes: Uint8Array, firstChunk = 0): number[] {
+  whole(firstChunk, "the chunk the index's bytes begin at");
   if (bytes.length % SPEND_INDEX_ENTRY_BYTES !== 0) throw new RangeError(`file/spends-chunks holds whole entries of ${SPEND_INDEX_ENTRY_BYTES} bytes, got ${bytes.length}`);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const starts: number[] = [];
@@ -299,7 +306,12 @@ export function spendIndexStarts(bytes: Uint8Array): number[] {
     const start = view.getBigUint64(at, true);
     if (start > MAX_SAFE) throw new RangeError(`file/spends-chunks gives a start beyond 2^53: ${start}`);
     const value = Number(start);
-    if (starts.length === 0 ? value !== 0 : value <= starts.at(-1)!) throw new RangeError(`file/spends-chunks gives chunk ${starts.length} the start ${value}, which does not follow ${starts.at(-1) ?? "the file's start"}`);
+    const chunk = firstChunk + starts.length;
+    const follows = starts.length > 0 ? value > starts.at(-1)! : chunk === 0 ? value === 0 : value > 0;
+    if (!follows) {
+      const before = starts.length > 0 ? String(starts.at(-1)) : chunk === 0 ? "the file's start" : `chunk ${chunk - 1}'s start`;
+      throw new RangeError(`file/spends-chunks gives chunk ${chunk} the start ${value}, which does not follow ${before}`);
+    }
     starts.push(value);
   }
   return starts;

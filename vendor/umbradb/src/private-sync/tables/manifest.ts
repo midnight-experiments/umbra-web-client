@@ -252,6 +252,10 @@ export interface NameEntry {
    * whatever its height (`changesSince`).
    */
   readonly changed?: readonly (readonly number[])[];
+  /**
+   * The file's `etag`, as the file route sends it: SHA-256 over the chain's genesis, the ledger era (`eraFirstHeight`,
+   * 0 when absent), the module, the name and the SHA-256 of the file's bytes (`docs/private-sync/common/public-files.md`).
+   */
   readonly etag: string;
 }
 

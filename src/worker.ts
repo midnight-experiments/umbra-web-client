@@ -17,10 +17,12 @@ export type Request =
   /** The ports of the page's scan workers, sent once before the first `open`. */
   | { readonly method: "scan-ports"; readonly ports: readonly MessagePort[] }
   | { readonly method: "sync" }
+  /** The incremental update: the files' missing bytes, the scan, and the private reads only for what it found. */
+  | { readonly method: "update" }
   | { readonly method: "history" }
   | { readonly method: "measure-scan" }
   | { readonly method: "view" }
-  | { readonly method: "follow"; readonly everyHeights: number }
+  | { readonly method: "follow" }
   | { readonly method: "unfollow" }
   /**
    * Starts a transfer's review; nothing reaches the chain. `amount` is in base units. The answer carries the figures
@@ -94,6 +96,9 @@ async function handle(request: Request): Promise<State | undefined> {
     case "sync":
       await wallet!.sync((phases) => post({ event: "phases", phases: phases.map((p) => ({ ...p })) }));
       return state();
+    case "update":
+      await wallet!.update({}, (phases) => post({ event: "phases", phases: phases.map((p) => ({ ...p })) }));
+      return state();
     case "history":
       await wallet!.readSpendPlaces();
       return state();
@@ -103,7 +108,7 @@ async function handle(request: Request): Promise<State | undefined> {
     case "view":
       return state();
     case "follow":
-      wallet!.follow(request.everyHeights, () => post({ event: "change", state: state() }));
+      wallet!.follow(() => post({ event: "change", state: state() }));
       return state();
     case "unfollow":
       wallet!.stopFollowing();
