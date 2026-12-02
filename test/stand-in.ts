@@ -4,7 +4,8 @@
  * `Content-Range` for a range past the end, before any precondition; `412` for an `If-Match` that is not the file's `ETag`.
  */
 
-import { sha256Hex } from "../src/lib/bytes.js";
+import { sha256Hex, toHex } from "../src/lib/bytes.js";
+import { etagOfBytes } from "../src/lib/etag.js";
 
 export interface StandInFile {
   readonly fetch: typeof fetch;
@@ -65,4 +66,95 @@ export function standInFile(content: () => Uint8Array, options: StandInOptions =
     }) as typeof fetch,
   };
   return file;
+}
+
+/** A request a stand-in server received, and its answer's status. */
+export interface StandInRequest {
+  readonly path: string;
+  readonly range: string | null;
+  readonly ifMatch: string | null;
+  status: number;
+}
+
+/**
+ * A stand-in for one sync module of a server at a height that a test moves: its manifest (`manifest(height)`, as JSON)
+ * and its files at that height (`files[name](height)`), each answered as the core's binary route answers. Every request
+ * is kept. `manifestHeight` lets the manifest lag behind the files, as a second server behind one address does.
+ */
+export class StandInModule {
+  height: number;
+  manifestHeight: number | undefined;
+  readonly requests: StandInRequest[] = [];
+  /** Called after each file answer with the count of file answers so far. */
+  afterFileAnswer?: (answers: number) => void;
+  #fileAnswers = 0;
+
+  constructor(
+    readonly module: string,
+    height: number,
+    readonly files: Record<string, (height: number) => Uint8Array>,
+    readonly manifest: (height: number) => Promise<Record<string, unknown>>,
+    /** Each file's `ETag`: the file etag of the chain's genesis and era, the module and the name. */
+    readonly etagOf: (name: string, bytes: Uint8Array) => Promise<string>,
+    readonly options: StandInOptions = {},
+  ) {
+    this.height = height;
+  }
+
+  readonly fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace(/^\/+/, "");
+    const headers = new Headers(init?.headers);
+    const request: StandInRequest = { path, range: headers.get("range"), ifMatch: headers.get("if-match"), status: 0 };
+    this.requests.push(request);
+    let answer: Response;
+    if (path === `${this.module}/manifest`) {
+      answer = new Response(JSON.stringify(await this.manifest(this.manifestHeight ?? this.height)), { status: 200, headers: { "content-type": "application/json" } });
+    } else if (path.startsWith(`${this.module}/file/`) && this.files[path.slice(`${this.module}/file/`.length)] !== undefined) {
+      const name = path.slice(`${this.module}/file/`.length);
+      const bytes = this.files[name]!(this.height);
+      answer = await fileAnswer(bytes, request.range, request.ifMatch, { ...this.options, etag: (b) => this.etagOf(name, b) });
+      this.afterFileAnswer?.(++this.#fileAnswers);
+    } else answer = new Response(JSON.stringify({ error: { code: "not-found", message: path } }), { status: 404 });
+    request.status = answer.status;
+    return answer;
+  }) as typeof fetch;
+
+  /** The requests since the `from`-th, as `GET path range` lines. */
+  lines(from = 0): string[] {
+    return this.requests.slice(from).map((r) => `${r.path}${r.range === null ? "" : ` ${r.range}`}${r.ifMatch === null ? "" : " if-match"} ${r.status}`);
+  }
+}
+
+/** A deterministic byte string: `length` bytes drawn from `seed`. */
+export function drawn(seed: number, length: number): Uint8Array {
+  const out = new Uint8Array(length);
+  let x = (seed * 2654435761) >>> 0 || 1;
+  for (let i = 0; i < length; i++) {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    out[i] = x & 0xff;
+  }
+  return out;
+}
+
+/** The manifest of height h of a chain of `genesis` whose files are `of`, in the ipir-sp-1 profile's shapes. */
+export async function shieldedManifest(genesis: string, h: number, of: Record<string, (h: number) => Uint8Array>, withPaths = true): Promise<Record<string, unknown>> {
+  const etag = (name: string) => etagOfBytes({ genesis, era: 0, module: "mod-shielded", name }, of[name]!(h));
+  return {
+    format: 1,
+    genesis,
+    height: h,
+    blockHash: toHex(drawn(h + 7, 32)),
+    blockTime: "2026-12-01T00:00:00Z",
+    oldestHeight: h,
+    globalTtl: 1209600,
+    profile: { name: "ipir-sp-1", ring: 2048, cellBytes: 2, maxRows: 32768, maxCells: 1073741824, callRequests: 32 },
+    commitments: { fileBytes: 36, tableBytes: 98, entries: of.commitments!(h).length / 36, tables: 1, rows: 2048, cols: 2048, etag: await etag("commitments") },
+    nullifiers: { fileBytes: 7, tableBytes: 33, entries: of.nullifiers!(h).length / 7, tables: 1, rows: 2048, cols: 2048, etag: await etag("nullifiers") },
+    ...(withPaths
+      ? { paths: { fileBytes: 32, tableBytes: 8192, tables: 1, rows: 2048, cols: 4096, root: toHex(drawn(h + 11, 32)), openRoot: toHex(drawn(h + 13, 32)), etag: await etag("paths") } }
+      : {}),
+  };
 }

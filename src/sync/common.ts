@@ -48,6 +48,9 @@ export function kernelTreeHash(kernel: Kernel): TreeHash {
   return { leaf: degrade, node: (left, right) => kernel.hash2(left, right) };
 }
 
+/** How long after a manifest was read the wallet still starts its calls at that manifest's height. */
+export const MANIFEST_FRESH_MS = 45_000;
+
 /** A sync that must start again from the manifest: the chain or the era changed, or the server moved past the height. */
 export class Restart extends Error {
   override readonly name = "Restart";

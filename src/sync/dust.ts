@@ -1,26 +1,35 @@
 /**
- * Dust sync against `mod-dust`, as the client documents give it. At every sync, at one height:
+ * Dust sync against `mod-dust`, as the client documents give it. At every sync:
  *
- * 1. the latest manifest: its genesis and its ledger era checked (a new era drops everything held);
- * 2. the public files from the counts held: the first-coins map, its change log (a returning wallet), the spend file
- *    from the chunk holding its next entry with the index `spends-chunks`, the group roots of both trees;
+ * 1. a wallet with no genesis yet (its first sync) reads the latest manifest first: its genesis and ledger era are part
+ *    of each file's `etag`;
+ * 2. the public files by their tails, at the same time, from the bytes held: the first-coins map, its change log (a
+ *    returning wallet), the spend file from the start of the chunk holding its next entry (after that chunk's entry of
+ *    `spends-chunks`), the group roots of the commitment tree; each copy held from byte 0 checked against the `ETag`
+ *    of the answer that reached the file's end;
  * 3. the map scanned with the wallet's Dust public key: every match is a candidate;
- * 4. the masks of every block served of `paths`, `first-coins` and `generation-paths` (a returning wallet: the blocks
+ * 4. the latest manifest: its genesis and ledger era checked (a new era drops everything held); the files brought to
+ *    its counts, and the generation tree's group roots read under its `etag` (`If-Match`): they change in place;
+ * 5. the masks of every block served of `paths`, `first-coins` and `generation-paths` (a returning wallet: the blocks
  *    `changesSince` lists);
- * 5. one padded call to `first-coins` for the candidates' records;
- * 6. the walk, with no call: from each chain's coin through the spend file, every entry whose 4 bytes are the coin's
+ * 6. one padded call to `first-coins` for the candidates' records;
+ * 7. the walk, with no call: from each chain's coin through the spend entries, every entry whose 4 bytes are the coin's
  *    nullifier's opening a branch, every coin reached kept;
- * 7. one padded call to `paths` for the groups of every coin kept: a coin passes when its slot holds the commitment the
+ * 8. one padded call to `paths` for the groups of every coin kept: a coin passes when its slot holds the commitment the
  *    wallet computed; each chain ends at the last coin that passed, whose path is checked against the manifest's root;
- * 8. one padded call to `generation-paths` for the groups of the chains' generation records, each slot checked against
+ * 9. one padded call to `generation-paths` for the groups of the chains' generation records, each slot checked against
  *    the leaf the wallet hashes from its own record and key, each path against the manifest's root.
  *
  * The three calls are sent at every sync, whatever the wallet found, so their number and time say nothing of it.
+ *
+ * The spend file is kept as its bytes, as read from the server, and decoded into memory at each start; the entries a
+ * topic message brings are held in memory only, and the bytes kept change only by a read of the file.
  */
 
 import type { DustGenerationInfo, DustParameters as LedgerDustParameters, QualifiedDustOutput } from "@midnightntwrk/ledger-v9";
 
-import { bigIntToLe, equalBytes, fromHex, sha256Hex, toHex } from "../lib/bytes.js";
+import { bigIntToLe, equalBytes, fromHex, toHex } from "../lib/bytes.js";
+import { etagOfBytes, type FileEtagContext } from "../lib/etag.js";
 import {
   changesSince,
   decodeDateMap,
@@ -45,14 +54,18 @@ import {
   servesTable,
   SPEND_CHUNK_ENTRIES,
   SPEND_INDEX_ENTRY_BYTES,
+  type SpendChunk,
+  spendChunkEnd,
   type TreeId,
   UpperMemo,
   withSpentTime,
 } from "../lib/umbradb.js";
 import { describeCalls, downloadMasks, type MaskStore, readRecords } from "../pir/reader.js";
 import type { Ledger } from "../platform/types.js";
+import { FileShrank, MovedOn } from "../net/http.js";
 import type { Storage } from "../storage/storage.js";
-import { appended, checkGenesis, kernelTreeHash, Restart, startPointer, type SyncContext, withCurrentManifest, withRestarts } from "./common.js";
+import { appended, checkGenesis, kernelTreeHash, MANIFEST_FRESH_MS, Restart, startPointer, type SyncContext, withCurrentManifest, withRestarts } from "./common.js";
+import { EtagMismatch, type FileTask, type FilesRead, readFile, readFiles } from "./files.js";
 
 /** A Dust coin of the wallet, as the ledger's `QualifiedDustOutput` without its owner (the wallet's key). */
 export interface DustCoin {
@@ -95,12 +108,18 @@ export interface DustChain {
   sentIn?: string;
 }
 
+/** The layout of what a Dust wallet stores: a stored state of another is dropped, and the next sync starts from nothing. */
+const DUST_STORE_VERSION = 2;
+
 interface DustState {
+  version: number;
   genesis: string;
   eraFirstHeight: number;
   manifest: Manifest | null;
   /** The first entry held of `spends` (a multiple of 4,096) and of `first-coins`. */
   start: [number, number];
+  /** The byte of `file/spends` the bytes kept begin at: chunk `start[0] / 4,096`'s start (0 from the first entry). */
+  spendsFrom: number;
   /** Entries of the map scanned, from the file's start. */
   scanned: number;
   /** Entries of the change log applied; undefined until the first read of the wallet's records. */
@@ -110,7 +129,18 @@ interface DustState {
   chains: DustChain[];
 }
 
-const emptyState = (): DustState => ({ genesis: "", eraFirstHeight: -1, manifest: null, start: [0, 0], scanned: 0, changesHeld: undefined, candidates: [], chains: [] });
+const emptyState = (): DustState => ({
+  version: DUST_STORE_VERSION,
+  genesis: "",
+  eraFirstHeight: -1,
+  manifest: null,
+  start: [0, 0],
+  spendsFrom: 0,
+  scanned: 0,
+  changesHeld: undefined,
+  candidates: [],
+  chains: [],
+});
 
 /** The spend file's entries held, one column a value, from entry `first`. */
 export interface SpendColumns {
@@ -131,6 +161,65 @@ function grow<T extends Uint32Array | Float64Array>(held: T, count: number, more
   return out;
 }
 
+/** A chunk's 4-byte prefixes as little-endian words, from its entry `skip` on. */
+function words(chunk: SpendChunk, skip = 0): Uint32Array {
+  const out = new Uint32Array(chunk.count - skip);
+  const p = chunk.prefixes;
+  for (let i = skip; i < chunk.count; i++) {
+    const at = i * 4;
+    out[i - skip] = (p[at]! | (p[at + 1]! << 8) | (p[at + 2]! << 16) | (p[at + 3]! << 24)) >>> 0;
+  }
+  return out;
+}
+
+/** `held`'s first `count` entries, then `chunks`' entries from entry `count` of the file on (entries already held skipped). */
+export function withChunks(held: SpendColumns, count: number, chunks: readonly SpendChunk[]): SpendColumns {
+  let n = count - held.first;
+  const out: SpendColumns = { first: held.first, prefixes: held.prefixes.subarray(0, n), declaredTimes: held.declaredTimes.subarray(0, n), positions: held.positions.subarray(0, n), fees: held.fees.slice(0, n) };
+  for (const c of chunks) {
+    const skip = Math.max(0, held.first + n - c.first);
+    if (skip >= c.count) continue;
+    if (c.first + skip !== held.first + n) throw new RangeError(`spend entries from ${c.first + skip} do not follow the ${held.first + n} held`);
+    out.prefixes = grow(out.prefixes, n, words(c, skip));
+    out.declaredTimes = grow(out.declaredTimes, n, c.declaredTimes.slice(skip));
+    out.positions = grow(out.positions, n, c.positions.slice(skip));
+    out.fees.push(...c.fees.slice(skip));
+    n += c.count - skip;
+  }
+  return out;
+}
+
+/** The first `count` entries of the file in `spends` (a view: no copy of the typed columns). */
+export function spendsUpTo(spends: SpendColumns, count: number): SpendColumns {
+  const n = Math.max(0, Math.min(spends.prefixes.length, count - spends.first));
+  if (n === spends.prefixes.length) return spends;
+  return { first: spends.first, prefixes: spends.prefixes.subarray(0, n), declaredTimes: spends.declaredTimes.subarray(0, n), positions: spends.positions.subarray(0, n), fees: spends.fees.slice(0, n) };
+}
+
+/** The spend file's bytes kept, decoded: the entries, and where each chunk begins in the bytes. */
+export interface DecodedSpends {
+  readonly columns: SpendColumns;
+  /** Byte offsets, in the bytes, of each chunk they hold. */
+  readonly offsets: number[];
+  /** The file's entries the bytes hold, counted from the file's first. */
+  readonly entries: number;
+}
+
+/**
+ * Decodes the spend file's bytes as kept, from chunk `firstChunk`'s start: what a wallet does at each start. Throws
+ * for bytes that are not whole chunks of the file from that chunk on.
+ */
+export function decodeSpendBytes(bytes: Uint8Array, firstChunk: number): DecodedSpends {
+  const first = firstChunk * SPEND_CHUNK_ENTRIES;
+  // The same checks as a range read from chunk `firstChunk`: it begins there, each chunk follows the one before it,
+  // and every chunk but the last is full.
+  const chunks = bytes.length === 0 ? [] : decodeSpendChunks(bytes, firstChunk);
+  const offsets: number[] = [];
+  for (let at = 0; at < bytes.length; at = spendChunkEnd(bytes, at).end) offsets.push(at);
+  const columns = withChunks(emptySpends(first), first, chunks);
+  return { columns, offsets, entries: first + columns.prefixes.length };
+}
+
 export interface DustSummary {
   readonly height: number;
   readonly blockTime: string;
@@ -143,13 +232,24 @@ export interface DustSummary {
   readonly moved: number;
   readonly pending: number;
   readonly first: boolean;
+  /** The manifest's height when the topic's files hold exactly its counts (`spends` at least them), else null. */
+  readonly filesAt: number | null;
 }
 
 export class DustWallet {
   state: DustState = emptyState();
   /** `file/first-coins` from entry `start[1]`. */
   map: Uint8Array = new Uint8Array(0);
+  /** `file/spends` as read from the server, from byte `state.spendsFrom`: what is stored. */
+  spendBytes: Uint8Array = new Uint8Array(0);
+  /** Where each chunk the bytes hold begins in them. */
+  spendOffsets: number[] = [];
+  /** The file's entries the bytes hold (from the file's first). */
+  spendsStored = 0;
+  /** The spend entries in memory: the bytes decoded, and the entries the topic's messages brought after them. */
   spends: SpendColumns = emptySpends();
+  /** How long the last decode of the stored bytes took, in milliseconds. */
+  decodeMs = 0;
   /** `file/paths`: the Dust commitment tree's full groups' roots. */
   roots: Uint8Array = new Uint8Array(0);
   /** `file/generation-paths`: the generation tree's full groups' roots, as at the copy's height. */
@@ -186,27 +286,54 @@ export class DustWallet {
   async load(): Promise<void> {
     const state = await this.storage.get<DustState>(`${this.prefix}/state`);
     if (state === undefined) return;
+    if (state.version !== DUST_STORE_VERSION) {
+      // Stored by an earlier layout (the spend entries decoded): dropped, and the next sync starts from nothing.
+      await this.reset();
+      return;
+    }
     this.state = state;
     this.map = (await this.storage.get<Uint8Array>(`${this.prefix}/map`)) ?? new Uint8Array(0);
-    this.spends = (await this.storage.get<SpendColumns>(`${this.prefix}/spends`)) ?? emptySpends(state.start[0]);
+    this.setSpendBytes((await this.storage.get<Uint8Array>(`${this.prefix}/spend-bytes`)) ?? new Uint8Array(0));
     this.roots = (await this.storage.get<Uint8Array>(`${this.prefix}/roots`)) ?? new Uint8Array(0);
     this.generationRoots = (await this.storage.get<Uint8Array>(`${this.prefix}/generation-roots`)) ?? new Uint8Array(0);
     this.masks = (await this.storage.get<MaskStore>(`${this.prefix}/masks`)) ?? new Map();
   }
 
+  /** Keeps `bytes` as the spend file from byte `state.spendsFrom`, and decodes them into memory. */
+  setSpendBytes(bytes: Uint8Array): void {
+    const started = performance.now();
+    const decoded = decodeSpendBytes(bytes, this.state.start[0] / SPEND_CHUNK_ENTRIES);
+    this.decodeMs = performance.now() - started;
+    this.spendBytes = bytes;
+    this.spendOffsets = decoded.offsets;
+    this.spendsStored = decoded.entries;
+    this.spends = decoded.columns;
+  }
+
   async save(): Promise<void> {
     await this.storage.set(`${this.prefix}/map`, this.map);
-    await this.storage.set(`${this.prefix}/spends`, this.spends);
+    await this.storage.set(`${this.prefix}/spend-bytes`, this.spendBytes);
     await this.storage.set(`${this.prefix}/roots`, this.roots);
     await this.storage.set(`${this.prefix}/generation-roots`, this.generationRoots);
     await this.storage.set(`${this.prefix}/masks`, this.masks);
     await this.storage.set(`${this.prefix}/state`, this.state);
   }
 
+  /** The files and the scan's findings, without the rest: what the topic's messages and tail reads change. */
+  async saveFiles(): Promise<void> {
+    await this.storage.set(`${this.prefix}/map`, this.map);
+    await this.storage.set(`${this.prefix}/spend-bytes`, this.spendBytes);
+    await this.storage.set(`${this.prefix}/roots`, this.roots);
+    if (this.state.manifest !== null) await this.storage.set(`${this.prefix}/state`, this.state);
+  }
+
   /** Drops everything held: a new chain, or a new ledger era. */
   async reset(): Promise<void> {
     this.state = emptyState();
     this.map = new Uint8Array(0);
+    this.spendBytes = new Uint8Array(0);
+    this.spendOffsets = [];
+    this.spendsStored = 0;
     this.spends = emptySpends();
     this.roots = new Uint8Array(0);
     this.generationRoots = new Uint8Array(0);
@@ -337,79 +464,186 @@ export function syncDust(ctx: SyncContext, wallet: DustWallet): Promise<DustSumm
   );
 }
 
-async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSummary> {
-  const { platform, client, meter, keys, options } = ctx;
-  const { ledger } = platform;
-  const owner = keys.dustPublicKey!;
-  const ownerBytes = bigIntToLe(owner, 32);
-  const copy = wallet.state.manifest;
-  const first = copy === null;
+const MODULE = "mod-dust";
 
-  let m = await meter.phase("dust · manifest", async (note) => {
-    const manifest = await client.latestManifest();
-    checkGenesis(manifest, options.expectedGenesis);
-    note(`height ${manifest.height}, era from ${manifest.eraFirstHeight}`);
+/** The `etag` context of a file of the wallet's chain and era. */
+const etagContext = (wallet: DustWallet, name: string): FileEtagContext => ({ genesis: wallet.state.genesis, era: wallet.state.eraFirstHeight, module: MODULE, name });
+
+/** The latest manifest, as phase `dust · manifest`: of the chain and the era the wallet holds, with the files it reads. */
+function readManifest(ctx: SyncContext, wallet: DustWallet, why = ""): Promise<Manifest> {
+  return ctx.meter.phase("dust · manifest", async (note) => {
+    const manifest = await ctx.client.latestManifest();
+    checkManifest(ctx, wallet, manifest);
+    note(`height ${manifest.height}, era from ${manifest.eraFirstHeight}${why === "" ? "" : `, ${why}`}`);
     return manifest;
   });
-  if (m.eraFirstHeight === undefined) throw new Error("the mod-dust manifest names no ledger era");
-  if (!first && copy.genesis !== m.genesis) throw new Restart("genesis", "the server's genesis is not the copy's");
-  if (!first && copy.eraFirstHeight !== m.eraFirstHeight) throw new Restart("era", `a new ledger era starts at ${m.eraFirstHeight}`);
+}
+
+function checkManifest(ctx: SyncContext, wallet: DustWallet, manifest: Manifest): void {
+  checkGenesis(manifest, ctx.options.expectedGenesis);
+  if (manifest.eraFirstHeight === undefined) throw new Error("the mod-dust manifest names no ledger era");
+  if (wallet.state.genesis !== "" && manifest.genesis !== wallet.state.genesis) throw new Restart("genesis", "the server's genesis is not the copy's");
+  if (wallet.state.genesis !== "" && manifest.eraFirstHeight !== wallet.state.eraFirstHeight) throw new Restart("era", `a new ledger era starts at ${manifest.eraFirstHeight}`);
   for (const name of ["spends", "paths", "first-coins", "first-coins-changes", "generation-paths"]) {
-    if (m.names[name] === undefined) throw new Error(`the server's mod-dust serves no ${name}: Dust cannot be synced from it`);
+    if (manifest.names[name] === undefined) throw new Error(`the server's mod-dust serves no ${name}: Dust cannot be synced from it`);
   }
-  wallet.state.genesis = m.genesis;
-  wallet.state.eraFirstHeight = m.eraFirstHeight;
+  wallet.state.genesis = manifest.genesis;
+  wallet.state.eraFirstHeight = manifest.eraFirstHeight;
+}
 
-  if (first && options.startDate !== undefined && m.names["date-map"] !== undefined && wallet.map.length === 0 && wallet.spends.prefixes.length === 0) {
-    await meter.phase("dust · date map", async (note) => {
-      const map = decodeDateMap(await client.fileWhole("date-map", m.names["date-map"]!.etag));
-      const [spends, firstCoins] = startPointer(map, options.startDate!, options.stepBackDays);
-      // The spend file is read from the start of the chunk holding the pointer's entry.
-      const chunkStart = Math.floor(spends / SPEND_CHUNK_ENTRIES) * SPEND_CHUNK_ENTRIES;
-      wallet.state.start = [chunkStart, firstCoins];
-      wallet.state.scanned = firstCoins;
-      wallet.spends = { ...wallet.spends, first: chunkStart };
-      note(`${map.pointers.length} days; start at spends ${spends} (chunk from ${chunkStart}), first coins ${firstCoins}`);
-    });
+/**
+ * Brings the spend entries held to the file's end: the entry of `spends-chunks` of the chunk holding the next entry
+ * the bytes kept lack (chunk c, ⌊e / 4,096⌋), then `file/spends` from that chunk's start to the end, each further
+ * range under the first answer's `ETag`; a `412` (a block rewrote the chunk still filling between two answers) reads
+ * again from that chunk's start. The bytes kept become those before chunk c and the bytes read; held from the first
+ * entry, they are checked against the `ETag` of the answer that reached the file's end. The entries in memory are the
+ * bytes decoded, and those a topic message brought after them. Returns the entries the bytes gained.
+ */
+export async function readSpendsTail(ctx: SyncContext, wallet: DustWallet): Promise<{ added: number; checked: boolean }> {
+  const firstChunk = wallet.state.start[0] / SPEND_CHUNK_ENTRIES;
+  const stored = wallet.spendsStored;
+  const chunk = Math.floor(stored / SPEND_CHUNK_ENTRIES);
+  const k = chunk - firstChunk;
+  // Where chunk c begins in the bytes kept: a chunk held in part, or the end of the full chunks.
+  const local = k < wallet.spendOffsets.length ? wallet.spendOffsets[k]! : wallet.spendBytes.length;
+  const index = await ctx.client.tail("spends-chunks", chunk * SPEND_INDEX_ENTRY_BYTES, { align: SPEND_INDEX_ENTRY_BYTES });
+  if (index.bytes.length === 0) {
+    // Chunk c is not opened: nothing new, unless the bytes kept hold part of it.
+    if (local < wallet.spendBytes.length) throw new FileShrank("spends-chunks", (chunk + 1) * SPEND_INDEX_ENTRY_BYTES, index.size);
+    return { added: 0, checked: false };
   }
+  const start = Number(new DataView(index.bytes.buffer, index.bytes.byteOffset, 8).getBigUint64(0, true));
+  if (!Number.isSafeInteger(start) || (chunk === 0) !== (start === 0)) throw new Error(`file/spends-chunks gives chunk ${chunk} the start ${start}`);
+  if (wallet.spendBytes.length === 0 && stored === wallet.state.start[0]) wallet.state.spendsFrom = start;
+  if (wallet.state.spendsFrom + local !== start) {
+    throw new EtagMismatch("spends", `chunk ${chunk} at byte ${wallet.state.spendsFrom + local} of the bytes kept`, `spends-chunks gives ${start}`);
+  }
+  let tail;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      tail = await ctx.client.tail("spends", start, { pinAfterFirst: true });
+      break;
+    } catch (error) {
+      if (!(error instanceof MovedOn) || attempt >= 8) throw error;
+      ctx.log(`file/spends moved on between two answers: read again from chunk ${chunk}'s start`);
+    }
+  }
+  if (tail.bytes.length === 0 && local < wallet.spendBytes.length) throw new FileShrank("spends", wallet.state.spendsFrom + wallet.spendBytes.length, tail.size);
+  const chunks = tail.bytes.length === 0 ? [] : decodeSpendChunks(tail.bytes, chunk);
+  const bytes = appended(wallet.spendBytes.subarray(0, local).slice(), tail.bytes);
+  let checked = false;
+  if (wallet.state.spendsFrom === 0 && tail.reachedEnd) {
+    const mine = await etagOfBytes(etagContext(wallet, "spends"), bytes);
+    if (mine !== tail.etag) throw new EtagMismatch("spends", mine, tail.etag);
+    checked = true;
+  }
+  // Kept: the bytes, where their chunks begin, and the entries in memory (the topic's past the read kept after it).
+  const offsets = wallet.spendOffsets.slice(0, k);
+  for (let at = 0; at < tail.bytes.length; at = spendChunkEnd(tail.bytes, at).end) offsets.push(local + at);
+  const entries = chunk * SPEND_CHUNK_ENTRIES + chunks.reduce((n, c) => n + c.count, 0);
+  const memory = wallet.spends;
+  let columns = withChunks(memory, chunk * SPEND_CHUNK_ENTRIES, chunks);
+  if (memory.first + memory.prefixes.length > entries) {
+    const n = entries - memory.first;
+    const rest = { first: entries, prefixes: memory.prefixes.subarray(n), declaredTimes: memory.declaredTimes.subarray(n), positions: memory.positions.subarray(n), fees: memory.fees.slice(n) };
+    columns = {
+      first: columns.first,
+      prefixes: grow(columns.prefixes, columns.prefixes.length, rest.prefixes),
+      declaredTimes: grow(columns.declaredTimes, columns.declaredTimes.length, rest.declaredTimes),
+      positions: grow(columns.positions, columns.positions.length, rest.positions),
+      fees: [...columns.fees, ...rest.fees],
+    };
+  }
+  const added = entries - stored;
+  wallet.spendBytes = bytes;
+  wallet.spendOffsets = offsets;
+  wallet.spendsStored = entries;
+  wallet.spends = columns;
+  return { added, checked };
+}
 
-  // The public files, from the counts held.
-  const mapBefore = wallet.mapHeld;
-  const spendsBefore = wallet.spendsHeld;
-  let changeRange: Uint8Array = new Uint8Array(0);
-  m = await meter.phase("dust · files", async (note) => {
-    const done = await withCurrentManifest(client, m, async (now) => {
-      const fc = now.names["first-coins"]!;
-      wallet.map = appended(
-        wallet.map,
-        await client.fileRange("first-coins", wallet.mapHeld * FIRST_COIN_MAP_ENTRY_BYTES, fc.entries! * FIRST_COIN_MAP_ENTRY_BYTES, fc.etag, FIRST_COIN_MAP_ENTRY_BYTES),
-      );
-      // The change log: only a wallet that holds a count reads it, from that count.
-      const changes = now.names["first-coins-changes"]!;
-      const held = wallet.state.changesHeld;
-      if (held !== undefined && changes.entries! > held + changeRange.length / FIRST_COIN_CHANGE_BYTES) {
-        const from = held * FIRST_COIN_CHANGE_BYTES + changeRange.length;
-        changeRange = appended(changeRange, await client.fileRange("first-coins-changes", from, changes.entries! * FIRST_COIN_CHANGE_BYTES, changes.etag, FIRST_COIN_CHANGE_BYTES));
-      }
-      await readSpends(ctx, wallet, now);
-      const full = groupsOf(now, "paths").fullGroups;
-      wallet.roots = appended(wallet.roots, await client.fileRange("paths", wallet.roots.length, full * NODE_BYTES, now.names.paths!.etag, NODE_BYTES));
-      await readGenerationRoots(ctx, wallet, copy, now);
-    });
-    const checks: string[] = [];
-    if (wallet.state.start[1] === 0) checks.push(await etagCheck("first-coins", wallet.map, done.names["first-coins"]!.etag));
-    checks.push(await etagCheck("paths", wallet.roots, done.names.paths!.etag));
-    checks.push(await etagCheck("generation-paths", wallet.generationRoots, done.names["generation-paths"]!.etag));
-    note(
-      `first coins ${mapBefore} → ${wallet.mapHeld}, spends ${spendsBefore} → ${wallet.spendsHeld}, change log +${changeRange.length / FIRST_COIN_CHANGE_BYTES}, ` +
-        `group roots ${wallet.roots.length / NODE_BYTES} and ${wallet.generationRoots.length / NODE_BYTES}; etag checked: ${checks.join(", ")}`,
-    );
-    return done;
-  });
-  const parameters = dustParameters(ledger, m);
+/** Clears the spend entries kept, back to the chunk the wallet starts at: the file is read again from there. */
+function clearSpends(wallet: DustWallet): void {
+  wallet.spendBytes = new Uint8Array(0);
+  wallet.spendOffsets = [];
+  wallet.spendsStored = wallet.state.start[0];
+  wallet.spends = emptySpends(wallet.state.start[0]);
+}
 
-  // The map's new entries against the wallet's key; the change log's entries of its own records.
-  const newCandidates = await meter.phase("dust · scan", async (note) => {
+/**
+ * The files at the same time, by their tails from the counts held, or to the manifest's counts when one is given
+ * (closed ranges, `spends` to its end; a file that already holds them is not read). `changes` gathers the change log's
+ * new entries, applied by the scan.
+ */
+function readDustFiles(ctx: SyncContext, wallet: DustWallet, changes: { bytes: Uint8Array }, to?: Manifest): Promise<FilesRead> {
+  const file = (name: string, align: number, offset: () => number, get: () => Uint8Array, set: (bytes: Uint8Array) => void, count: number | undefined, again?: () => void): FileTask | undefined => {
+    const end = count === undefined ? undefined : count * align;
+    if (end !== undefined && offset() + get().length >= end) return undefined;
+    const run = async (held: Uint8Array) => {
+      const read = await readFile(ctx, { name, bytes: held, offset: offset(), align }, etagContext(wallet, name), end);
+      set(read.bytes);
+      return read;
+    };
+    return {
+      name,
+      read: () => run(get()),
+      again: async () => {
+        again?.();
+        return run(new Uint8Array(0));
+      },
+    };
+  };
+  const tasks: (FileTask | undefined)[] = [
+    file("first-coins", FIRST_COIN_MAP_ENTRY_BYTES, () => wallet.state.start[1] * FIRST_COIN_MAP_ENTRY_BYTES, () => wallet.map, (b) => (wallet.map = b), to?.names["first-coins"]?.entries, () => {
+      // The map read again from where it begins: it is scanned again.
+      wallet.state.scanned = wallet.state.start[1];
+    }),
+    // The change log: only a wallet that holds a count reads it, from that count; its bytes are not kept.
+    wallet.state.changesHeld === undefined
+      ? undefined
+      : file("first-coins-changes", FIRST_COIN_CHANGE_BYTES, () => wallet.state.changesHeld! * FIRST_COIN_CHANGE_BYTES, () => changes.bytes, (b) => (changes.bytes = b), to?.names["first-coins-changes"]?.entries),
+    file("paths", NODE_BYTES, () => 0, () => wallet.roots, (b) => (wallet.roots = b), to === undefined ? undefined : groupsOf(to, "paths").fullGroups),
+    to !== undefined && wallet.spendsHeld >= to.names.spends!.entries!
+      ? undefined
+      : {
+          name: "spends",
+          read: async () => {
+            const read = await readSpendsTail(ctx, wallet);
+            return { bytes: wallet.spendBytes, added: read.added, checked: read.checked };
+          },
+          again: async () => {
+            clearSpends(wallet);
+            const read = await readSpendsTail(ctx, wallet);
+            return { bytes: wallet.spendBytes, added: read.added, checked: read.checked };
+          },
+        },
+  ];
+  return readFiles(
+    ctx,
+    tasks.filter((t): t is FileTask => t !== undefined),
+    (m) => checkManifest(ctx, wallet, m),
+  );
+}
+
+const heldNow = (wallet: DustWallet, changes: { bytes: Uint8Array }) => ({
+  map: wallet.mapHeld,
+  spends: wallet.spendsHeld,
+  changes: changes.bytes.length / FIRST_COIN_CHANGE_BYTES,
+  roots: wallet.roots.length / NODE_BYTES,
+});
+
+function filesNote(wallet: DustWallet, before: ReturnType<typeof heldNow>, changes: { bytes: Uint8Array }, read: FilesRead): string {
+  return (
+    `first coins ${before.map} → ${wallet.mapHeld}, spends ${before.spends} → ${wallet.spendsHeld}, change log +${changes.bytes.length / FIRST_COIN_CHANGE_BYTES - before.changes}, ` +
+    `group roots ${before.roots} → ${wallet.roots.length / NODE_BYTES}; etag checked: ${read.checked.join(", ") || "none"}` +
+    (read.again.length > 0 ? `; read again from the start: ${read.again.join(", ")}` : "")
+  );
+}
+
+/** The map's new entries against the wallet's key; the change log's entries of its own records. Returns the new candidates. */
+function scanPhase(ctx: SyncContext, wallet: DustWallet, changes: { bytes: Uint8Array }): Promise<number> {
+  const ownerBytes = bigIntToLe(ctx.keys.dustPublicKey!, 32);
+  return ctx.meter.phase("dust · scan", async (note) => {
     const from = (wallet.state.scanned - wallet.state.start[1]) * FIRST_COIN_MAP_ENTRY_BYTES;
     const matches = firstCoinMatches(wallet.map.subarray(from), [ownerBytes], wallet.state.scanned);
     const known = new Set([...wallet.state.candidates.map((c) => c.index), ...wallet.state.chains.map((c) => c.index)]);
@@ -418,17 +652,125 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
     const scanned = wallet.mapHeld - wallet.state.scanned;
     wallet.state.scanned = wallet.mapHeld;
     const mine = firstCoinChangesOf(
-      changeRange,
+      changes.bytes,
       wallet.state.chains.map((c) => c.index),
     );
     for (const change of mine) {
       const chain = wallet.state.chains.find((c) => c.index === change.index)!;
       chain.record = withSpentTime(chain.record, change.spentTime);
     }
-    if (wallet.state.changesHeld !== undefined) wallet.state.changesHeld += changeRange.length / FIRST_COIN_CHANGE_BYTES;
-    note(`${scanned} map entries: ${added.length} candidate${added.length === 1 ? "" : "s"}; ${mine.length} change${mine.length === 1 ? "" : "s"} to the wallet's Night records`);
+    if (wallet.state.changesHeld !== undefined) wallet.state.changesHeld += changes.bytes.length / FIRST_COIN_CHANGE_BYTES;
+    const applied = changes.bytes.length / FIRST_COIN_CHANGE_BYTES;
+    changes.bytes = new Uint8Array(0);
+    note(`${scanned} map entries: ${added.length} candidate${added.length === 1 ? "" : "s"}; ${applied} change${applied === 1 ? "" : "s"} read, ${mine.length} to the wallet's Night records`);
     return added.length;
   });
+}
+
+/** Whether the topic's files hold exactly the manifest's counts (`spends` at least: its entries name their place). */
+const exactlyAt = (wallet: DustWallet, m: Manifest): number | null =>
+  wallet.mapHeld === m.names["first-coins"]!.entries! &&
+  (wallet.state.changesHeld === undefined || wallet.state.changesHeld === m.names["first-coins-changes"]!.entries!) &&
+  wallet.spendsHeld >= m.names.spends!.entries!
+    ? m.height
+    : null;
+
+/**
+ * The topic's tail reads, with no manifest, mask or call: the files' tails and the scan of the map's new entries,
+ * whose matches show as incoming until a sync settles them. Returns the entries the topic's files gained.
+ */
+export async function watchDust(ctx: SyncContext, wallet: DustWallet): Promise<number> {
+  if (wallet.state.genesis === "") return 0;
+  const changes = { bytes: new Uint8Array(0) };
+  const before = heldNow(wallet, changes);
+  const changesBefore = wallet.state.changesHeld ?? 0;
+  await ctx.meter.phase("dust · files", async (note) => {
+    const read = await readDustFiles(ctx, wallet, changes);
+    note(filesNote(wallet, before, changes, read));
+  });
+  await scanPhase(ctx, wallet, changes);
+  return wallet.mapHeld - before.map + (wallet.spendsHeld - before.spends) + ((wallet.state.changesHeld ?? 0) - changesBefore);
+}
+
+/**
+ * Puts the files in step with the topic: the latest manifest and the files brought to its counts, then the scan of
+ * what they gained; no mask, no call. Returns the manifest's height when the files then hold its counts, else null.
+ */
+export async function stepDust(ctx: SyncContext, wallet: DustWallet): Promise<number | null> {
+  if (wallet.state.genesis === "") return null;
+  const m = await readManifest(ctx, wallet, "to put the files in step with the topic");
+  const changes = { bytes: new Uint8Array(0) };
+  const before = heldNow(wallet, changes);
+  await ctx.meter.phase("dust · to the manifest", async (note) => {
+    const read = await readDustFiles(ctx, wallet, changes, m);
+    note(filesNote(wallet, before, changes, read));
+  });
+  if (wallet.mapHeld > before.map || changes.bytes.length > 0) await scanPhase(ctx, wallet, changes);
+  return exactlyAt(wallet, m);
+}
+
+async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSummary> {
+  const { platform, client, meter, keys, options } = ctx;
+  const { ledger } = platform;
+  const owner = keys.dustPublicKey!;
+  const copy = wallet.state.manifest;
+  const first = copy === null;
+
+  // A wallet with no genesis reads the manifest first: the files' etags hash its genesis and era.
+  let latest: Manifest | undefined;
+  let readAt = 0;
+  if (wallet.state.genesis === "") {
+    latest = await readManifest(ctx, wallet, "the first: its genesis and era are in every file's etag");
+    readAt = platform.now();
+    const m0 = latest;
+    if (first && options.startDate !== undefined && m0.names["date-map"] !== undefined && wallet.map.length === 0 && wallet.spends.prefixes.length === 0) {
+      await meter.phase("dust · date map", async (note) => {
+        const read = await readFile(ctx, { name: "date-map", bytes: new Uint8Array(0), offset: 0, align: 1 }, etagContext(wallet, "date-map"));
+        const map = decodeDateMap(read.bytes);
+        const [spends, firstCoins] = startPointer(map, options.startDate!, options.stepBackDays);
+        // The spend file is read from the start of the chunk holding the pointer's entry.
+        const chunkStart = Math.floor(spends / SPEND_CHUNK_ENTRIES) * SPEND_CHUNK_ENTRIES;
+        wallet.state.start = [chunkStart, firstCoins];
+        wallet.state.scanned = firstCoins;
+        clearSpends(wallet);
+        note(`${map.pointers.length} days${read.checked ? ", etag checked" : ""}; start at spends ${spends} (chunk from ${chunkStart}), first coins ${firstCoins}`);
+      });
+    }
+  }
+
+  // The public files by their tails, at the same time, then the scan.
+  const changes = { bytes: new Uint8Array(0) };
+  const before = heldNow(wallet, changes);
+  await meter.phase("dust · files", async (note) => {
+    const read = await readDustFiles(ctx, wallet, changes);
+    note(filesNote(wallet, before, changes, read));
+  });
+  let newCandidates = await scanPhase(ctx, wallet, changes);
+
+  // The manifest after the files (the first one again while it is fresh), the files brought to its counts, and the
+  // generation tree's roots under its etag: a `412` there reads the latest manifest and brings the files to it.
+  if (latest === undefined || platform.now() - readAt >= MANIFEST_FRESH_MS) latest = await readManifest(ctx, wallet);
+  const at = heldNow(wallet, changes);
+  const m = await meter.phase("dust · to the manifest", async (note) => {
+    let read: FilesRead | undefined;
+    const done = await withCurrentManifest(client, latest!, async (now) => {
+      checkManifest(ctx, wallet, now);
+      read = await readDustFiles(ctx, wallet, changes, now);
+      await readGenerationRoots(ctx, wallet, copy, now);
+    });
+    const generation = await etagOfBytes(etagContext(wallet, "generation-paths"), wallet.generationRoots);
+    if (generation !== done.names["generation-paths"]!.etag) {
+      throw new Error(`file/generation-paths as read does not give the manifest's etag (${generation} against ${done.names["generation-paths"]!.etag})`);
+    }
+    const ahead = wallet.mapHeld > done.names["first-coins"]!.entries! || wallet.spendsHeld > done.names.spends!.entries!;
+    note(
+      `height ${done.height}: ${read!.added.size === 0 ? `the files hold its counts${ahead ? " and more: this sync uses its counts" : ""}` : filesNote(wallet, at, changes, read!)}; ` +
+        `generation roots ${wallet.generationRoots.length / NODE_BYTES}, etag checked`,
+    );
+    return done;
+  });
+  if (wallet.mapHeld > at.map || changes.bytes.length > 0) newCandidates += await scanPhase(ctx, wallet, changes);
+  const parameters = dustParameters(ledger, m);
 
   await meter.phase("dust · masks", async (note) => {
     const parts = masksToRead(copy, m, wallet);
@@ -444,7 +786,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
       m,
       wallet.masks,
       "first-coins",
-      wallet.state.candidates.map((c) => c.index),
+      wallet.state.candidates.filter((c) => c.index < m.names["first-coins"]!.entries!).map((c) => c.index),
       FIRST_COIN_RECORD_BYTES,
       { padding: options.padding, maxCalls: options.maxCalls },
     );
@@ -463,9 +805,11 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
     readonly root: Reached;
   }
   const walked: Walked[] = [];
+  // The spend entries up to the manifest's count: entries held past it (a manifest behind the files) wait.
+  const spends = spendsUpTo(wallet.spends, m.names.spends!.entries!);
   await meter.phase("dust · walk", async (note) => {
     for (const chain of wallet.state.chains) {
-      walked.push({ chain, candidate: undefined, record: chain.record, root: walk(ledger, ctx, wallet.spends, chain.last, generationInfo(owner, chain.record), parameters) });
+      walked.push({ chain, candidate: undefined, record: chain.record, root: walk(ledger, ctx, spends, chain.last, generationInfo(owner, chain.record), parameters) });
     }
     for (const candidate of wallet.state.candidates) {
       const record = candidateRecords.get(candidate.index);
@@ -478,10 +822,10 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
         candidate.tries++;
         continue;
       }
-      walked.push({ chain: undefined, candidate, record, root: walk(ledger, ctx, wallet.spends, start, generationInfo(owner, record), parameters) });
+      walked.push({ chain: undefined, candidate, record, root: walk(ledger, ctx, spends, start, generationInfo(owner, record), parameters) });
     }
     const reached = walked.reduce((n, w) => n + inOrder(w.root).length, 0);
-    note(`${walked.length} chain${walked.length === 1 ? "" : "s"} through ${wallet.spends.prefixes.length} spend entries: ${reached} coin${reached === 1 ? "" : "s"} reached, no request`);
+    note(`${walked.length} chain${walked.length === 1 ? "" : "s"} through ${spends.prefixes.length} spend entries: ${reached} coin${reached === 1 ? "" : "s"} reached, no request`);
   });
 
   // One padded call to `paths` settles every coin the walk reached.
@@ -518,7 +862,7 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
       const slot = coin.coin.mtIndex % GROUP_SIZE;
       return equalBytes(coin.record.subarray(slot * NODE_BYTES, (slot + 1) * NODE_BYTES), coin.commitment);
     };
-    const roots = { size: leaves, closedRoots: wallet.roots, openRoot: fromHex(m.names.paths!.openRoot!, 32) };
+    const roots = { size: leaves, closedRoots: wallet.roots.subarray(0, groupsOf(m, "paths").fullGroups * NODE_BYTES), openRoot: fromHex(m.names.paths!.openRoot!, 32) };
     const expectedRoot = fromHex(m.names.paths!.root!, 32);
     let failedPaths = 0;
     for (const w of walked) {
@@ -643,57 +987,8 @@ async function syncOnce(ctx: SyncContext, wallet: DustWallet): Promise<DustSumma
     moved,
     pending: wallet.state.candidates.length,
     first,
+    filesAt: exactlyAt(wallet, m),
   };
-}
-
-async function etagCheck(name: string, bytes: Uint8Array, etag: string): Promise<string> {
-  const digest = await sha256Hex(bytes);
-  if (digest !== etag) throw new Error(`file/${name} as read does not hash to the manifest's etag (${digest} against ${etag})`);
-  return name;
-}
-
-/**
- * Brings the spend entries held to the manifest's count: the index's entry of the chunk holding the next entry, then
- * `file/spends` from that chunk's start to the end, the entries already held skipped.
- */
-async function readSpends(ctx: SyncContext, wallet: DustWallet, m: Manifest): Promise<void> {
-  const entries = m.names.spends!.entries!;
-  const held = wallet.spendsHeld;
-  if (entries <= held) return;
-  const chunk = Math.floor(held / SPEND_CHUNK_ENTRIES);
-  const chunks = Math.ceil(entries / SPEND_CHUNK_ENTRIES);
-  // The index has no etag: its first ⌈entries / 4,096⌉ entries are the manifest's, and a chunk's start never changes.
-  // Only the entry of the chunk read from is needed: a little-endian u64. (The library's `spendIndexStarts` takes the
-  // index from its first entry only, so a range that begins at a later chunk is read here.)
-  const index = await ctx.client.fileRange("spends-chunks", chunk * SPEND_INDEX_ENTRY_BYTES, chunks * SPEND_INDEX_ENTRY_BYTES, undefined, SPEND_INDEX_ENTRY_BYTES);
-  const start = Number(new DataView(index.buffer, index.byteOffset, index.byteLength).getBigUint64(0, true));
-  if (!Number.isSafeInteger(start) || (chunk === 0) !== (start === 0)) throw new Error(`file/spends-chunks gives chunk ${chunk} the start ${start}`);
-  // The file's length is not in the manifest: each range is asked to the end, and a `416` ends the read.
-  const bytes = await readToEnd(ctx, "spends", start, m.names.spends!.etag);
-  const decoded = decodeSpendChunks(bytes, chunk);
-  let count = held - wallet.spends.first;
-  const s = wallet.spends;
-  for (const c of decoded) {
-    const skip = Math.max(0, held - c.first);
-    if (skip >= c.count) continue;
-    const words = new Uint32Array(c.count - skip);
-    for (let i = skip; i < c.count; i++) {
-      const at = i * 4;
-      words[i - skip] = (c.prefixes[at]! | (c.prefixes[at + 1]! << 8) | (c.prefixes[at + 2]! << 16) | (c.prefixes[at + 3]! << 24)) >>> 0;
-    }
-    s.prefixes = grow(s.prefixes, count, words);
-    s.declaredTimes = grow(s.declaredTimes, count, c.declaredTimes.slice(skip));
-    s.positions = grow(s.positions, count, c.positions.slice(skip));
-    s.fees.length = count;
-    s.fees.push(...c.fees.slice(skip));
-    count += c.count - skip;
-  }
-  if (wallet.spendsHeld !== entries) throw new Error(`file/spends gave ${wallet.spendsHeld} entries where the manifest names ${entries}`);
-}
-
-/** `file/<name>` from byte `start` to its end, in ranges of the route's limit, each with the same `If-Match`. */
-async function readToEnd(ctx: SyncContext, name: string, start: number, etag: string): Promise<Uint8Array> {
-  return ctx.client.fileFrom(name, start, etag);
 }
 
 /**

@@ -1,0 +1,115 @@
+/**
+ * The public files as the wallet keeps them (`docs/private-sync/common/public-files.md`): each file's tail read from
+ * the bytes held, the copy checked against the answer's `ETag` when it is held from byte 0, and what the wallet does
+ * with a read it cannot keep. The files of a module are read at the same time (FR-017): with no manifest to pin them,
+ * each is read on its own.
+ */
+
+import { etagOfBytes, type FileEtagContext } from "../lib/etag.js";
+import type { Manifest } from "../lib/umbradb.js";
+import { FileShrank } from "../net/http.js";
+import { appended, type SyncContext } from "./common.js";
+
+/** A copy held from byte 0 whose `etag`, computed again with the bytes a read brought, is not the answer's `ETag`. */
+export class EtagMismatch extends Error {
+  override readonly name = "EtagMismatch";
+  constructor(
+    readonly file: string,
+    readonly computed: string,
+    readonly given: string | undefined,
+  ) {
+    super(`file/${file} as held, with the bytes read, has the etag ${computed}, not the answer's ${given ?? "(none)"}`);
+  }
+}
+
+/** Whether a read failed because the copy is not the server's file: the manifest settles what happened. */
+export const notTheFile = (error: unknown): error is EtagMismatch | FileShrank => error instanceof EtagMismatch || error instanceof FileShrank;
+
+/** A file the wallet holds: its bytes from byte `offset` of the file, entries of `align` bytes. */
+export interface HeldFile {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+  /** The byte of the file the copy begins at: 0, or a start date's pointer. */
+  readonly offset: number;
+  readonly align: number;
+}
+
+export interface FileRead {
+  /** The copy with the bytes read appended. */
+  readonly bytes: Uint8Array;
+  /** The bytes the read brought. */
+  readonly added: number;
+  /** Whether the copy was checked against the `ETag` of the answer that reached the file's end. */
+  readonly checked: boolean;
+}
+
+/**
+ * Reads the tail of a file held (to byte `to` for a closed read, which brings a file to a manifest's count), and for a
+ * copy held from byte 0 whose read reached the file's end computes its `etag` again over the copy with the new bytes:
+ * a difference throws {@link EtagMismatch}, a file shorter than the copy {@link FileShrank}, and nothing is returned
+ * to append. A copy held from a date's pointer cannot be checked.
+ */
+export async function readFile(ctx: SyncContext, held: HeldFile, context: FileEtagContext, to?: number): Promise<FileRead> {
+  const tail = await ctx.client.tail(held.name, held.offset + held.bytes.length, { align: held.align, ...(to === undefined ? {} : { to }) });
+  const bytes = appended(held.bytes, tail.bytes);
+  let checked = false;
+  if (held.offset === 0 && tail.reachedEnd) {
+    const mine = await etagOfBytes(context, bytes);
+    if (mine !== tail.etag) throw new EtagMismatch(held.name, mine, tail.etag);
+    checked = true;
+  }
+  return { bytes, added: tail.bytes.length, checked };
+}
+
+/** One file of a module's reads: `read` keeps what it read in the wallet only once it passed; `again` reads the file from where the copy begins. */
+export interface FileTask {
+  readonly name: string;
+  read(): Promise<FileRead | number>;
+  again(): Promise<FileRead | number>;
+}
+
+/** What `readFiles` did: per file the bytes (or entries) added, and the files checked against their `ETag`. */
+export interface FilesRead {
+  readonly added: Map<string, number>;
+  readonly checked: string[];
+  /** Files read again from where the copy begins, after a read that was not the file held. */
+  readonly again: string[];
+}
+
+/**
+ * Reads a module's files at the same time and keeps each read that passed. A file whose read was not the file held
+ * ({@link notTheFile}) is settled after the others: the wallet reads the manifest, and `checkManifest` throws a
+ * `Restart` for another chain or ledger era; otherwise the file is read again from where the copy begins and checked
+ * again, and a second failure is an error. Any other failure is thrown once every read has ended.
+ */
+export async function readFiles(ctx: SyncContext, tasks: readonly FileTask[], checkManifest: (manifest: Manifest) => void): Promise<FilesRead> {
+  const out: FilesRead = { added: new Map(), checked: [], again: [] };
+  const keep = (name: string, read: FileRead | number): void => {
+    if (typeof read === "number") out.added.set(name, read);
+    else {
+      out.added.set(name, read.added);
+      if (read.checked) out.checked.push(name);
+    }
+  };
+  const results = await Promise.allSettled(tasks.map((t) => t.read()));
+  const failed: { task: FileTask; error: unknown }[] = [];
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") keep(tasks[i]!.name, result.value);
+    else failed.push({ task: tasks[i]!, error: result.reason });
+  });
+  if (failed.length === 0) return out;
+  const other = failed.find((f) => !notTheFile(f.error));
+  if (other !== undefined) throw other.error;
+  ctx.log(`${failed.map((f) => (f.error as Error).message).join("; ")}: nothing of it kept, reading the manifest`);
+  checkManifest(await ctx.client.latestManifest());
+  for (const { task } of failed) {
+    try {
+      keep(task.name, await task.again());
+      out.again.push(task.name);
+    } catch (error) {
+      if (notTheFile(error)) throw new Error(`file/${task.name} read again from where the copy begins is still not the file its ETag names: ${error.message}`);
+      throw error;
+    }
+  }
+  return out;
+}

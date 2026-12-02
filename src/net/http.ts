@@ -216,60 +216,25 @@ export class ModuleClient {
   }
 
   /**
-   * Bytes [start, end) of `file/<name>` as the manifest whose `etag` is given describes it, in ranges of at most 8 MiB
-   * that end on a multiple of `align`. Throws {@link MovedOn} on `412`.
+   * Bytes [start, end) of `file/<name>` under the `etag` of the manifest that gave `end` (`generation-paths`, changed
+   * in place), in ranges of at most 8 MiB that end on a multiple of `align`, each with that `etag` in `If-Match`.
+   * Throws {@link MovedOn} on `412`.
    */
-  async fileRange(name: string, start: number, end: number, etag: string | undefined, align = 1, progress?: (done: number, total: number) => void): Promise<Uint8Array> {
+  async fileRange(name: string, start: number, end: number, etag: string, align = 1): Promise<Uint8Array> {
     if (end <= start) return new Uint8Array(0);
     const out = new Uint8Array(end - start);
     const step = Math.max(align, Math.floor(FILE_READ_BYTES / align) * align);
     for (let at = start; at < end; at += step) {
       const last = Math.min(end, at + step);
-      const headers: Record<string, string> = { range: `bytes=${at}-${last - 1}` };
-      if (etag !== undefined) headers["if-match"] = `"${etag}"`;
+      const headers = { range: `bytes=${at}-${last - 1}`, "if-match": `"${etag}"` };
       const bytes = await this.#bytes("GET", `${this.module}/file/${name}`, { headers }, [206, 200], `file/${name}`);
       // A whole file answered `200` to a range that covers it is the same bytes; any other length is not this range.
       if (bytes.byteLength !== last - at) {
         throw new ServerError(200, "wrong-length", `file/${name}: asked bytes ${at} to ${last - 1}, got ${bytes.byteLength} bytes`);
       }
       out.set(bytes, at - start);
-      progress?.(last - start, end - start);
     }
     return out;
-  }
-
-  /**
-   * `file/<name>` from byte `start` to its end, for a file whose length the manifest does not give (the Dust spend
-   * file): ranges of the route's limit, each with the same `If-Match`, until one comes back short or past the end.
-   */
-  async fileFrom(name: string, start: number, etag: string): Promise<Uint8Array> {
-    const parts: Uint8Array[] = [];
-    for (let at = start; ; at += FILE_READ_BYTES) {
-      const path = `${this.module}/file/${name}`;
-      const headers = { range: `bytes=${at}-${at + FILE_READ_BYTES - 1}`, "if-match": `"${etag}"` };
-      const { response, started } = await this.#send("GET", path, { headers });
-      if (response.status === 416) {
-        await response.arrayBuffer();
-        this.#count("GET", path, 416, 0, 0, started);
-        break;
-      }
-      if (response.status !== 206 && response.status !== 200) {
-        const error = response.status === 412 ? new MovedOn(`file/${name}`) : await failure(response, `file/${name}`);
-        if (response.status === 412) await response.arrayBuffer();
-        this.#count("GET", path, response.status, 0, 0, started);
-        throw error;
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      this.#count("GET", path, response.status, 0, bytes.byteLength, started);
-      parts.push(bytes);
-      if (bytes.byteLength < FILE_READ_BYTES) break;
-    }
-    return concat(parts);
-  }
-
-  /** A whole file whose entries vary in size (the date map), as the manifest whose `etag` is given describes it. */
-  fileWhole(name: string, etag: string): Promise<Uint8Array> {
-    return this.#bytes("GET", `${this.module}/file/${name}`, { headers: { "if-match": `"${etag}"` } }, [200], `file/${name}`);
   }
 
   /**

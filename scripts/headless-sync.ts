@@ -55,7 +55,7 @@ export function printReport(report: SyncReport): void {
   const out = process.stdout;
   out.write(`\n${report.kind} sync at ${report.startedAt} (scan: ${report.scanner})${report.error === undefined ? "" : `  FAILED: ${report.error}`}\n`);
   out.write(`${"phase".padEnd(28)}${"requests".padStart(9)}${"calls".padStart(6)}${"up".padStart(11)}${"down".padStart(11)}${"time".padStart(10)}${"network".padStart(10)}  note\n`);
-  const row = (name: string, p: Omit<PhaseCost, "phase" | "note">, note = ""): void => {
+  const row = (name: string, p: Omit<PhaseCost, "phase" | "note" | "at">, note = ""): void => {
     out.write(`${name.padEnd(28)}${String(p.requests).padStart(9)}${String(p.calls).padStart(6)}${kb(p.bytesUp).padStart(11)}${kb(p.bytesDown).padStart(11)}${`${p.ms.toFixed(0)} ms`.padStart(10)}${`${p.networkMs.toFixed(0)} ms`.padStart(10)}  ${note}\n`);
   };
   for (const p of report.phases) row(p.phase, p, p.note);

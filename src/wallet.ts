@@ -1,6 +1,9 @@
 /**
- * The wallet: its keys, its shielded and Dust halves, a sync of both against one server, what each sync cost, and the
- * following of new heights through the `generations` topics.
+ * The wallet: its keys, its shielded and Dust halves, a sync of both against one server (the two at the same time),
+ * what each sync cost, and the following of new heights through the `generations` topics. A sync, which reads the
+ * manifests and the masks and makes the PIR calls, runs only when the wallet's user asks (opening the wallet, Sync
+ * now, opening Send), or every N heights when that setting is on (off by default). Between syncs the topics keep the
+ * files current; while they do not deliver, the files' tails are read and scanned, with no manifest, mask or call.
  */
 
 import { addressesOf, clearKeys, keysFromSecret, type WalletKeys } from "./keys.js";
@@ -9,9 +12,9 @@ import { answerBytes, COMMITMENT_ENTRY_BYTES, decodeSpendChunks, FIRST_COIN_CHAN
 import { ModuleClient } from "./net/http.js";
 import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
-import { appended, DEFAULT_OPTIONS, drawStepBack, type SyncContext, type SyncOptions } from "./sync/common.js";
-import { chainValue, dustParameters, type DustSummary, DustWallet, generationInfo, syncDust } from "./sync/dust.js";
-import { isSpent, readSpendPlaces, type ShieldedSummary, ShieldedWallet, syncShielded } from "./sync/shielded.js";
+import { appended, DEFAULT_OPTIONS, drawStepBack, Restart, type SyncContext, type SyncOptions } from "./sync/common.js";
+import { chainValue, dustParameters, type DustSummary, DustWallet, generationInfo, stepDust, syncDust, watchDust, withChunks } from "./sync/dust.js";
+import { isSpent, readSpendPlaces, type ShieldedSummary, ShieldedWallet, stepShielded, syncShielded, watchShielded } from "./sync/shielded.js";
 import { feeChains } from "./send/dust.js";
 import { NodeRefusal } from "./send/node.js";
 import { draftTransfer, type PreparedTransfer, submitPrepared, type TransferDraft, type TransferRequest, type TransferReview, type TransferSettings, type TransferStep } from "./send/transfer.js";
@@ -54,13 +57,17 @@ export interface SentTransfer {
 /** How old the last sync may be for a transfer to be prepared from it without syncing again. */
 const SYNC_FRESH_MS = 3 * 60 * 1000;
 
-/** What one sync did and cost. */
+/**
+ * What one sync did and cost. A sync (`first`, `incremental`) reads the manifests, the masks and makes the calls; the
+ * topic's `tail reads` read the files' tails and scan them; `in step` reads a manifest and brings the files to its
+ * counts, with no mask or call.
+ */
 export interface SyncReport {
   readonly startedAt: string;
-  readonly kind: "first" | "incremental";
+  readonly kind: "first" | "incremental" | "tail reads" | "in step";
   readonly scanner: string;
   readonly phases: readonly PhaseCost[];
-  readonly totals: Omit<PhaseCost, "phase" | "note">;
+  readonly totals: Omit<PhaseCost, "phase" | "note" | "at">;
   /** Every request sent, in order: what the server received. */
   readonly requests: readonly RequestLog[];
   readonly shielded?: ShieldedSummary;
@@ -175,13 +182,21 @@ export interface WalletView {
   /** What the wallet holds of each module, in bytes. */
   readonly held: readonly { readonly what: string; readonly bytes: number }[];
   readonly padding: string;
-  readonly following: { readonly connected: boolean; readonly shieldedHeight: number | null; readonly dustHeight: number | null; readonly frames: number; readonly gaps: number } | null;
+  readonly following: {
+    readonly connected: boolean;
+    /** Whether the files are at a known height that the topic's next message follows. */
+    readonly inStep: boolean;
+    readonly shieldedHeight: number | null;
+    readonly dustHeight: number | null;
+    readonly frames: number;
+    readonly gaps: number;
+  } | null;
   /** The WebSocket to the topics and what it brought: null until one is opened; kept, as stopped, after a stop. */
   readonly socket: SocketView | null;
 }
 
 /** What became of a topic's message. */
-export type SocketOutcome = "applied" | "already held" | "gap" | "left for the next sync" | "waiting for the sync" | "dropped: the sync failed" | "not a topic of this wallet";
+export type SocketOutcome = "applied" | "already held" | "gap" | "out of step" | "waiting for the wallet" | "not a topic of this wallet";
 
 /** One message of a frame: its topic, its height, the bytes of each of its entries, and what became of it. */
 export interface SocketMessageView {
@@ -214,7 +229,12 @@ export interface SocketView {
   readonly gaps: number;
   readonly shieldedHeight: number | null;
   readonly dustHeight: number | null;
-  /** The schedule: a sync every `everyHeights` frames, `sinceSync` of them received since the last one. */
+  /** Whether the files are at a known height that the topic's next message follows: then the wallet sends nothing. */
+  readonly inStep: boolean;
+  /** Tail reads made while the socket was down, and manifests read to put the files in step while it was up. */
+  readonly tailReads: number;
+  readonly steps: number;
+  /** The setting: a sync every `everyHeights` frames (0: none, the default), `sinceSync` of them received since the last one. */
   readonly everyHeights: number;
   readonly sinceSync: number;
   /** The last frames, oldest first. */
@@ -227,6 +247,15 @@ export interface SocketView {
 const SOCKET_LOG_FRAMES = 50;
 /** How many sync reports a wallet keeps, the last ones. */
 const SYNC_REPORTS_KEPT = 60;
+
+const describe = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+
+/** Two modules' work at the same time, the second absent for a wallet with no Dust; the first failure is thrown once both ended. */
+async function both(a: (() => Promise<void>) | undefined, b: (() => Promise<void>) | undefined): Promise<void> {
+  const results = await Promise.allSettled([a?.(), b?.()]);
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
+}
 
 export class Wallet {
   readonly shielded: ShieldedWallet;
@@ -245,7 +274,14 @@ export class Wallet {
   #syncedAt: number | undefined;
   #prefix: string;
   #syncing: Promise<SyncReport> | undefined;
+  /** The wallet's work on its files, one at a time: a sync, the topic's tail reads, a step. */
+  #queue: Promise<unknown> = Promise.resolve();
   #follow: Follow | undefined;
+  /**
+   * The height the topic's files are at, per module, when known: after a sync or a step that left them exactly at a
+   * manifest's counts, and after each message applied. A topic message applies only when its height is the next one.
+   */
+  readonly filesAt: { shielded: number | null; dust: number | null } = { shielded: null, dust: null };
   /** The last socket's record, kept after a stop. */
   #stoppedSocket: SocketView | undefined;
 
@@ -289,7 +325,14 @@ export class Wallet {
     return wallet;
   }
 
-  /** Whether a sync is running: the topics' messages wait for it to end. */
+  /** Runs `body` once the wallet's other work on its files has ended: syncs, tail reads and steps never overlap. */
+  #exclusive<T>(body: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(body, body);
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Whether a sync is waiting or running: the topics' messages wait for it to end. */
   get syncing(): boolean {
     return this.#syncing !== undefined;
   }
@@ -306,13 +349,16 @@ export class Wallet {
       meter,
       keys: this.keys,
       options: this.options,
-      log: (text) => log.push(text),
+      log: (text) => log.push(`${module}: ${text}`),
     };
   }
 
-  /** One sync of both modules. A sync already running is joined, not doubled. */
+  /**
+   * One sync of both modules, at the same time, each on a lane of the sync's meter. A sync already waiting or running
+   * is joined, not doubled. It runs on its user's request only (or every N heights when that setting is on).
+   */
   sync(onPhase?: (phases: readonly PhaseCost[]) => void): Promise<SyncReport> {
-    this.#syncing ??= this.#sync(onPhase).finally(() => {
+    this.#syncing ??= this.#exclusive(() => this.#sync(onPhase)).finally(() => {
       this.#syncing = undefined;
     });
     return this.#syncing;
@@ -328,8 +374,19 @@ export class Wallet {
     let error: string | undefined;
     const timer = onPhase === undefined ? undefined : setInterval(() => onPhase(meter.phases), 250);
     try {
-      shielded = await syncShielded(this.#context("mod-shielded", meter, log), this.shielded);
-      if (this.dust !== undefined) dust = await syncDust(this.#context("mod-dust", meter, log), this.dust);
+      // Both modules at the same time; a failure of one does not hide the other's result.
+      const dustWallet = this.dust;
+      const [s, d] = await Promise.allSettled([
+        syncShielded(this.#context("mod-shielded", meter.lane(), log), this.shielded),
+        dustWallet === undefined ? Promise.resolve(undefined) : Promise.resolve().then(() => syncDust(this.#context("mod-dust", meter.lane(), log), dustWallet)),
+      ]);
+      const errors: string[] = [];
+      if (s.status === "fulfilled") shielded = s.value;
+      else errors.push(`shielded: ${describe(s.reason)}`);
+      if (d.status === "fulfilled") dust = d.value;
+      else errors.push(`dust: ${describe(d.reason)}`);
+      this.filesAt.shielded = shielded?.filesAt ?? null;
+      this.filesAt.dust = dust?.filesAt ?? null;
       // The ledger parameters, read at each sync: how long a path stays valid, and the fee prices of the last sync.
       await meter.phase("parameters", async (note) => {
         try {
@@ -339,14 +396,16 @@ export class Wallet {
           note(`not read: ${(e as Error).message}`);
         }
       });
-      this.#syncedAt = Date.now();
-      await this.#settleSent();
-      this.#follow?.synced();
+      if (errors.length > 0) error = errors.join("; ");
+      else {
+        this.#syncedAt = Date.now();
+        await this.#settleSent();
+      }
     } catch (e) {
-      error = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-      this.#follow?.syncFailed();
+      error = describe(e);
     } finally {
       if (timer !== undefined) clearInterval(timer);
+      this.#follow?.synced();
     }
     const report: SyncReport = {
       startedAt,
@@ -385,6 +444,91 @@ export class Wallet {
     const report: SyncReport = { startedAt, kind: "incremental", scanner: this.platform.scannerName, phases: meter.phases, totals: meter.totals(), requests: meter.requests, log, ...(error === undefined ? {} : { error }) };
     this.#keep(report);
     return report;
+  }
+
+  /**
+   * The topic's tail reads (the socket is down): both modules' files by their tails, at the same time, and the scans;
+   * no manifest, mask or call. What the scan finds shows as incoming until a sync settles it. Returns the entries the
+   * topic's files of each module gained.
+   */
+  watch(): Promise<{ shielded: number; dust: number }> {
+    return this.#exclusive(async () => {
+      const gained = { shielded: 0, dust: 0 };
+      await this.#beside("tail reads", async (meter, log) => {
+        const dustWallet = this.dust;
+        await both(
+          () => this.#settled("mod-shielded", meter, log, async (ctx) => void (gained.shielded = await watchShielded(ctx, this.shielded))),
+          dustWallet === undefined ? undefined : () => this.#settled("mod-dust", meter, log, async (ctx) => void (gained.dust = await watchDust(ctx, dustWallet))),
+        );
+      });
+      return gained;
+    });
+  }
+
+  /**
+   * Puts the files of the modules named in step with the topic (the socket is up): each module's manifest and its
+   * files brought to exactly its counts; no mask, no call. Returns each module's height when its files hold exactly the
+   * counts, else null.
+   */
+  step(which: { readonly shielded: boolean; readonly dust: boolean }): Promise<{ shielded?: number | null; dust?: number | null }> {
+    return this.#exclusive(async () => {
+      const at: { shielded?: number | null; dust?: number | null } = {};
+      await this.#beside("in step", async (meter, log) => {
+        const dustWallet = this.dust;
+        await both(
+          which.shielded ? () => this.#settled("mod-shielded", meter, log, async (ctx) => void (at.shielded = await stepShielded(ctx, this.shielded))) : undefined,
+          which.dust && dustWallet !== undefined ? () => this.#settled("mod-dust", meter, log, async (ctx) => void (at.dust = await stepDust(ctx, dustWallet))) : undefined,
+        );
+      });
+      if (at.shielded !== undefined) this.filesAt.shielded = at.shielded;
+      if (at.dust !== undefined) this.filesAt.dust = at.dust;
+      return at;
+    });
+  }
+
+  /** Runs work beside the syncs (tail reads, a step) with a meter and a report of its own, and saves the files after it. */
+  async #beside(kind: "tail reads" | "in step", body: (meter: Meter, log: string[]) => Promise<void>): Promise<void> {
+    const meter = new Meter(this.platform.now);
+    const log: string[] = [];
+    const startedAt = new Date().toISOString();
+    let error: string | undefined;
+    try {
+      await body(meter, log);
+      await this.shielded.saveFiles();
+      await this.dust?.saveFiles();
+    } catch (e) {
+      error = describe(e);
+    }
+    this.#keep({ startedAt, kind, scanner: this.platform.scannerName, phases: meter.phases, totals: meter.totals(), requests: meter.requests, log, ...(error === undefined ? {} : { error }) });
+    if (error !== undefined) throw new Error(error);
+  }
+
+  /**
+   * A module's work beside the syncs on a lane of `meter`. A new chain or ledger era found there drops what the module
+   * holds: its next sync, which its user asks for, starts from nothing.
+   */
+  async #settled(module: "mod-shielded" | "mod-dust", meter: Meter, log: string[], body: (ctx: SyncContext) => Promise<void>): Promise<void> {
+    try {
+      await body(this.#context(module, meter.lane(), log));
+    } catch (error) {
+      if (!(error instanceof Restart)) throw error;
+      log.push(`${module}: ${error.message}: what it held is dropped, and its next sync starts from nothing`);
+      if (module === "mod-shielded") {
+        await this.shielded.reset();
+        this.filesAt.shielded = null;
+      } else {
+        await this.dust?.reset();
+        this.filesAt.dust = null;
+      }
+    }
+  }
+
+  /** Saves the files the topic's messages grew, between syncs. */
+  saveFiles(): Promise<void> {
+    return this.#exclusive(async () => {
+      await this.shielded.saveFiles();
+      await this.dust?.saveFiles();
+    });
   }
 
   /**
@@ -675,7 +819,8 @@ export class Wallet {
     if (d !== undefined) {
       out.push(
         { what: "dust: first-coins map", bytes: d.map.length },
-        { what: "dust: spend entries", bytes: d.spends.prefixes.byteLength + d.spends.declaredTimes.byteLength + d.spends.positions.byteLength + d.spends.fees.length * 16 },
+        { what: "dust: spend file, as read (stored)", bytes: d.spendBytes.length },
+        { what: "dust: spend entries decoded (memory only)", bytes: d.spends.prefixes.byteLength + d.spends.declaredTimes.byteLength + d.spends.positions.byteLength + d.spends.fees.length * 16 },
         { what: "dust: group roots of both trees", bytes: d.roots.length + d.generationRoots.length },
         { what: "dust: masks", bytes: masks(d.masks) },
       );
@@ -684,13 +829,15 @@ export class Wallet {
   }
 
   /**
-   * Follows new heights through the topics `mod-shielded.generations` and `mod-dust.generations`: each message's bytes
-   * are appended to the files held and compared with the wallet's keys on the device. The PIR reads stay on a schedule
-   * fixed in advance: a sync every `everyHeights` heights, whatever the messages brought (0 or 1: at every height).
+   * Follows new heights through the topics `mod-shielded.generations` and `mod-dust.generations`: a message whose
+   * height is the next one is appended to the files held and compared with the wallet's keys on the device, and sends
+   * nothing. While the socket is down, or the files are out of step with it, the files' tails are read and scanned
+   * about every 10 seconds; out of step with the socket up, one manifest puts them in step. A sync runs every
+   * `everyHeights` heights when that setting is on (0, the default: never on its own).
    */
-  follow(everyHeights: number, onChange: () => void): void {
+  follow(everyHeights: number, onChange: () => void, tailReadMs = TAIL_READ_MS): void {
     this.stopFollowing();
-    this.#follow = new Follow(this, everyHeights, onChange);
+    this.#follow = new Follow(this, everyHeights, onChange, tailReadMs);
   }
 
   stopFollowing(): void {
@@ -722,7 +869,18 @@ interface TopicMessage {
   readonly value: { readonly height: number; readonly entries: Record<string, string> };
 }
 
-/** The wallet's connection to the topics, and the schedule of its syncs while connected. */
+/** How often the files' tails are read while the topic does not deliver, and the files are put in step while it is out of step. */
+export const TAIL_READ_MS = 10_000;
+/** How long after a message the files it grew are saved, at most. */
+const SAVE_AFTER_MS = 30_000;
+
+/**
+ * The wallet's connection to the topics. A message applies only when its height follows the height the files are at
+ * (`Wallet.filesAt`); it sends nothing. While the socket is down, the files' tails are read and scanned about every 10
+ * seconds; while it is up and the files are out of step (after a gap, a reconnect, or a sync that left them past its
+ * manifest), one manifest per module puts them in step, again every 10 seconds until it does. In step with the socket
+ * up, the wallet sends nothing at all. A sync runs every `everyHeights` heights only when that setting is on.
+ */
 class Follow {
   #socket: SocketLike | undefined;
   #stopped = false;
@@ -737,39 +895,101 @@ class Follow {
   #bytes = 0;
   #log: SocketFrameView[] = [];
   #lastFrame = "";
-  /** The height the files held are at, per module: a message applies only when it is the next one. */
-  #at: { shielded: number | null; dust: number | null } = { shielded: null, dust: null };
   #retry: ReturnType<typeof setTimeout> | undefined;
-  /** Messages that arrived during a sync, each with its line in the log. */
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Tail reads or a step running. */
+  #working = false;
+  #tailReads = 0;
+  #steps = 0;
+  /** Messages that arrived during a sync, tail reads or a step, each with its line in the log. */
   #waiting: { readonly message: TopicMessage; readonly record: SocketMessageView }[] = [];
 
   constructor(
     readonly wallet: Wallet,
     readonly everyHeights: number,
     readonly onChange: () => void,
+    readonly tailReadMs: number,
   ) {
-    this.synced();
     this.#connect();
+    this.#schedule();
   }
 
-  /**
-   * After a sync: the files are at the manifests' heights. The messages that arrived while it ran are applied now,
-   * those of heights the sync already read left out.
-   */
+  get #at(): Wallet["filesAt"] {
+    return this.wallet.filesAt;
+  }
+
+  /** Whether the files are at a known height that the topic's next message follows. */
+  get inStep(): boolean {
+    return this.#at.shielded !== null && (this.wallet.dust === undefined || this.#at.dust !== null);
+  }
+
+  /** After a sync, passed or not: the files are at the heights it left (`Wallet.filesAt`); the messages that arrived meanwhile are applied now. */
   synced(): void {
-    this.#at = { shielded: this.wallet.shielded.state.manifest?.height ?? null, dust: this.wallet.dust?.state.manifest?.height ?? null };
     this.#sinceSync = 0;
+    this.#drain();
+    this.#schedule(true);
+  }
+
+  #drain(): void {
     const waiting = this.#waiting;
     this.#waiting = [];
     for (const { message, record } of waiting) record.outcome = this.#apply(message);
+    if (waiting.some(({ record }) => record.outcome === "applied")) this.#saveSoon();
   }
 
-  /** After a sync that failed part way: what the files hold is not known to be one height's, so the next sync catches up. */
-  syncFailed(): void {
-    if (this.#waiting.length > 0) this.#gaps++;
-    for (const { record } of this.#waiting) record.outcome = "dropped: the sync failed";
-    this.#waiting = [];
-    this.#at = { shielded: null, dust: null };
+  #busy(): boolean {
+    return this.wallet.syncing || this.#working;
+  }
+
+  /**
+   * The next tail read or step: none while the socket is up and the files in step; at once (`soon`) for files that just
+   * went out of step with the socket up; else in about 10 seconds.
+   */
+  #schedule(soon = false): void {
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
+    this.#timer = undefined;
+    if (this.#stopped || (this.#connected && this.inStep)) return;
+    this.#timer = setTimeout(() => void this.#tick(), soon && this.#connected ? 0 : this.tailReadMs);
+  }
+
+  async #tick(): Promise<void> {
+    this.#timer = undefined;
+    if (this.#stopped) return;
+    // A sync puts the files where its manifest is: it schedules the next tick when it ends.
+    if (this.wallet.syncing) return;
+    this.#working = true;
+    try {
+      if (this.#connected) {
+        // Out of step with the socket up: one manifest per module, the files brought to exactly its counts.
+        if (!this.inStep) {
+          this.#steps++;
+          await this.wallet.step({ shielded: this.#at.shielded === null, dust: this.wallet.dust !== undefined && this.#at.dust === null });
+        }
+      } else {
+        // The socket is down: the files' tails and the scan. Files that gained entries are at no known height.
+        this.#tailReads++;
+        const gained = await this.wallet.watch();
+        if (gained.shielded > 0) this.#at.shielded = null;
+        if (gained.dust > 0) this.#at.dust = null;
+      }
+    } catch {
+      // The report holds the error; the next tick tries again.
+    } finally {
+      this.#working = false;
+      this.#drain();
+      this.onChange();
+      this.#schedule();
+    }
+  }
+
+  /** Saves the files the messages grew, at most every 30 seconds, never during the wallet's other work. */
+  #saveSoon(): void {
+    if (this.#saveTimer !== undefined || this.#stopped) return;
+    this.#saveTimer = setTimeout(() => {
+      this.#saveTimer = undefined;
+      void this.wallet.saveFiles().catch(() => undefined);
+    }, SAVE_AFTER_MS);
   }
 
   #apply(message: TopicMessage): SocketOutcome {
@@ -789,6 +1009,9 @@ class Follow {
       gaps: this.#gaps,
       shieldedHeight: this.#at.shielded,
       dustHeight: this.#at.dust,
+      inStep: this.inStep,
+      tailReads: this.#tailReads,
+      steps: this.#steps,
       everyHeights: this.everyHeights,
       sinceSync: this.#sinceSync,
       log: this.#log.map((frame) => ({ ...frame, messages: frame.messages.map((m) => ({ ...m })) })),
@@ -810,13 +1033,19 @@ class Follow {
   }
 
   status(): NonNullable<WalletView["following"]> {
-    return { connected: this.#connected, shieldedHeight: this.#at.shielded, dustHeight: this.#at.dust, frames: this.#frames, gaps: this.#gaps };
+    return { connected: this.#connected, inStep: this.inStep, shieldedHeight: this.#at.shielded, dustHeight: this.#at.dust, frames: this.#frames, gaps: this.#gaps };
   }
 
   stop(): void {
     this.#stopped = true;
     this.#setState("stopped");
     if (this.#retry !== undefined) clearTimeout(this.#retry);
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
+    if (this.#saveTimer !== undefined) {
+      clearTimeout(this.#saveTimer);
+      this.#saveTimer = undefined;
+      void this.wallet.saveFiles().catch(() => undefined);
+    }
     this.#socket?.close();
   }
 
@@ -837,19 +1066,24 @@ class Follow {
       try {
         frame = JSON.parse(raw) as { type?: string; messages?: TopicMessage[] };
       } catch {
-        // A frame the wallet cannot read is a gap: the next sync catches up through the routes.
+        // A frame the wallet cannot read is a gap: the files are out of step until a manifest puts them back.
         this.#gaps++;
+        this.#at.shielded = null;
+        this.#at.dust = null;
         this.#record({ at: new Date().toISOString(), type: "unreadable", bytes: raw.length, height: null, messages: [] }, raw);
+        this.#schedule(true);
         this.onChange();
         return;
       }
       this.#frame(frame, raw);
     };
     socket.onclose = () => {
+      if (this.#socket !== socket) return;
       this.#connected = false;
       if (!this.#stopped) this.#setState("connecting");
+      // Nothing is replayed after a reconnect: until then the files' tails are read about every 10 seconds.
+      this.#schedule();
       this.onChange();
-      // After a reconnect nothing is replayed: the next sync reads the files from the counts held.
       if (!this.#stopped) this.#retry = setTimeout(() => this.#connect(), 3000);
     };
     socket.onerror = () => undefined;
@@ -862,8 +1096,9 @@ class Follow {
       this.#connected = true;
       this.#setState("connected");
       this.#record({ at, type, bytes: raw.length, height: null, messages: [] }, raw);
-      // Whatever was published before the subscription is caught up through the routes.
-      void this.#sync();
+      // In step, the next message applies and nothing is sent; out of step, one manifest puts the files in step.
+      this.#schedule(true);
+      this.onChange();
       return;
     }
     if (frame.type !== "height") {
@@ -872,45 +1107,56 @@ class Follow {
       return;
     }
     this.#frames++;
+    const wasInStep = this.inStep;
     const records: SocketMessageView[] = [];
+    let applied = false;
     for (const message of frame.messages ?? []) {
       const entries = Object.fromEntries(Object.entries(message.value.entries ?? {}).map(([name, hex]) => [name, Math.floor(String(hex).length / 2)]));
-      const record: SocketMessageView = { topic: message.topic, height: message.value.height, entries, outcome: "waiting for the sync" };
+      const record: SocketMessageView = { topic: message.topic, height: message.value.height, entries, outcome: "waiting for the wallet" };
       records.push(record);
-      // A sync reads the same heights from the routes: a message that arrives while one runs waits for its end.
-      if (this.wallet.syncing) this.#waiting.push({ message, record });
-      else record.outcome = this.#apply(message);
+      // A sync, tail reads or a step change the files: a message that arrives meanwhile waits for their end.
+      if (this.#busy()) this.#waiting.push({ message, record });
+      else {
+        record.outcome = this.#apply(message);
+        applied ||= record.outcome === "applied";
+      }
     }
     this.#record({ at, type, bytes: raw.length, height: records[0]?.height ?? null, messages: records }, raw);
-    this.#sinceSync++;
+    if (applied) this.#saveSoon();
+    if (wasInStep && !this.inStep) this.#schedule(true);
     this.onChange();
-    // The schedule does not depend on what the messages brought.
-    if (this.#sinceSync >= this.everyHeights) void this.#sync();
+    // The setting, off by default: a sync every N heights, whatever the messages brought.
+    if (this.everyHeights > 0 && ++this.#sinceSync >= this.everyHeights) {
+      this.#sinceSync = 0;
+      void this.wallet.sync().then(() => this.onChange());
+    }
   }
 
-  async #sync(): Promise<void> {
-    this.#sinceSync = 0;
-    await this.wallet.sync();
-    this.onChange();
+  /** Where a message's height stands against the files': applies (the next one), already held, or out of step. */
+  #place(module: "shielded" | "dust", height: number): SocketOutcome | undefined {
+    const held = this.#at[module];
+    if (held === null) return "out of step";
+    if (height <= held) return "already held";
+    if (height > held + 1) {
+      // A gap: the files are out of step until a manifest puts them back.
+      this.#gaps++;
+      this.#at[module] = null;
+      return "gap";
+    }
+    return undefined;
   }
 
   #shielded(value: TopicMessage["value"]): SocketOutcome {
     const w = this.wallet.shielded;
-    // A height the files already hold is left out; one past the next is a gap, which the next sync closes.
-    if (this.#at.shielded === null) return "left for the next sync";
-    if (value.height <= this.#at.shielded) return "already held";
-    if (value.height > this.#at.shielded + 1) {
-      this.#gaps++;
-      this.#at.shielded = null;
-      return "gap";
-    }
+    const placed = this.#place("shielded", value.height);
+    if (placed !== undefined) return placed;
     const commitments = fromHex(value.entries.commitments ?? "");
     const nullifiers = fromHex(value.entries.nullifiers ?? "");
     const first = w.commitmentsHeld;
     const firstNullifier = w.nullifiersHeld;
     w.commitments = appended(w.commitments, commitments);
     w.nullifiers = appended(w.nullifiers, nullifiers);
-    // The new entries are scanned on the device at once; a match waits for the next scheduled sync's call.
+    // The new entries are scanned on the device at once; a match shows as incoming until a sync settles it.
     if (commitments.length > 0 && w.state.scanned === first) {
       const keys = this.wallet.keys;
       for (const hit of this.wallet.platform.kernel.scan(commitments, keys.scanSecret)) {
@@ -933,9 +1179,14 @@ class Follow {
   #dust(value: TopicMessage["value"]): SocketOutcome {
     const w = this.wallet.dust;
     if (w === undefined) return "not a topic of this wallet";
-    if (this.#at.dust === null) return "left for the next sync";
-    if (value.height <= this.#at.dust) return "already held";
-    if (value.height > this.#at.dust + 1) {
+    const placed = this.#place("dust", value.height);
+    if (placed !== undefined) return placed;
+    // The height's spends, as chunks of the file's format holding them alone; each names its first entry, so entries
+    // already held (a read of the file past the files' height) are skipped. Held in memory only: the bytes kept
+    // change only by a read of the file.
+    const spends = fromHex(value.entries.spends ?? "");
+    const chunks = spends.length === 0 ? [] : decodeSpendChunks(spends);
+    if (chunks.length > 0 && chunks[0]!.first > w.spendsHeld) {
       this.#gaps++;
       this.#at.dust = null;
       return "gap";
@@ -957,30 +1208,7 @@ class Follow {
       }
       w.state.changesHeld += changes.length / FIRST_COIN_CHANGE_BYTES;
     }
-    // The height's spends, as one chunk of the file's format holding them alone: kept as entries, walked at the next sync.
-    const spends = fromHex(value.entries.spends ?? "");
-    if (spends.length > 0) {
-      for (const chunk of decodeSpendChunks(spends)) {
-        if (chunk.first !== w.spendsHeld) {
-          this.#gaps++;
-          return "gap";
-        }
-        const count = w.spends.prefixes.length;
-        const words = new Uint32Array(count + chunk.count);
-        words.set(w.spends.prefixes);
-        for (let i = 0; i < chunk.count; i++) {
-          const at = i * 4;
-          words[count + i] = (chunk.prefixes[at]! | (chunk.prefixes[at + 1]! << 8) | (chunk.prefixes[at + 2]! << 16) | (chunk.prefixes[at + 3]! << 24)) >>> 0;
-        }
-        const times = new Float64Array(count + chunk.count);
-        times.set(w.spends.declaredTimes);
-        times.set(chunk.declaredTimes, count);
-        const positions = new Float64Array(count + chunk.count);
-        positions.set(w.spends.positions);
-        positions.set(chunk.positions, count);
-        w.spends = { first: w.spends.first, prefixes: words, declaredTimes: times, positions, fees: [...w.spends.fees, ...chunk.fees] };
-      }
-    }
+    if (chunks.length > 0) w.spends = withChunks(w.spends, w.spendsHeld, chunks);
     this.#at.dust = value.height;
     return "applied";
   }
