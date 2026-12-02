@@ -3,7 +3,7 @@
 import type { WalletKeys } from "../keys.js";
 import type { Kernel } from "../../vendor/universal-client/scan/web/kernel.ts";
 import { type DateMap, dateMapDay, degrade, type Manifest, type TreeHash } from "../lib/umbradb.js";
-import { type ModuleClient, MovedOn, Refusal } from "../net/http.js";
+import { heightAheadWait, type ModuleClient, MovedOn, Refusal, TargetAhead } from "../net/http.js";
 import type { Meter } from "../net/meter.js";
 import type { Padding } from "../pir/reader.js";
 import type { Platform } from "../platform/types.js";
@@ -68,10 +68,16 @@ export interface UpdateHow {
   readonly delay: number;
   /** The target height T: every file is read as of it, and the manifest and the calls are T's. */
   readonly target: number;
+  /**
+   * Whether the module may make its private read (the manifest, the masks, the calls). False for a module that made it
+   * earlier in the same run, at a target height the other module's refusal then moved: its files move to T as in an
+   * update that found nothing, so the server sees one set of calls a module a run, whatever it refused.
+   */
+  readonly privateRead: boolean;
 }
 
 /** The user's sync at T: the update with its calls forced at once. */
-export const syncAt = (target: number): UpdateHow => ({ sync: true, tails: true, delay: 0, target });
+export const syncAt = (target: number): UpdateHow => ({ sync: true, tails: true, delay: 0, target, privateRead: true });
 
 /** Whether what a module found at height `foundAt` is due at height `now` after `delay` blocks. */
 export function due(foundAt: number | undefined, now: number | undefined, delay: number): boolean {
@@ -88,9 +94,11 @@ export class TargetGone extends Error {
   override readonly name = "TargetGone";
   constructor(
     readonly target: number,
-    /** The latest height the refusal named, when it named one. */
+    /** The latest height the refusal named, when it named one: for `ahead`, the server's committed height. */
     readonly latest: number | undefined,
     message: string,
+    /** T was above the server's committed height ({@link TargetAhead}): the update takes the server's height instead. */
+    readonly ahead = false,
   ) {
     super(message);
   }
@@ -99,6 +107,7 @@ export class TargetGone extends Error {
 /** Whether a refusal of a read as of T means T is no longer served (see {@link TargetGone}). */
 export function targetGone(error: unknown, target: number): TargetGone | undefined {
   if (error instanceof TargetGone) return error;
+  if (error instanceof TargetAhead) return new TargetGone(target, error.served, error.message, true);
   if (error instanceof MovedOn) return new TargetGone(target, undefined, `${error.message}: its bytes of height ${target} changed between two answers`);
   if (!(error instanceof Refusal)) return undefined;
   if (error.code === "height-ahead" || error.code === "not-ready" || error.code === "chain-changed" || error.code === "era-changed") return undefined;
@@ -147,9 +156,10 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /**
  * The manifest of the height an update's files were read at (`GET /<module>/<height>/manifest`, specification FR-018).
  * A height the server has not reached yet (`409 height-ahead`: a server behind the one that answered the files) is
- * asked again until it is served, about every second at first, then less often, up to every 10 seconds; `note` says
- * what it waits for. A height gone from the window (`410 height-gone`) is thrown, as a `Refusal`, for the update to
- * read its tails again.
+ * asked again until it is served, after 1, 2, 4 and 8 times the first wait, then every 10; `note` says what it waits
+ * for. A client that does not wait beyond the server's committed height (a missed topic message's height) throws
+ * {@link TargetAhead} for a refusal whose `X-Umbra-Height` is below the height asked. A height gone from the window
+ * (`410 height-gone`) is thrown, as a `Refusal`, for the update to read its tails again.
  */
 export async function manifestOfHeight(ctx: SyncContext, height: number, note: (text: string) => void, genesis?: string): Promise<Manifest> {
   const first = ctx.options.heightAheadMs ?? 1000;
@@ -158,7 +168,8 @@ export async function manifestOfHeight(ctx: SyncContext, height: number, note: (
       return await ctx.client.manifestAt(height, genesis);
     } catch (error) {
       if (!(error instanceof Refusal) || error.status !== 409 || error.code !== "height-ahead") throw error;
-      const wait = Math.min(10 * first, attempt < 5 ? first : first * 2 ** (attempt - 4));
+      if (!ctx.client.waitsBeyondCommitted && error.served !== undefined && error.served < height) throw new TargetAhead(height, error.served);
+      const wait = heightAheadWait(first, attempt);
       note(`waiting for the server to reach height ${height}${error.latest === null ? "" : ` (it serves ${error.latest})`}: asking again in ${(wait / 1000).toFixed(wait < 1000 ? 2 : 0)} s`);
       ctx.log(`the manifest of height ${height}: 409 height-ahead${error.latest === null ? "" : `, the server at ${error.latest}`}; asking again`);
       await sleep(wait);

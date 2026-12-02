@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WalletKeys } from "../src/keys.js";
 import { fromHex, toHex } from "../src/lib/bytes.js";
 import { etagOfBytes } from "../src/lib/etag.js";
+import { parseManifest } from "../src/lib/umbradb.js";
 import { ModuleClient } from "../src/net/http.js";
 import { Meter } from "../src/net/meter.js";
 import { nodePlatform } from "../src/platform/node.js";
@@ -55,7 +56,7 @@ function walletAt(h: number): ShieldedWallet {
 }
 
 /** An update at target height T that finds nothing to read privately: every file as of T, the scan, nothing more. */
-const update = (target: number): UpdateHow => ({ sync: false, tails: true, delay: 0, target });
+const update = (target: number): UpdateHow => ({ sync: false, tails: true, delay: 0, target, privateRead: true });
 
 const held = (w: ShieldedWallet) => ({ commitments: toHex(w.commitments), nullifiers: toHex(w.nullifiers), roots: toHex(w.roots) });
 const at = (h: number) => ({ commitments: toHex(files.commitments(h)), nullifiers: toHex(files.nullifiers(h)), roots: toHex(files.paths(h)) });
@@ -177,5 +178,59 @@ describe("the files of the update path, every file as of one target height, agai
     expect(toHex(wallet.commitments)).toBe(toHex(files.commitments(8).subarray(400 * 36)));
     expect(module.lines().map((l) => l.split(" ")[1])).toEqual(expect.arrayContaining([`bytes=${400 * 36}-`, `bytes=${100 * 7}-`, "bytes=0-"]));
     expect(ctx.meter.phases[0]?.note).toContain("etag checked: paths");
+  });
+  it("a new chain's update that fails leaves storage as it was, and the half goes back to the chain it held", async () => {
+    // The wallet holds chain GENESIS, saved. The server now serves another chain, and fails after the wallet dropped
+    // what it held in memory and read the new files.
+    const storage = new MemoryStorage();
+    const wallet = new ShieldedWallet(storage, "kept");
+    wallet.state.genesis = GENESIS;
+    wallet.state.manifest = parseManifest("mod-shielded", await shieldedManifest(GENESIS, 6, files));
+    wallet.commitments = files.commitments(6).slice();
+    wallet.nullifiers = files.nullifiers(6).slice();
+    wallet.roots = files.paths(6).slice();
+    wallet.state.scanned = count(6).commitments;
+    await wallet.save();
+    const stored = async () => Object.fromEntries(await Promise.all((await storage.keys("kept/")).map(async (key) => [key, await storage.get<unknown>(key)])));
+    const before = await stored();
+    const other = stand(8, OTHER);
+    let manifests = 0;
+    const failing = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      // The first manifest shows the other chain; the one the files are then checked against fails.
+      if (String(input).endsWith("/8/manifest") && ++manifests > 1) return new Response(JSON.stringify({ error: { code: "internal", message: "down" } }), { status: 500 });
+      return other.fetch(input, init);
+    }) as typeof fetch;
+    const log: string[] = [];
+    const ctx = await context(other, log);
+    const snapshot = wallet.snapshot();
+    const error = await updateShielded({ ...ctx, client: new ModuleClient("http://stand-in", "mod-shielded", failing, ctx.meter), options: { ...ctx.options, expectedGenesis: undefined } }, wallet, update(8)).catch((e: unknown) => e);
+    expect(String(error)).toMatch(/500 internal/);
+    expect(log.join("\n")).toMatch(/starting again: the server's genesis is not the copy's/);
+    // In memory the half dropped its chain and holds the files read since, unsaved; storage was not touched.
+    expect(wallet.state.genesis).toBe("");
+    expect(wallet.state.manifest).toBeNull();
+    expect(held(wallet)).toEqual(at(8));
+    expect(await stored()).toEqual(before);
+    wallet.restore(snapshot);
+    expect(wallet.state.genesis).toBe(GENESIS);
+    expect(held(wallet)).toEqual(at(6));
+    // The update run again, the server answering: the other chain's files are saved, and nothing of the first is left.
+    await updateShielded({ ...(await context(other)), options: { ...ctx.options, expectedGenesis: undefined } }, wallet, update(8));
+    expect(wallet.state.genesis).toBe(OTHER);
+    const after = await stored();
+    expect(toHex(after["kept/commitments"] as Uint8Array)).toBe(toHex(files.commitments(8)));
+    // No manifest is kept before a private read: the first chain's state, masks and groups are deleted with the save.
+    expect(Object.keys(after).sort()).toEqual(["kept/commitments", "kept/nullifiers", "kept/roots"]);
+  });
+
+  it("a save is every value or none", async () => {
+    const storage = new MemoryStorage();
+    await storage.set("a/one", 1);
+    await storage.set("a/two", 2);
+    // A function cannot be copied into the store: nothing of the change is kept.
+    await expect(storage.apply([{ key: "a/one", value: 10 }, { key: "a/two", deleted: true }, { key: "a/three", value: () => 0 }])).rejects.toThrow();
+    expect([await storage.get("a/one"), await storage.get("a/two"), await storage.get("a/three")]).toEqual([1, 2, undefined]);
+    await storage.apply([{ key: "a/one", value: 10 }, { key: "a/two", deleted: true }]);
+    expect([await storage.get("a/one"), await storage.get("a/two")]).toEqual([10, undefined]);
   });
 });

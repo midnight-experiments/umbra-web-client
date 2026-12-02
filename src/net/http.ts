@@ -7,8 +7,8 @@
  * A file is read by its tail (`docs/private-sync/common/public-files.md`, "Reading a file's tail"): `Range:
  * bytes=<held>-` with no `If-Match`, `Content-Range` read on every `206`, again from the byte after the last received
  * until an answer reaches the file's end. `spends`, whose last chunk is rewritten, names the first answer's `ETag` in
- * `If-Match` on the further ranges of one read; `generation-paths`, changed in place, is read with the manifest's
- * `etag` in `If-Match` (`fileRange`).
+ * `If-Match` on the further ranges of one read; `generation-paths`, changed in place, is read as of the target height
+ * with the manifest's `etag` in `If-Match` (`fileRange`).
  */
 
 import { IPIR_SP_1, type Manifest, parseManifest, type SyncModule } from "../lib/umbradb.js";
@@ -53,9 +53,51 @@ export class Refusal extends Error {
     readonly latest: number | null,
     readonly manifestRoute: string | undefined,
     readonly retryAfterSeconds: number | undefined,
+    /** The server's committed height the refusal carried (`X-Umbra-Height`), when it carried one. */
+    readonly served?: number,
   ) {
     super(`${status} ${code}: ${message}`);
   }
+}
+
+/**
+ * A read as of a height above the server's committed height (`409 height-ahead` whose `X-Umbra-Height` is below the
+ * height asked), from a client that does not wait beyond it: the height was a topic message's, which may name a height
+ * no server reached. The update takes the server's own height.
+ */
+export class TargetAhead extends Error {
+  override readonly name = "TargetAhead";
+  constructor(
+    readonly target: number,
+    /** The server's committed height. */
+    readonly served: number,
+  ) {
+    super(`height ${target} is above the server's committed height ${served}`);
+  }
+}
+
+/** The waits before a read refused `409 height-ahead` is asked again, as multiples of the first: then every tenth. */
+export const HEIGHT_AHEAD_STEPS: readonly number[] = [1, 2, 4, 8, 10];
+
+/** The wait before the `waits`-th asking again (from 0) of a read refused `409 height-ahead`, in ms. */
+export const heightAheadWait = (firstMs: number, waits: number): number => firstMs * HEIGHT_AHEAD_STEPS[Math.min(waits, HEIGHT_AHEAD_STEPS.length - 1)]!;
+
+/** A read as of a height: the height, and how it waits while the server has not reached it. */
+export interface AsOf {
+  readonly height: number;
+  /** Called with what the read waits for (`409 height-ahead`). */
+  readonly onWait?: (text: string) => void;
+  /** The first wait after a `409 height-ahead`, in ms (1,000 by default). */
+  readonly waitMs?: number;
+}
+
+export interface ModuleClientOptions {
+  /**
+   * Whether a read as of a height above the server's committed height is asked again until served (the default: a
+   * height the server itself gave, or the files' own). False for a missed topic message's height: such a `409` throws
+   * {@link TargetAhead} at once.
+   */
+  readonly waitsBeyondCommitted?: boolean;
 }
 
 /** An error of UmbraDB's own, `{ error: { code, message } }`, or an answer the wallet cannot read. */
@@ -92,7 +134,7 @@ export interface TailOptions {
   /**
    * The target height T: the file as of T (`GET /<module>/<T>/file/<name>`), every answer with T's size and `etag`.
    * Absent: the latest state (`GET /<module>/file/<name>`). A height the server has not reached (`409
-   * height-ahead`) is asked again until served, about every second at first, then up to every 10 seconds.
+   * height-ahead`) is asked again until served, after 1, 2, 4 and 8 seconds, then every 10.
    */
   readonly height?: number;
   /** Called with what a read as of a height waits for (`409 height-ahead`). */
@@ -151,6 +193,7 @@ async function failure(response: Response, what: string): Promise<Error> {
   const b = body as { code?: unknown; message?: unknown; latest?: unknown; manifest?: unknown; error?: { code?: unknown; message?: unknown } };
   if (typeof b.code === "string") {
     const retry = Number(response.headers.get("retry-after"));
+    const served = Number(response.headers.get("x-umbra-height") ?? Number.NaN);
     return new Refusal(
       response.status,
       b.code,
@@ -158,6 +201,7 @@ async function failure(response: Response, what: string): Promise<Error> {
       typeof b.latest === "number" ? b.latest : null,
       typeof b.manifest === "string" ? b.manifest : undefined,
       Number.isFinite(retry) && retry > 0 ? retry : undefined,
+      Number.isSafeInteger(served) && served >= 0 ? served : undefined,
     );
   }
   return new ServerError(response.status, String(b.error?.code ?? "unknown"), `${what}: ${String(b.error?.message ?? text.slice(0, 200))}`);
@@ -167,16 +211,20 @@ export class ModuleClient {
   readonly #base: string;
   readonly #fetch: typeof fetch;
   readonly #meter: Meter;
+  /** Whether a read as of a height above the server's committed height is waited for ({@link ModuleClientOptions}). */
+  readonly waitsBeyondCommitted: boolean;
 
   constructor(
     base: string,
     readonly module: SyncModule,
     fetcher: typeof fetch,
     meter: Meter,
+    options: ModuleClientOptions = {},
   ) {
     this.#base = base.replace(/\/+$/, "");
     this.#fetch = fetcher;
     this.#meter = meter;
+    this.waitsBeyondCommitted = options.waitsBeyondCommitted ?? true;
   }
 
   async #send(method: "GET" | "POST", path: string, init: { headers?: Record<string, string>; body?: Uint8Array } = {}): Promise<{ response: Response; started: number }> {
@@ -202,18 +250,36 @@ export class ModuleClient {
     this.#meter.record({ method, path: path.replace(/genesis=[0-9a-f]+/, "genesis=…"), status, bytesUp: up, bytesDown: down, ms: performance.now() - started });
   }
 
-  async #bytes(method: "GET" | "POST", path: string, init: { headers?: Record<string, string>; body?: Uint8Array }, ok: readonly number[], what: string): Promise<Uint8Array> {
-    const { response, started } = await this.#send(method, path, init);
-    const up = init.body?.byteLength ?? 0;
-    if (!ok.includes(response.status)) {
-      const error = response.status === 412 ? new MovedOn(what) : await failure(response, what);
-      if (response.status === 412) await response.arrayBuffer();
-      this.#count(method, path, response.status, up, 0, started);
-      throw error;
+  /**
+   * After a `409 height-ahead` to a read as of `asOf.height`: throws {@link TargetAhead} for a client that does not
+   * wait beyond the server's committed height when the refusal's `X-Umbra-Height` is below the height asked; else waits
+   * the next of {@link HEIGHT_AHEAD_STEPS}, for the same request to be sent again.
+   */
+  async #waitAhead(refusal: Refusal, asOf: AsOf, waits: number): Promise<void> {
+    if (!this.waitsBeyondCommitted && refusal.served !== undefined && refusal.served < asOf.height) throw new TargetAhead(asOf.height, refusal.served);
+    asOf.onWait?.(`waiting for the server to reach height ${asOf.height}${refusal.latest === null ? "" : ` (it serves ${refusal.latest})`}`);
+    await new Promise((resolve) => setTimeout(resolve, heightAheadWait(asOf.waitMs ?? 1000, waits)));
+  }
+
+  /** The answer's bytes; with `asOf`, a read as of a height, asked again while the server has not reached it. */
+  async #bytes(method: "GET" | "POST", path: string, init: { headers?: Record<string, string>; body?: Uint8Array }, ok: readonly number[], what: string, asOf?: AsOf): Promise<Uint8Array> {
+    for (let waits = 0; ; waits++) {
+      const { response, started } = await this.#send(method, path, init);
+      const up = init.body?.byteLength ?? 0;
+      if (!ok.includes(response.status)) {
+        const error = response.status === 412 ? new MovedOn(what) : await failure(response, what);
+        if (response.status === 412) await response.arrayBuffer();
+        this.#count(method, path, response.status, up, 0, started);
+        if (asOf !== undefined && error instanceof Refusal && error.code === "height-ahead") {
+          await this.#waitAhead(error, asOf, waits);
+          continue;
+        }
+        throw error;
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      this.#count(method, path, response.status, up, bytes.byteLength, started);
+      return bytes;
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    this.#count(method, path, response.status, up, bytes.byteLength, started);
-    return bytes;
   }
 
   /**
@@ -253,16 +319,19 @@ export class ModuleClient {
   /**
    * Bytes [start, end) of `file/<name>` under the `etag` of the manifest that gave `end` (`generation-paths`, changed
    * in place), in ranges of at most 8 MiB that end on a multiple of `align`, each with that `etag` in `If-Match`.
-   * Throws {@link MovedOn} on `412`.
+   * With `asOf`, the file as of that height (`GET /<module>/<height>/file/<name>`), the manifest's height: a height
+   * the server has not reached is asked again until served. Throws {@link MovedOn} on `412`.
    */
-  async fileRange(name: string, start: number, end: number, etag: string, align = 1): Promise<Uint8Array> {
+  async fileRange(name: string, start: number, end: number, etag: string, align = 1, asOf?: AsOf): Promise<Uint8Array> {
     if (end <= start) return new Uint8Array(0);
     const out = new Uint8Array(end - start);
     const step = Math.max(align, Math.floor(FILE_READ_BYTES / align) * align);
+    const path = asOf === undefined ? `${this.module}/file/${name}` : `${this.module}/${asOf.height}/file/${name}`;
+    const what = asOf === undefined ? `file/${name}` : `file/${name} of height ${asOf.height}`;
     for (let at = start; at < end; at += step) {
       const last = Math.min(end, at + step);
       const headers = { range: `bytes=${at}-${last - 1}`, "if-match": `"${etag}"` };
-      const bytes = await this.#bytes("GET", `${this.module}/file/${name}`, { headers }, [206, 200], `file/${name}`);
+      const bytes = await this.#bytes("GET", path, { headers }, [206, 200], what, asOf);
       // A whole file answered `200` to a range that covers it is the same bytes; any other length is not this range.
       if (bytes.byteLength !== last - at) {
         throw new ServerError(200, "wrong-length", `file/${name}: asked bytes ${at} to ${last - 1}, got ${bytes.byteLength} bytes`);
@@ -337,11 +406,7 @@ export class ModuleClient {
         // A height the server has not reached yet: the same range asked again until it is served.
         if (options.height !== undefined && error instanceof Refusal && error.code === "height-ahead") {
           answers--;
-          const first = options.waitMs ?? 1000;
-          const wait = Math.min(10 * first, waits < 5 ? first : first * 2 ** (waits - 4));
-          waits++;
-          options.onWait?.(`waiting for the server to reach height ${options.height}${error.latest === null ? "" : ` (it serves ${error.latest})`}`);
-          await new Promise((resolve) => setTimeout(resolve, wait));
+          await this.#waitAhead(error, { height: options.height, ...(options.onWait === undefined ? {} : { onWait: options.onWait }), ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }) }, waits++);
           continue;
         }
         throw error;

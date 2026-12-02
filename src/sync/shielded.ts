@@ -47,7 +47,7 @@ import {
   UpperMemo,
 } from "../lib/umbradb.js";
 import { describeCalls, downloadMasks, type MaskStore, readRecords } from "../pir/reader.js";
-import type { Storage } from "../storage/storage.js";
+import { saveUnder, type Storage } from "../storage/storage.js";
 import { etagOfBytes } from "../lib/etag.js";
 import { ServerError } from "../net/http.js";
 import { checkGenesis, due, kernelTreeHash, manifestOfHeight, type ModuleUpdate, Restart, startPointer, type SyncContext, type UpdateHow, withRestarts } from "./common.js";
@@ -107,6 +107,19 @@ interface ShieldedState {
 
 const emptyState = (): ShieldedState => ({ genesis: "", manifest: null, start: [0, 0], scanned: 0, candidates: [], coins: [] });
 
+/** What the shielded half holds in memory, as `ShieldedWallet.snapshot` takes it. */
+export interface ShieldedSnapshot {
+  readonly state: ShieldedState;
+  readonly commitments: Uint8Array;
+  readonly nullifiers: Uint8Array;
+  readonly roots: Uint8Array;
+  readonly masks: MaskStore;
+  readonly groups: Map<number, GroupRecord>;
+  readonly recompare: boolean;
+  readonly served: ReadonlySet<string> | undefined;
+  readonly dropStored: boolean;
+}
+
 export const isSpent = (coin: ShieldedCoin): boolean => coin.spentEntries.length > 0 && coin.spend !== "none";
 
 /** What a sync did, for the page. */
@@ -142,6 +155,8 @@ export class ShieldedWallet {
   /** The names the latest manifest read served (in memory): the tail reads read only those. */
   served: ReadonlySet<string> | undefined;
   #memo: UpperMemo | undefined;
+  /** Set by `reset`: what is stored is of another chain, and the next save deletes it, in the save's one change. */
+  #dropStored = false;
 
   constructor(
     readonly storage: Storage,
@@ -180,24 +195,25 @@ export class ShieldedWallet {
     this.groups = (await this.storage.get<Map<number, GroupRecord>>(`${this.prefix}/groups`)) ?? new Map();
   }
 
+  /** Every value in one change of the store: a save that fails leaves what was stored as it was. */
   async save(): Promise<void> {
-    await this.storage.set(`${this.prefix}/commitments`, this.commitments);
-    await this.storage.set(`${this.prefix}/nullifiers`, this.nullifiers);
-    await this.storage.set(`${this.prefix}/roots`, this.roots);
-    await this.storage.set(`${this.prefix}/masks`, this.masks);
-    await this.storage.set(`${this.prefix}/groups`, this.groups);
-    await this.storage.set(`${this.prefix}/state`, this.state);
+    await this.#write({ commitments: this.commitments, nullifiers: this.nullifiers, roots: this.roots, masks: this.masks, groups: this.groups, state: this.state });
   }
 
   /** The files and the scan's findings, without the rest: what the topic's messages and tail reads change. */
   async saveFiles(): Promise<void> {
-    await this.storage.set(`${this.prefix}/commitments`, this.commitments);
-    await this.storage.set(`${this.prefix}/nullifiers`, this.nullifiers);
-    await this.storage.set(`${this.prefix}/roots`, this.roots);
-    if (this.state.manifest !== null) await this.storage.set(`${this.prefix}/state`, this.state);
+    await this.#write({ commitments: this.commitments, nullifiers: this.nullifiers, roots: this.roots, ...(this.state.manifest === null ? {} : { state: this.state }) });
   }
 
-  /** Drops everything held: a new chain. */
+  async #write(values: Readonly<Record<string, unknown>>): Promise<void> {
+    await saveUnder(this.storage, this.prefix, values, this.#dropStored);
+    this.#dropStored = false;
+  }
+
+  /**
+   * Drops everything held in memory: a new chain. What is stored stays until the next save, which deletes it in its
+   * one change: an update that fails after this puts memory back (`restore`), and storage never left what it held.
+   */
   async reset(): Promise<void> {
     this.state = emptyState();
     this.commitments = new Uint8Array(0);
@@ -206,7 +222,46 @@ export class ShieldedWallet {
     this.masks = new Map();
     this.groups = new Map();
     this.#memo = undefined;
+    this.#dropStored = true;
+  }
+
+  /** Drops everything held, in memory and in storage, now. */
+  async drop(): Promise<void> {
+    await this.reset();
     for (const key of await this.storage.keys(`${this.prefix}/`)) await this.storage.delete(key);
+    this.#dropStored = false;
+  }
+
+  /**
+   * What the half holds in memory, to put back if an update fails: a copy of the state (its lists change in place)
+   * and of the two maps, and the files' arrays as they are (an update replaces them, and never changes one in place).
+   */
+  snapshot(): ShieldedSnapshot {
+    return {
+      state: structuredClone(this.state),
+      commitments: this.commitments,
+      nullifiers: this.nullifiers,
+      roots: this.roots,
+      masks: new Map(this.masks),
+      groups: new Map(this.groups),
+      recompare: this.recompare,
+      served: this.served,
+      dropStored: this.#dropStored,
+    };
+  }
+
+  /** Puts back what `snapshot` took. The tree memo stays: it keeps only nodes of full groups, which never change. */
+  restore(held: ShieldedSnapshot): void {
+    if (held.state.genesis !== this.state.genesis) this.#memo = undefined;
+    this.state = held.state;
+    this.commitments = held.commitments;
+    this.nullifiers = held.nullifiers;
+    this.roots = held.roots;
+    this.masks = held.masks;
+    this.groups = held.groups;
+    this.recompare = held.recompare;
+    this.served = held.served;
+    this.#dropStored = held.dropStored;
   }
 
   /** The unspent balance of each token type, in base units. */
@@ -411,9 +466,10 @@ async function updateOnce(ctx: SyncContext, wallet: ShieldedWallet, how: UpdateH
   markFound(wallet, target);
   const isDue = due(wallet.state.foundAt, target, how.delay);
 
-  // Nothing due to read privately: no manifest, no masks, no call. The spends show from the file. A wallet with no
-  // genesis yet reads the manifest all the same: its files' etags need it.
-  if (!how.sync && !isDue && wallet.state.genesis !== "") {
+  // Nothing due to read privately, or the private read of this run already made at an earlier target height: no
+  // manifest, no masks, no call. The spends show from the file. A wallet with no genesis yet reads the manifest all the
+  // same: its files' etags need it.
+  if ((!how.privateRead || (!how.sync && !isDue)) && wallet.state.genesis !== "") {
     await spendsPhase(ctx, wallet, nullifiersBefore, new Set());
     await meter.phase("shielded · save", () => wallet.saveFiles());
     return { summary: undefined, filesAt: target, reasons: [], height: target };
@@ -437,7 +493,7 @@ async function updateOnce(ctx: SyncContext, wallet: ShieldedWallet, how: UpdateH
   });
   // (4) The masks and the calls at T: at a sync, or when something found is due.
   const reasons = toReadPrivately(wallet, manifest);
-  const calls = how.sync || (isDue && reasons.length > 0);
+  const calls = how.privateRead && (how.sync || (isDue && reasons.length > 0));
   let settled = 0;
   let dropped = 0;
   const newCoins: ShieldedCoin[] = [];
