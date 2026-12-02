@@ -1739,11 +1739,20 @@ setInterval(() => {
   });
 }, 5000);
 
-// Coming back to the page after a minute or more: a sync, as when the page is opened. Not after Stop WebSocket: the
-// wallet then syncs only when asked.
+// Coming back to the page after a minute or more: a sync, as when the page is opened, whether or not the wallet
+// follows the topic: the files' missing bytes, the scan, then the calls. Not after Stop WebSocket: the wallet then
+// syncs only when asked.
+let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden || ui.state === undefined || ui.busy !== "" || ui.state.view.following !== null || ui.state.view.socket?.state === "stopped") return;
-  if (Date.now() - lastSync < 60_000) return;
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    return;
+  }
+  const away = hiddenAt === 0 ? 0 : Date.now() - hiddenAt;
+  hiddenAt = 0;
+  if (ui.state === undefined || ui.busy !== "" || ui.state.view.socket?.state === "stopped") return;
+  // A minute or more out of view, and no sync in the last minute.
+  if (away < 60_000 || Date.now() - lastSync < 60_000) return;
   lastSync = Date.now();
   void run("Syncing…", { method: "sync" });
 });
