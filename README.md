@@ -7,10 +7,11 @@ wallet's shielded tokens and its Dust through UmbraDB's private sync: it downloa
 other wallet, scans them on the device, and reads its own records by private information retrieval (IPIR+SP), so the
 server sees which tables are read and when, never which records.
 
-It speaks the protocol of UmbraDB's client documents (`docs/private-sync/` at commit `ee3a27cb`, a test build that
-joins two changes not yet on UmbraDB's `main`: binary routes that answer conditional requests as HTTP defines, and a
-file `etag` that hashes the file's bytes with its chain, ledger era, module and name). A server of an earlier build
-gives other `etag`s: this wallet refuses its files. The features follow the iOS app
+It speaks the protocol of UmbraDB's client documents (`docs/private-sync/` at commit `96998ed9`, a test build that
+joins changes not yet on UmbraDB's `main`: binary routes that answer conditional requests as HTTP defines, a file
+`etag` that hashes the file's bytes with its chain, ledger era, module and name, and every file served as of a height
+of the window, `GET /<module>/<height>/file/<name>`). A server of an earlier build gives other `etag`s and has no route
+as of a height: this wallet cannot sync from it. The features follow the iOS app
 [`ios-shielded-umbra-sync`](https://github.com/midnight-experiments/ios-shielded-umbra-sync), which speaks an older
 protocol; the code base is this repository's WebAssembly shell, which stays as `round-trip.html`.
 
@@ -164,55 +165,52 @@ something a topic message brought comes due.
 ## What it cost
 
 Wallet A on Preprod (28 shielded coins of 5 tokens, 19 of them spent; 2 Dust chains), against a local server of
-UmbraDB `ee3a27cb` at heights near 3,665,970: 76,110 shielded outputs, 60,197 nullifiers, 4,616 first coins, 207,385
-Dust spends. Apple M4 Max, the server on the same machine, padding `pow2` (the default), 2026-12-01.
+UmbraDB `96998ed9` at heights near 3,667,735: 76,110 shielded outputs, 60,197 nullifiers, 4,624 first coins, 208,391
+Dust spends. Apple M4 Max, the server on the same machine, padding `pow2` (the default), 2026-12-02.
 
 | Sync | Time | Requests | PIR calls | Up | Down |
 |---|---|---|---|---|---|
-| First, headless Chrome, scan on WebGPU | 1.23 s | 24 | 5 | 2.49 MB | 5.70 MB |
-| Second, 15 s later | 0.47 s | 17 | 5 | 0.34 MB | 0.10 MB |
-| After a reload of the page | 0.47 s | 16 | 5 | 0.34 MB | 0.09 MB |
-| First, Node, scan on 8 CPU threads | 6.8 to 7.5 s | 24 | 5 | 2.49 MB | 5.70 MB |
+| First, headless Chrome, scan on WebGPU | 1.24 s | 25 | 5 | 2.49 MB | 5.71 MB |
+| Second, 15 s later | 0.88 s | 18 | 5 | 0.34 MB | 0.11 MB |
+| After a reload of the page | 0.50 s | 17 | 5 | 0.34 MB | 0.10 MB |
+| First, Node, scan on 8 CPU threads (the machine's load average about 34) | 8.0 s | 25 | 5 | 2.49 MB | 5.71 MB |
+| An update with nothing to read (a return to the page) | 0.07 s | 9 | 0 | 0 | 35 kB |
 
 The first sync in headless Chrome, phase by phase, in the order the phases began (the two modules run at the same
-time). These are the phases of that build (a manifest first, then the files brought to its counts); the build with
-reads as of a height has, per module: `height` (the server's, once for both), `files` (as of T), `scan`, then for a
-sync or something due `manifest` (of T), `check` (each file against its `etag`), Dust's `generation roots`, `masks`,
-the calls, `spends` (shielded) and `save`:
+time), every file as of height 3,667,735:
 
 | Phase | Requests | PIR calls | Up | Down | Time | What it did |
 |---|---|---|---|---|---|---|
-| shielded · manifest | 1 | 0 | 0 | 1.1 kB | 11 ms | height 3,665,971: its genesis is in every file's `etag` |
-| dust · manifest | 1 | 0 | 0 | 1.7 kB | 13 ms | the same, era from 3,348,434 |
-| shielded · files | 3 | 0 | 0 | 3.17 MB | 13 ms | the three files by their tails; three `etag`s checked |
-| dust · files | 4 | 0 | 0 | 2.02 MB | 81 ms | first coins, `spends-chunks`, `spends`, group roots; three `etag`s checked |
-| shielded · scan | 0 | 0 | 0 | 0 | 676 ms | 76,110 entries on WebGPU: 28 candidates |
-| dust · scan | 0 | 0 | 0 | 0 | 0 ms | 2 candidates |
-| dust · to the manifest | 1 | 0 | 0 | 0.6 kB | 7 ms | the files hold its counts; the generation tree's roots, `etag` checked |
-| dust · masks | 5 | 0 | 0 | 74.2 kB | 5 ms | 5 blocks |
-| dust · read first coins | 1 | 1 | 40.2 kB | 5.7 kB | 74 ms | 1 request, the wallet's row |
-| dust · walk | 0 | 0 | 0 | 0 | 55 ms | 2 chains through 207,385 spend entries: 45 coins reached, no request |
-| dust · check chains | 1 | 1 | 1.45 MB | 181.3 kB | 386 ms | 16 requests reading 13 groups: 2 chains |
-| dust · generation paths | 1 | 1 | 40.2 kB | 11.3 kB | 120 ms | 1 group: 2 paths lead to the root |
-| shielded · to the manifest | 0 | 0 | 0 | 0 | 0 ms | the files hold its counts |
-| shielded · masks | 3 | 0 | 0 | 44.5 kB | 46 ms | 3 blocks |
-| shielded · read coins | 1 | 1 | 643.6 kB | 91.2 kB | 192 ms | 16 requests, 10 rows the wallet's: 28 coins settled |
+| height | 1 | 0 | 0 | 0 | 14 ms | the server's height (a `416` with no body): T for both modules |
+| shielded · files | 3 | 0 | 0 | 3.17 MB | 16 ms | `commitments`, `nullifiers`, `paths` as of T |
+| dust · files | 4 | 0 | 0 | 2.03 MB | 96 ms | first coins, `spends-chunks`, `spends`, group roots as of T |
+| shielded · scan | 0 | 0 | 0 | 0 | 659 ms | 76,110 entries on WebGPU: 28 candidates |
+| dust · scan | 0 | 0 | 0 | 0 | 1 ms | 2 candidates |
+| dust · manifest | 1 | 0 | 0 | 1.7 kB | 13 ms | the manifest of T, era from 3,348,434 |
+| dust · check | 0 | 0 | 0 | 0 | 2 ms | first coins, group roots, `spends` against its `etag`s |
+| dust · generation roots | 1 | 0 | 0 | 0.6 kB | 6 ms | the generation tree's roots as of T, `etag` checked |
+| dust · masks | 5 | 0 | 0 | 74.2 kB | 7 ms | 5 blocks |
+| dust · read first coins | 1 | 1 | 40.2 kB | 5.7 kB | 33 ms | 1 request, the wallet's row |
+| dust · walk | 0 | 0 | 0 | 0 | 53 ms | 2 chains through 208,391 spend entries: 45 coins reached, no request |
+| dust · check chains | 1 | 1 | 1.45 MB | 181.3 kB | 385 ms | 16 requests reading 13 groups: 2 chains |
+| dust · generation paths | 1 | 1 | 40.2 kB | 11.3 kB | 122 ms | 1 group: 2 paths lead to the root |
+| shielded · manifest | 1 | 0 | 0 | 1.1 kB | 46 ms | the manifest of T |
+| shielded · check | 0 | 0 | 0 | 0 | 2 ms | the three files against its `etag`s |
+| shielded · masks | 3 | 0 | 0 | 44.5 kB | 6 ms | 3 blocks |
+| shielded · read coins | 1 | 1 | 643.6 kB | 91.2 kB | 198 ms | 16 requests, 10 rows the wallet's: 28 coins settled |
 | shielded · spends | 0 | 0 | 0 | 0 | 6 ms | 19 coins spent, from the file alone |
-| shielded · paths | 1 | 1 | 321.8 kB | 90.7 kB | 268 ms | 8 requests reading 5 groups; 9 paths lead to the root |
-| parameters | 1 | 0 | 0 | 1.9 kB | 5 ms | the ledger parameters |
-| **Total** | 24 | 5 | 2.49 MB | 5.70 MB | 1.23 s | the Dust sync ended at 0.90 s, inside the shielded scan |
+| shielded · paths | 1 | 1 | 321.8 kB | 90.7 kB | 272 ms | 8 requests reading 5 groups; 9 paths lead to the root |
+| parameters | 1 | 0 | 0 | 1.9 kB | 6 ms | the ledger parameters |
+| **Total** | 25 | 5 | 2.49 MB | 5.71 MB | 1.24 s | the Dust sync ended at 0.89 s, inside the shielded scan |
 
-- **A first sync sends what it sent before the files were read by their tails**: the same 24 requests and the same
-  5 calls, each with the same count of requests (both test wallets, headless, against the readings of the build
-  before). Its balances, coins and chains are the same.
-- **A later sync reads every file's missing bytes** before its manifest: 16 or 17 requests where it sent 8, each tail
-  a `416` when the file did not grow, and the `spends` chunk still filling (about 24 kB). The calls are the same.
-- **These figures are of the build before the reads as of a height**: the server's route `/<module>/<T>/file/<name>`
-  is not on the local Preprod server yet. With it, each update adds one request (the server's height) and reads
-  every file at that height.
-- **Between syncs, a wallet in step with the topic sends nothing** while the blocks hold nothing of its own. Over 100
-  blocks followed, the server received no request from it; while its socket was cut, only the files' tails, about
-  every 10 seconds.
+- **A first sync sends what it sent before the files were read as of a height**, plus one request for the server's
+  height: 25 requests, and the same 5 calls, each with the same count of requests (both test wallets, headless,
+  against the readings of the build before). Its balances, coins and chains are the same.
+- **A later sync reads every file's missing bytes** before its manifest: 17 or 18 requests where it sent 8, each a
+  `416` when the file did not grow, and the `spends` chunk still filling (about 30 kB). The calls are the same.
+- **An update with nothing to read sends no manifest, no masks and no call**: the server's height and every file's
+  missing bytes as of it (9 requests). In step with the topic, a wallet sends nothing while the blocks hold nothing of
+  its own; while its socket was cut, an update about every 10 seconds, the file reads alone.
 - **The scan** is the one step that grows with the chain:
 
   | Scanner | Entries | Time | Per entry |
@@ -230,7 +228,7 @@ the calls, `spends` (shielded) and `save`:
 ## Test it
 
 ```sh
-npm test                 # the vectors, the padding, a transfer's pieces, the reads and updates against a stand-in (48 tests)
+npm test                 # the vectors, the padding, a transfer's pieces, the reads and updates against a stand-in (49 tests)
 npm run typecheck
 ```
 
