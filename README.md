@@ -96,14 +96,18 @@ The wallet has one path to bring itself up to date, for both modules at the same
 own; a **sync** runs it with its PIR calls forced, on the user's request (opening the wallet, **Sync now**, opening
 **Send**, Save and sync, Resync). No sync runs on a schedule.
 
-1. **A target height T**, the same for both modules: the topic message's height while in step; otherwise the server's
-   height now (the `X-Umbra-Height` of a first answer, a `416` with no body), never below a height the wallet saw.
+1. **A target height T**, the same for both modules: the topic message's height while in step, or the latest
+   message's after a missed height; otherwise the server's height now (the `X-Umbra-Height` of a first answer, a `416`
+   with no body), never below the height the wallet's files are at. A height a topic's frame named is the clock the
+   delay is counted against, never a height asked of a server for that alone.
 2. **Every file's missing bytes as of T**, at the same time: `GET /<module>/<T>/file/<name>` with `Range:
    bytes=<bytes held>-`, `Content-Range` read on every answer. So every file ends at T, which is stored beside them: no
    file is ever a block ahead of another. A height the server has not reached (`409 height-ahead`, a second server
-   behind the first) is asked again until served, every second at first, then up to every 10 seconds; the page says
-   what it waits for. A height gone from the window (`410`), or a file whose bytes of T are no longer kept (`spends`,
-   `generation-paths`), sends both modules to a newer T.
+   behind the first) is asked again until served, after 1, 2, 4 and 8 seconds, then every 10; the page says what it
+   waits for. A missed message's height is not waited for: when its `409` gives a committed height
+   (`X-Umbra-Height`) below it, the update drops it at once and reads as of the server's height. A height gone from
+   the window (`410`), or a file whose bytes of T are no longer kept (`spends`, `generation-paths`), sends both
+   modules to a newer T, at most 5 times a run.
 3. **The scan** of the new bytes, on the device; for Dust also the change log and each chain's last coin against the
    new spend entries. What it finds shows as incoming.
 4. **The manifest of T, the masks that changed and the PIR calls at T**, only at a sync, or when something found is to
@@ -111,8 +115,22 @@ own; a **sync** runs it with its PIR calls forced, on the user's request (openin
    0 by default (at once), counted from the height it was found at. Each module decides for itself: shielded, a
    candidate no call has read; Dust, such a candidate, a chain whose last coin a new spend entry names, or a change to
    one of its own Night records. Each file held from byte 0 is checked against the manifest's `etag` before the calls.
+   `generation-paths`, changed in place, is read as of T with the manifest's `etag` in `If-Match`.
    An update with nothing to read sends no manifest, no masks and no call. The server then sees calls after some
    updates and not others, and learns that the wallet found something since its last update.
+   A module makes these calls once a run: when the other module's refusal moves T after it made them, its files move
+   to the newer T as in an update that found nothing, and what the blocks between hold of the wallet's shows as
+   incoming for the next update.
+
+A module whose pass fails is left as it was before that pass. In memory, what it held is put back. In storage, a
+pass writes at its last step, every value in one IndexedDB transaction, so a failed pass wrote nothing; a wallet that
+dropped what it held for a new chain or ledger era deletes the old values in that same transaction. The other
+module's result stands, and the failure's reason is in the report.
+
+A topic's frame is read whole before anything of it is applied. One that breaks the schema (not JSON, messages that
+are not a list, a message with no topic or height, an entry that is not lower-case hex or not whole entries of its
+file, a change log or a spend chunk that does not decode) applies nothing: it is logged as `unreadable` and counted
+as a missed height, and an update at the server's height puts the files back in step.
 
 An update runs when the page comes back after a minute or more away, when the topic missed a height (a message that
 is not the next one, or the WebSocket connected again), about every 10 seconds while the WebSocket is down, and when
@@ -365,7 +383,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | `vendor/universal-client/` | What [`universal-gpu-reinspire-client`](https://github.com/midnight-experiments/universal-gpu-reinspire-client) builds for the Web, copied unchanged by `scripts/import-universal-client.sh`: the IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, and the WebGPU scan; `COMMIT` names the commit |
 | `vendor/midnight-design-system/` | The Midnight design system's tokens and readme, copied unchanged |
 | `scripts/` | `headless-sync.ts`, `browser-sync.ts`, `compare-reference.ts`, `send.ts`, `addresses.ts`, `vendor-umbradb.sh`, `import-universal-client.sh`; `test.sh` is the base's round trip |
-| `test/` | The documents' vectors against this client (the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths, the file `etag`); against a stand-in module and socket (`stand-in.ts`, with the routes as of a height): the tail read, every file as of one height and their checks, `409` and `410`, the spend file kept as bytes, the update path and the delay, the topic in and out of step |
+| `test/` | The documents' vectors against this client (the setup identifier, the masks file, decoding, the scan, the coin, first coins, spend chunks, Merkle paths, the file `etag`); against a stand-in module and socket (`stand-in.ts`, with the routes as of a height): the tail read, every file as of one height and their checks, `409` and `410`, the spend file kept as bytes, the update path and the delay, the topic in and out of step, a missed height above the server's, a frame that breaks the schema, the private calls made once a sync, a failed half put back |
 | `round-trip.html`, `ps-wasm.mjs`, `node-run.mjs` | The base repository's round trip of the IPIR+SP client against the Rust repository's test server, on the same WebAssembly the wallet loads |
 
 ## Limits
