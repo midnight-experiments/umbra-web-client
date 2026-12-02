@@ -1,0 +1,298 @@
+# The library
+
+What each part of the repository does. Its tests are in [tests.md](tests.md), its figures in [measured.md](measured.md),
+its screens in [screens.md](screens.md).
+
+| Part | Path | What it holds |
+|---|---|---|
+| The page | `index.html`, `src/ui/` | The screens and sheets, drawn from the state the wallet's worker reports; Config, kept in local storage |
+| The wallet | `src/worker.ts`, `src/wallet.ts` | A Web Worker: the keys, both modules' sync, the reports of what each sync cost, the topics, the transfers |
+| The sync | `src/sync/` | `shielded.ts` and `dust.ts` (each module's one update path, a sync with its calls forced), the coin's decryption, `files.ts` (the files read as of a height and checked against their `ETag`), `common.ts` (the target height, the delay, the manifest of a height and its retries) |
+| PIR and requests | `src/pir/`, `src/net/`, `src/lib/` | The masks file and its setup identifier, a call to a name and the decoding of its rows; the requests to a module (a file read by its tail, `Content-Range` on every answer), their refusals, the meter of bytes, calls and time; the vendored library's entry, the file `etag` (WebCrypto), `public.ts` (the public Preprod addresses and how a default is chosen) |
+| The scan | `src/scan/` | A pool of workers over the CPU kernel, and the check a GPU passes before the WebGPU scan is used |
+| A transfer | `src/send/` | The path as collapsed updates, the shielded inputs and outputs, the Dust fee, the proof server, the node, the amount as typed, the address book, the texts of an outcome |
+| Browser and Node | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads): the scripts and the tests run the same wallet in Node |
+| Copied in | `vendor/` | UmbraDB's client library and vectors, the Rust repository's builds, the design system's tokens ("What is copied in", below) |
+
+## The page
+
+One page with three screens (Wallet, Details, Config) and two sheets (Receive, Send), all in the bar at the top while
+a wallet is open.
+
+- **Wallet** tab. At first it offers two choices. **Create new wallet** makes 24 random words, shown once to write
+  down. **Restore wallet** shows a field for the mnemonic (12 to 24 words; a 32-byte Zswap seed in hex is taken too)
+  and an **OK** button. The words show as dots; an eye at the field's corner shows them and hides them again, and
+  what was typed stays. The words go to the wallet's Web Worker in memory and are never stored or sent; the field is
+  emptied at once. A wallet with nothing synced yet shows its first sync in place of balances of nothing: a bar of the
+  phases ended (21 with Dust, 10 without), the phases under way in words, and the server it reads from; when that
+  sync fails, its reason and **Try again**. Then: the Dust total (for a wallet opened from a Zswap seed, a line that
+  it has no Dust key and cannot pay a fee) and one row a shielded token with its unspent balance (a click opens its coins, one
+  line each with the amount and spent or not; a click on a coin shows its position, where it was spent, its path and
+  its commitment). The wallet's addresses are in **Receive**. The sync's status is in the header's top right on every tab: a dot
+  and the height the files are at. A click on it opens a list of eight rows (the last sync and its kilobytes up and
+  down, whether the WebSocket is on, how the files are kept, their height, what is incoming, the last update), a
+  problem's message when there is one, and three buttons: **Incremental Sync**, **Full Sync** (deletes everything
+  synced for this wallet in this browser, from every server it was synced from, keeps the key, reads everything
+  again, and follows new heights again if it did) and **Details**. A click outside it, Escape or one of its buttons
+  closes it. While the scan has found
+  coins no PIR call has read yet (a new height's entries, or the files' missing bytes, held an output of its own), a
+  banner at the top shows them as incoming, with its own **Sync now**: an update reads them after the delay set in
+  Config (at once by default), and **Sync now** at once. The banner counts the blocks left of that delay as the
+  heights arrive.
+- **Details** tab. Every section shows its header alone, with a line under its name, and opens on a click; a section
+  stays as it was left while the wallet is open, and all are folded again when a wallet is opened. At the top, always
+  there: the **last full sync** (the wallet's first, or the first after its data was deleted), the **last
+  incremental sync** and the **last update**, each phase by phase (requests, PIR calls, bytes up and down, time) with
+  every request the server received. The wallet keeps these three apart from its last 60 reports, and stores the two
+  syncs' with its data, so both show at the next opening before its own sync ends. Then the **WebSocket** to the
+  topics (its state, the last 4 frames with each entry's size and what became of it, a button that opens all 50 the
+  log keeps, the last frame as received; whether the files are in step with the topic, the updates run while it was
+  down and those run to get in step, counted apart, and the delay), the **transfers sent** (there with none sent
+  too: each with the node's verdict, the coins it spends, its change, and what the syncs since found of its coins),
+  the sizes (each table's records and shape, one request and one answer, what the browser holds), a measurement of
+  the scan, the ledger parameters, and the **earlier syncs**: the last 4 reports that are not at the top, and a
+  button that opens them all. **Stop WebSocket** closes the socket: no new height reaches the wallet. **Resync**
+  then syncs what is missing by byte ranges from the counts held and opens the socket again.
+- **Config** tab. First the three addresses, each with a **Test** button: the UmbraDB server, the proof server and
+  the Midnight Node RPC (by default the addresses the dev server was started with; for one it was not given, the
+  public Preprod server and node, and the page's own `/prover` path). A test
+  uses the address as typed, saved or not, and sends nothing of the wallet: the server's height, manifests and
+  topics; the proof server's version and readiness; the node's chain, genesis and finalized height. Then the network
+  and the genesis expected, the wallet's start date, the scan, the padding of the calls, whether synced data is kept
+  in the browser, and the following of new heights. It is kept in the browser's local storage. Two buttons, each a
+  row wide: **Save Changes and Sync** applies it to the open wallet with the keys it holds (the words are not typed
+  again), and **Restore Default Settings**; a line under them says what runs, the problem, or the notice.
+  **Logout**, under "This wallet", asks first, then closes the wallet and deletes from this browser its key and
+  everything synced for it, from every server it was synced from; the first screen returns and the settings stay. It
+  is offered whatever runs: a sync or an update under way is stopped with no server waited for (the wallet's worker
+  is ended and a new one started), and nothing of it is written after the deletion. Not while a transfer is being
+  submitted.
+- **Receive and Send, in the bar of screens** between Wallet and Details, while a wallet is open. Each opens its
+  sheet over the screen shown, which does not change; neither is ever marked as the screen shown. **Receive** shows the wallet's addresses, one for
+  each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
+  button. **Send** asks for the token, a shielded address and an amount (a dot or a comma as its decimal separator;
+  a comma shows as a dot). Opening it starts a sync, and the form says so while it runs, or what it failed with;
+  **Review** pressed during it waits for it. A book beside the address opens the **address book**: named addresses
+  that come with the wallet (three Preprod test wallets), without the wallet's own. **Review** shows the transfer at
+  once: the amount, the fee in Dust, the coins spent and the change. Its checks then run in the background (the root
+  against the node, the proofs, the node's verdict), listed under **Steps** with each one's state, time and note, and
+  the button reads **Checking tokens…** and cannot be pressed until they pass. It then reads **Send now**, which
+  submits the transfer and follows it to finality; the sheet stays open until that ends, then says what came of it
+  ("A transfer", below). Nothing is sent before it is pressed.
+- **One column with a phone's proportions**, on any screen: in a desktop's window the wallet stands as a framed app
+  (412 points wide) in the middle of the page; on a phone it fills the screen.
+- **Each tab has its colour**: the Wallet on the brand's blue, the Details on white, the Config on black. A tab change
+  is animated: the screen in view fades out to one side, the frame's colours cross over, and the next screen settles
+  in from the other side, in half a second (not at all for a reader who asked for reduced motion).
+- **Details shows its tables collapsed**: one line a phase with its ordinal and its time, one line a table with its
+  records; a tap opens a row's other figures.
+- The page is styled with the Midnight design system (`vendor/midnight-design-system/`): its colour, type, spacing
+  and effect tokens, and its components' looks (pill buttons, underline tabs, bordered cards, accordion rows, badges,
+  switches, fields, the logo mark) written as CSS in `src/ui/style.css`, since the page has no React. The white and
+  black screens are the system's light and dark contexts; the blue one is set here from the system's blue, with white
+  on top of it. Outfit is served from the page's own origin (`@fontsource/outfit`) rather than from Google Fonts, so
+  the page asks no third party for anything.
+
+## The dev server and the three addresses
+
+`vite.config.ts` starts the page on `127.0.0.1:10572` and gives it three addresses, from the environment:
+
+| Variable | Not set | Forwarded path of the page's own origin |
+|---|---|---|
+| `UMBRA_SERVER` | The public Preprod server, `https://preprod-umbradb.zkdojo.com` | `/umbra/…`, HTTP and the topics' WebSocket |
+| `PROOF_SERVER` | `http://127.0.0.1:10573` | `/prover/…` |
+| `MIDNIGHT_NODE` | The public Preprod node, `wss://preprod-rpc.zkdojo.com` | `/midnight-node`, a WebSocket, sent with no `Origin` header |
+
+Config's default for each (`defaultAddress`, `src/net/public.ts`):
+
+- **An address given, on this machine** (`localhost`, `127.0.0.1`): that address, called directly.
+- **An address given, on another machine**: its forwarded path. A browser may refuse a local page a connection to the
+  local network.
+- **None given**: the public Preprod server or node, called directly. The proof server has no public one, since it is
+  given the coins' secret keys: its default stays the forwarded path `/prover`.
+
+An UmbraDB server answers a page on another origin only when its `apiCorsOrigins` setting allows the page's origin.
+The public server allows the dev server's own origins only (`http://127.0.0.1:10572`, `http://localhost:10572`); a
+page on another origin reaches it through `/umbra`, which leads to the public server when `UMBRA_SERVER` is not set.
+A Test in Config that fails on a direct address names the forwarded path.
+
+The wallet speaks the protocol of UmbraDB's client documents (`docs/private-sync/`) at commit `96998ed9`, a test
+build that joins changes not yet on UmbraDB's `main`: binary routes that answer conditional requests as HTTP defines,
+a file `etag` that hashes the file's bytes with its chain, ledger era, module and name, and every file served as of a
+height of the window, `GET /<module>/<height>/file/<name>`. A server of an earlier build gives other `etag`s and has
+no route as of a height: this wallet cannot sync from it.
+
+## A sync and an update
+
+The wallet has one path to bring itself up to date, for both modules at the same time. An **update** runs it on its
+own; a **sync** runs it with its PIR calls forced, on the user's request (opening the wallet, **Sync now**, opening
+**Send**, Save Changes and Sync, Full Sync, Resync). No sync runs on a schedule.
+
+1. **A target height T**, the same for both modules: the topic message's height while in step, or the latest
+   message's after a missed height; otherwise the server's height now (the `X-Umbra-Height` of a first answer, a `416`
+   with no body), never below the height the wallet's files are at. A height a topic's frame named is the clock the
+   delay is counted against, never a height asked of a server for that alone.
+2. **Every file's missing bytes as of T**, at the same time: `GET /<module>/<T>/file/<name>` with `Range:
+   bytes=<bytes held>-`, `Content-Range` read on every answer. So every file ends at T, which is stored beside them: no
+   file is ever a block ahead of another. A height the server has not reached (`409 height-ahead`, a second server
+   behind the first) is asked again until served, after 1, 2, 4 and 8 seconds, then every 10; the page says what it
+   waits for. A missed message's height is not waited for: when its `409` gives a committed height
+   (`X-Umbra-Height`) below it, the update drops it at once and reads as of the server's height. A height gone from
+   the window (`410`), or a file whose bytes of T are no longer kept (`spends`, `generation-paths`), sends both
+   modules to a newer T, at most 5 times a run.
+3. **The scan** of the new bytes, on the device; for Dust also the change log and each chain's last coin against the
+   new spend entries. What it finds shows as incoming.
+4. **The manifest of T, the masks that changed and the PIR calls at T**, only at a sync, or when something found is to
+   be read privately and the wallet's delay has passed: Config's "Blocks to wait before reading what the scan found",
+   0 by default (at once), counted from the height it was found at. Each module decides for itself: shielded, a
+   candidate no call has read; Dust, such a candidate, a chain whose last coin a new spend entry names, or a change to
+   one of its own Night records. Each file held from byte 0 is checked against the manifest's `etag` before the calls.
+   `generation-paths`, changed in place, is read as of T with the manifest's `etag` in `If-Match`.
+   An update with nothing to read sends no manifest, no masks and no call. The server then sees calls after some
+   updates and not others, and learns that the wallet found something since its last update.
+   A module makes these calls once a run: when the other module's refusal moves T after it made them, its files move
+   to the newer T as in an update that found nothing, and what the blocks between hold of the wallet's shows as
+   incoming for the next update.
+
+A module whose pass fails is left as it was before that pass. In memory, what it held is put back. In storage, a
+pass writes at its last step, every value in one IndexedDB transaction, so a failed pass wrote nothing; a wallet that
+dropped what it held for a new chain or ledger era deletes the old values in that same transaction. The other
+module's result stands, and the failure's reason is in the report.
+
+A topic's frame is read whole before anything of it is applied. One that breaks the schema (not JSON, messages that
+are not a list, a message with no topic or height, an entry that is not lower-case hex or not whole entries of its
+file, a change log or a spend chunk that does not decode) applies nothing: it is logged as `unreadable` and counted
+as a missed height, and an update at the server's height puts the files back in step.
+
+An update runs when the page comes back after a minute or more away, when the topic missed a height (a message that
+is not the next one, or the WebSocket connected again), about every 10 seconds while the WebSocket is down, and when
+something a topic message brought comes due.
+
+| Step | Shielded (`mod-shielded`) | Dust (`mod-dust`) |
+|---|---|---|
+| Files as of T, at the same time | `commitments`, `nullifiers`, the group roots `paths` (or from the date map's pointer after a step back of 0 to 30 days) | The first-coins map, its change log (a returning wallet), the group roots of the commitment tree; `spends` from the chunk holding its next entry, after that chunk's entry of `spends-chunks`, its further ranges under the first answer's `ETag` |
+| Checks of the files | Each copy held from byte 0: its `etag` computed again (the SHA-256 of the bytes, hashed with the genesis, the era, the module and the name) equals T's `ETag`, and the manifest's when one is read. A difference keeps nothing of that read: the manifest of T says whether the chain or the era changed, otherwise the file is read again from its start. A first sync checks its files once its manifest gave genesis and era | The same, `spends` included |
+| On the device | The scan of the new commitment entries (WebGPU, or the CPU's threads): every match is a candidate | The map against the Dust public key (every match a candidate), the change log, each chain's last coin against the spend entries |
+| Manifest of T | At a sync, or for something due to read | The same; then the generation tree's group roots as of T: they change in place |
+| Masks | Every block served of `commitments` and `paths`; a returning wallet only the blocks that changed | The same for `paths`, `first-coins`, `generation-paths` |
+| PIR calls at T, padded | `commitments`: the candidates' records, each settled by decrypting the coin and recomputing its commitment. `paths`: the groups of the coins it holds no full record of | `first-coins`: the candidates' records. `paths`: the group of every coin the walk reached. `generation-paths`: the groups of the chains' Night records |
+| Checks | Each coin's path to the manifest's root | Each chain's last coin's slot and path; each Night record's leaf and path |
+| With no request | Spends, from the nullifier file's 7 bytes | Where a chain goes, from the spend file's 4 bytes (the walk) |
+
+## The PIR calls
+
+- **Five PIR calls a sync**: one to each name above, also when the wallet has nothing to read, so a sync's number and
+  time of calls say nothing of what it found. An update that reads a module sends that module's calls, the same ones. A candidate that does not settle is read again only inside the next syncs'
+  calls, then dropped.
+- **How a call is padded is a choice** in Config and `--padding` on the command line. A call's requests to a table
+  are the wallet's rows first, then dummies up to the policy's count; the server sees the count, never which rows.
+  `full` sends 32 always; `pad8` 8 or 32; `pad4` 4, 16 or 32; `pow2` (the default) the next power of two, at least 1;
+  `none` the exact count, and no call with nothing to read. Under every policy but `none` the five calls are sent at
+  every sync. UmbraDB's documents recommend `full` at a sync. What each policy uploads: [measured.md](measured.md).
+- **Where a coin was spent** (the nullifier table) is read only on demand (**Read where coins were spent**): that call
+  shows the server the wallet holds a spent coin.
+- **A shielded coin's group, once read full, is kept**: at every later sync its path is assembled against the new
+  root from the record, the group roots and the manifest, with no call.
+
+## What is kept
+
+Kept between sessions (IndexedDB, under a digest of the wallet's public keys): the files, the masks, the coins
+and chains, the group records, the manifests. The spend file is kept as its bytes, as read from the server, and its
+chunks are decoded into memory at each start (Mainnet's 1,264,762 spends, 10.9 MB: 0.33 s in Node on an Apple M4
+Max; their `etag` 5 ms). Never the mnemonic, a seed or a secret key. A second sync, in the same session or after a
+reload, reads only what is new.
+
+## Following new heights
+
+**Follow new heights**, on by default, subscribes to `mod-shielded.generations` and
+`mod-dust.generations`. A message whose height follows the height the files are at is appended to the files held
+and scanned on the device (a spend shows at once, a coin of the wallet's as incoming): with nothing of the wallet's
+it sends nothing; with something, an update reads it after the delay. After a gap or a reconnect, an update brings
+every file to one height, and the next message then applies. While the socket is down, an update about every 10
+seconds. The Dust spends a message brings are kept in memory only: the spend file's bytes change only by a read.
+
+## A transfer
+
+A shielded transfer is built from what the last sync holds. The private-sync server receives no request for it.
+
+| Step | What | From |
+|---|---|---|
+| Coins | The smallest unspent coin that holds the amount, or the largest first until they do; only coins whose path leads to the last sync's root | The wallet's coins |
+| Paths | Each coin's 32 siblings and the root, assembled with no call (`docs/private-sync/shielded/path.md`, "The root a spend states") | The last manifest, the group roots of `file/paths`, the coin's group record |
+| Inputs | For each coin a one-use `ZswapLocalState` of the ledger package, built from the path as collapsed updates: the positions before the coin, the coin, each non-empty right sibling. Its root must be the manifest's, the spend's nullifier the coin's | `src/send/updates.ts`, `src/send/shielded.ts` |
+| Outputs | The payment, encrypted to the recipient's key; the change back to this wallet | The recipient's shielded address |
+| Fee | A Dust spend of a chain's last coin: a one-use `DustLocalState` built from the coin's commitment path and its Night record's generation path, dated at the block time of the height both were read at. The fee is the transaction's `feesWithMargin` (5 blocks) under the ledger parameters the last sync read | The last Dust sync; `src/send/dust.ts` |
+| Root check | The node's own Zswap root after the manifest's height must be the root the inputs state | The node (`midnight_zswapStateRoot`) |
+| Proofs | One for each input, each output and the Dust spend, then the binding | The proof server (`/prove`); `src/send/prove.ts` |
+| Check | Well-formed against a blank ledger state with the parameters in force: balanced, within limits, proofs verified | The ledger package |
+| Node's verdict | The node validates the finished transaction against its newest state as its pool would, and takes nothing (`TaggedTransactionQueue_validate_transaction`) | The node |
+| Submission | Only after **Send now**: the unsigned extrinsic `Midnight.send_mn_transaction`, its indexes read from the node's metadata, followed to finality | The node; `src/send/node.ts` |
+
+- **Figures first, checks behind them.** The coins, the paths and the fee are local work (about 0.2 s), after which
+  the review is on screen. The root check, the proofs, the well-formedness check and the node's verdict follow in
+  the worker; each updates its line of the review, and a failed one leaves the review with its reason and no way to
+  send. Every step is listed with its state (waiting, running, done, failed, cancelled), its time and a note.
+  **Cancel** drops the transfer while they run: the checks stop before their next step, and a proof under way at the
+  proof server ends on its own, its result dropped.
+- **A node that does not answer.** Each step that asks the node (the root, the verdict, the submission) has 20
+  seconds for an answer, the opening of the connection included; past it the connection is closed and the step fails
+  with "the node at … did not answer in 20 s". For a submission the time runs until the node's first status; after
+  that the node takes as long as it takes. A submission with no answer is kept as "no answer": it may or may not
+  reach the chain, and no coin is marked.
+- **A state the chain has moved past.** A verdict of `Custom` 241 (the root its coins' paths lead to is no longer
+  taken), 171 (the Dust spend is outside its time), 242 or 228 (the intent's time to live has passed) is not shown
+  as a refusal: the review says so, the wallet syncs whatever the last sync's age, and the transfer is built, proved
+  and checked again, three builds at most. The same happens at **Send now** when the Dust spend's time has passed
+  since the review. (`Custom 170`, an invalid Dust spend proof, is a refusal.)
+- **While it is sent.** The sheet stays open from **Send now** to the submission's end: its Close button, a click
+  beside it, Escape and a change of screen leave it, and Config's Logout waits. It then says one of: accepted and
+  finalized in a block; accepted in a block and not finalized within 3 minutes; submitted with no block yet; taken,
+  after which the node stopped answering; refused; or not answered. The record stays in Details, Transfers sent.
+- **The sync before a transfer.** Opening **Send** starts a sync, as opening the wallet does; a wallet whose last sync
+  is older than three minutes when **Review** is pressed syncs first. The fee is priced with that sync's parameters and
+  dated at its Dust height.
+- **Until when a prepared transfer is good.** The chain takes a Dust spend while its declared time is within
+  `dustGracePeriodSeconds` (3 hours on Preprod) of the block that holds it. The review shows that time.
+- **After Send now.** The coins and the Dust coin are set aside from the moment the node takes the transaction, and
+  are shown as sent until a sync sees them spent. The page then syncs until it does: the change comes back as a new
+  coin, found by the scan like any other. A node's refusal frees them at once; a transaction the page lost sight of
+  frees them when the chain can no longer take it.
+- **The fee on the Dust line.** When the Send sheet closes after a transfer that reached a block, the Dust balance
+  drops by the fee and gains it back at the paying chain's rate (the ledger's `updatedValue` of that chain's Night:
+  0.0413 DUST a second for wallet A's 5,001 Night, so a fee of 0.3856 DUST is back in 9.3 s). The line under the
+  balance then keeps the last fee and that time, with **Play** to see it again. This is played, not read: the ledger
+  dates a Dust spend at the block time of the wallet's last sync, so a coin at its cap (5 DUST a Night) is usually
+  full again before the transaction is in a block, and a sync after it reads the same balance as before.
+- **Who sees what.** The proof server is given the coins' secret keys and the Dust secret key in the proofs' inputs,
+  so it must be the user's own: the default is one on this machine. The node sees the finished transaction, as the
+  whole chain will. The transfer states the root of the wallet's last sync and a Dust time that names the height of
+  the last Dust sync: both name a height at which the wallet synced.
+- **A prover in the page is not built.** The ledger package's `prove` takes any provider, and the wallet SDK has one
+  over WebAssembly with keys of its own to download.
+
+## What is copied in
+
+| Path | What | From |
+|---|---|---|
+| `vendor/umbradb/` | UmbraDB's client-side library (the table layer, the Merkle library, the IPIR+SP client's TypeScript layer) and the test vectors, copied unchanged by `scripts/vendor-umbradb.sh` | UmbraDB at `96998ed9` (`vendor/umbradb/COMMIT`), Apache-2.0 (`vendor/umbradb/LICENSE`) |
+| `vendor/universal-client/` | The IPIR+SP client's WebAssembly, the scan kernel's WebAssembly with its wrapper, and the WebGPU scan, copied unchanged by `scripts/import-universal-client.sh` | [universal-gpu-reinspire-client](https://github.com/midnight-experiments/universal-gpu-reinspire-client) at the commit `vendor/universal-client/COMMIT` names, Apache-2.0 |
+| `vendor/midnight-design-system/` | The design system's tokens, stylesheet and readme, copied unchanged | An export of the Midnight design system (`vendor/midnight-design-system/readme.md`) |
+
+- **One WebAssembly, checked.** UmbraDB's IPIR+SP layer names UmbraDB's own build of its WebAssembly; the wallet
+  checks every load against the digest the Rust repository ships beside the one it builds
+  (`vendor/universal-client/ipir-sp-client.wasm.sha256`, compiled into the page), and loads no other copy.
+- **`round-trip.html`, `ps-wasm.mjs`, `node-run.mjs`** are the round trip of the IPIR+SP client against the Rust
+  repository's test server, on the same WebAssembly the wallet loads (`scripts/test.sh`).
+
+## Against the iOS wallet
+
+[umbra-ios-client](https://github.com/midnight-experiments/umbra-ios-client) ports this wallet's sync, screens and
+transfer to Swift. Where the two differ:
+
+| | The iOS wallet | Here |
+|---|---|---|
+| The key | Kept in the Keychain; the next launch opens the wallet | Typed at each session and held in the worker's memory. A page has no Keychain; a kept key would need a passkey (WebAuthn PRF) or a password to wrap it |
+| The proofs | Made on the phone by the ledger's prover inside the app | Made at a proof server of the user's own, which is given the secret keys |
+| Send's order | Review is local; Send now builds, proves, asks the node and submits | Review builds, proves and asks the node; Send now submits |
+| The scan on the GPU | Metal, 32-bit limbs | WebGPU, 13-bit limbs (WGSL has no 64-bit integers), or the CPU's threads |
+| What is synced | Application Support, excluded from backups | IndexedDB, under a digest of the wallet's public keys |
