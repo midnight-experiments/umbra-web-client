@@ -6,7 +6,8 @@ import { type IpirClient, parseManifest } from "../src/lib/umbradb.js";
 import { nodePlatform } from "../src/platform/node.js";
 import type { Platform, SocketLike } from "../src/platform/types.js";
 import { MemoryStorage } from "../src/storage/storage.js";
-import { Wallet } from "../src/wallet.js";
+import { isSpent } from "../src/sync/shielded.js";
+import { readFrame, Wallet } from "../src/wallet.js";
 import { vectorJson } from "./helpers.js";
 import { drawn, shieldedManifest, StandInModule } from "./stand-in.js";
 
@@ -79,23 +80,24 @@ function zeroDecodes(real: IpirClient): IpirClient {
  * A wallet (shielded only) of the scan vector's wallet A against a stand-in at `height`, holding the chain's files of
  * `at` as a sync leaves them (scanned, nothing pending, in step at `at`), and its sockets.
  */
-async function setup(height: number, at: number, delayBlocks: number) {
+async function setup(height: number, at: number, delayBlocks: number, options: { readonly secret?: string; readonly dust?: boolean; readonly wrap?: (inner: typeof fetch, module: StandInModule) => typeof fetch } = {}) {
   base ??= await nodePlatform({ scanThreads: 2 });
   const module = new StandInModule("mod-shielded", height, files, (h) => shieldedManifest(GENESIS, h, files, false), (name, bytes) => etagOfBytes({ genesis: GENESIS, era: 0, module: "mod-shielded", name }, bytes));
   const sockets: FakeSocket[] = [];
+  const storage = new MemoryStorage();
   const platform: Platform = {
     ...base,
     ipir: zeroDecodes(base.ipir),
     // A store of its own: every test's wallet has the same keys and address.
-    storage: new MemoryStorage(),
-    fetch: module.fetch,
+    storage,
+    fetch: options.wrap?.(module.fetch, module) ?? module.fetch,
     openSocket: () => {
       const socket = new FakeSocket();
       sockets.push(socket);
       return socket;
     },
   };
-  const wallet = await Wallet.open(platform, "http://stand-in", toHex(drawn(5, 32)), { expectedGenesis: GENESIS, dust: false, delayBlocks, heightAheadMs: 10 });
+  const wallet = await Wallet.open(platform, "http://stand-in", options.secret ?? toHex(drawn(5, 32)), { expectedGenesis: GENESIS, dust: options.dust ?? false, delayBlocks, heightAheadMs: 10 });
   // A copy: closing a wallet zeroes its keys.
   (wallet.keys as { scanSecret: Uint8Array }).scanSecret = SECRET.slice();
   wallet.shielded.state.genesis = GENESIS;
@@ -117,8 +119,11 @@ async function setup(height: number, at: number, delayBlocks: number) {
   /** No request of an update or a sync goes to the latest manifest's route. */
   const noLatestManifest = () => expect(module.requests.filter((r) => r.path === "mod-shielded/manifest")).toEqual([]);
   const candidates = () => wallet.shielded.state.candidates.map((c) => c.position);
-  return { module, wallet, sockets, follow, kinds, candidates, noLatestManifest };
+  return { module, wallet, sockets, follow, kinds, candidates, noLatestManifest, storage };
 }
+
+/** A `height` frame of `mod-shielded.generations` with the entries given, as hex. */
+const frameOf = (h: number, entries: Record<string, string>): string => JSON.stringify({ type: "height", messages: [{ topic: "mod-shielded.generations", value: { height: h, entries } }] });
 
 /** Whether the requests hold what a private read of `mod-shielded` with no `paths` sends: the manifest, the masks of `commitments`, its call. */
 const isRead = (lines: string[]) => lines.some((l) => /^mod-shielded\/\d+\/manifest 200$/.test(l)) && lines.some((l) => /\/\d+\/masks\/commitments\/0\/0 200/.test(l)) && lines.some((l) => /\/\d+\/query\/commitments 200/.test(l));
@@ -327,6 +332,185 @@ describe("one update path: what the scan finds is read after the delay, whatever
       expect(kinds(0).filter((l) => / 410$/.test(l)).length).toBeGreaterThan(0);
       expect(kinds(0).filter((l) => / 20[06]$/.test(l)).every((l) => l.startsWith("mod-shielded/40/"))).toBe(true);
       noLatestManifest();
+    } finally {
+      wallet.close();
+    }
+  });
+  it("a missed message's height above the server's is dropped at its first 409, and no later sync asks for it", async () => {
+    const { module, wallet, follow, kinds } = await setup(11, 9, 0);
+    try {
+      const socket = follow();
+      // A frame names a height no server reached: a missed height, whose update reads every file as of it.
+      socket.deliver(frameOf(1011, { commitments: "", nullifiers: "" }));
+      await until(() => wallet.filesAt.shielded === 11);
+      await until(() => !wallet.busy);
+      // Each file refused once as of 1,011, then read as of the server's committed height: no height asked again.
+      expect(kinds(0).sort()).toEqual([
+        "mod-shielded/1011/file/commitments 409",
+        "mod-shielded/1011/file/nullifiers 409",
+        "mod-shielded/11/file/commitments 206",
+        "mod-shielded/11/file/nullifiers 206",
+      ]);
+      expect(wallet.reports.at(-1)?.error).toBeUndefined();
+      expect(wallet.reports.at(-1)?.log.join("\n")).toMatch(/height 1011 is above the server's committed height 11: every file read again as of height 11/);
+      // The frame's height is the wallet's clock, not a height it asks a server for: a sync takes the server's.
+      expect(wallet.height).toBe(1011);
+      const before = module.requests.length;
+      const report = await wallet.sync();
+      expect(report.error).toBeUndefined();
+      expect(kinds(before)[0]).toBe("mod-shielded/file/commitments 416");
+      expect(kinds(before).some((l) => l.includes("/1011/"))).toBe(false);
+      expect(kinds(before)).toContain("mod-shielded/11/manifest 200");
+    } finally {
+      wallet.close();
+    }
+  });
+
+  it("after a gap, the update targets the latest message that did not apply", async () => {
+    const { module, wallet, follow, kinds } = await setup(12, 12, 0);
+    try {
+      const socket = follow();
+      module.height = 15;
+      // 14 is past the next height (a gap); 15 arrives before the update starts, while the files are at no known height.
+      socket.deliver(frame(14));
+      socket.deliver(frame(15));
+      await until(() => wallet.filesAt.shielded === 15);
+      expect(kinds(0).sort()).toEqual(["mod-shielded/15/file/commitments 206", "mod-shielded/15/file/nullifiers 206"]);
+    } finally {
+      wallet.close();
+    }
+  });
+
+  it("a frame that breaks the schema applies nothing, is logged unreadable, and an update at the server's height follows", async () => {
+    // What a frame must hold to be read.
+    expect(readFrame("not JSON")).toBeUndefined();
+    expect(readFrame(JSON.stringify({ type: "height", messages: {} }))).toBeUndefined();
+    expect(readFrame(JSON.stringify({ type: "height", messages: [{ topic: "mod-shielded.generations", value: { entries: {} } }] }))).toBeUndefined();
+    expect(readFrame(JSON.stringify({ type: "height", messages: [{ value: { height: 3, entries: {} } }] }))).toBeUndefined();
+    expect(readFrame(frameOf(10, { commitments: "AB".repeat(36) }))).toBeUndefined();
+    expect(readFrame(JSON.stringify({ type: "height", messages: [{ topic: "mod-dust.generations", value: { height: 3, entries: { spends: "00" } } }] }))).toBeUndefined();
+    expect(readFrame(JSON.stringify({ type: "subscribed" }))).toEqual({ type: "subscribed", messages: [] });
+    expect(readFrame(frame(10))?.messages.map((m) => [m.topic, m.height, m.entries.commitments?.length, m.entries.nullifiers?.length])).toEqual([["mod-shielded.generations", 10, 36, 14]]);
+
+    for (const [what, entries] of [
+      ["an entry that is not hex", { commitments: "zz".repeat(36), nullifiers: "" }],
+      ["an entry that is not whole entries of its file", { commitments: "00".repeat(35), nullifiers: "" }],
+      ["a later entry that is not whole entries, after one that is", { commitments: toHex(files.commitments(10).subarray(files.commitments(9).length)), nullifiers: "00".repeat(8) }],
+    ] as const) {
+      const { module, wallet, follow, kinds } = await setup(9, 9, 0);
+      try {
+        const socket = follow();
+        const held = [wallet.shielded.commitmentsHeld, wallet.shielded.nullifiersHeld, wallet.shielded.state.scanned];
+        const gaps = wallet.view().socket!.gaps;
+        // The height the files would take next: before the check, its valid entries were applied.
+        socket.deliver(frameOf(10, entries));
+        expect([wallet.shielded.commitmentsHeld, wallet.shielded.nullifiersHeld, wallet.shielded.state.scanned], what).toEqual(held);
+        const view = wallet.view().socket!;
+        expect(view.log.at(-1)?.type, what).toBe("unreadable");
+        expect(view.gaps, what).toBe(gaps + 1);
+        expect(view.frames, what).toBe(0);
+        // The files are at no known height until an update, at the server's height, puts them back in step.
+        expect(wallet.filesAt.shielded, what).toBeNull();
+        await until(() => wallet.filesAt.shielded === 9);
+        expect(kinds(0).sort(), what).toEqual(["mod-shielded/9/file/commitments 416", "mod-shielded/9/file/nullifiers 416", "mod-shielded/file/commitments 416"]);
+        expect(module.requests.some((r) => r.path.includes("/10/")), what).toBe(false);
+      } finally {
+        wallet.close();
+      }
+    }
+  });
+
+  it("a spend in a topic message clears a coin's mark of not spent after all", async () => {
+    const { module, wallet, follow } = await setup(9, 9, 0);
+    try {
+      // A coin whose nullifier begins as the second nullifier entry of height 10, marked by an earlier read of the
+      // nullifier table that found no spend for an entry of the same first 7 bytes.
+      const entry = files.nullifiers(10).subarray(files.nullifiers(9).length + 7, files.nullifiers(9).length + 14);
+      const nullifier = new Uint8Array(32);
+      nullifier.set(entry);
+      const coin = { position: 2, commitment: "00".repeat(32), type: "00".repeat(32), nonce: "00".repeat(32), value: 5n, nullifier: toHex(nullifier), foundAt: 7, spentEntries: [3], spend: "none" as const };
+      wallet.shielded.state.coins.push(coin as unknown as (typeof wallet.shielded.state.coins)[number]);
+      expect(isSpent(wallet.shielded.state.coins[0]!)).toBe(false);
+      const socket = follow();
+      module.height = 10;
+      socket.deliver(frame(10));
+      const held = wallet.shielded.state.coins[0]!;
+      expect(held.spentEntries).toEqual([3, 19]);
+      expect(held.spend).toBeUndefined();
+      expect(isSpent(held)).toBe(true);
+    } finally {
+      wallet.close();
+    }
+  });
+
+  it("a module makes its private calls once a sync, whatever the other module's refusals move the target to", async () => {
+    // mod-dust refuses every read as of T (`410 file-changed`, its bytes of T gone) and names T + 1, which the server
+    // then serves: the sync moves its target five times, and mod-shielded, which read privately at the first, only
+    // moves its files.
+    const refusingDust = (inner: typeof fetch, module: StandInModule) =>
+      (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const at = /^\/mod-dust\/(\d+)\//.exec(new URL(String(input)).pathname);
+        if (at === null) return inner(input, init);
+        const latest = Number(at[1]) + 1;
+        module.height = Math.max(module.height, latest);
+        return new Response(JSON.stringify({ code: "file-changed", message: "the file was rewritten since", latest }), { status: 410, headers: { "x-umbra-height": String(latest) } });
+      }) as typeof fetch;
+    const phrase = `${"abandon ".repeat(23)}art`;
+    const { module, wallet, kinds } = await setup(9, 9, 0, { secret: phrase, dust: true, wrap: refusingDust });
+    try {
+      expect(wallet.dust).toBeDefined();
+      const report = await wallet.sync();
+      const lines = kinds(0);
+      // One set of calls, at the first target: the manifest, the masks, the call.
+      expect(lines.filter((l) => l.includes("/query/"))).toEqual(["mod-shielded/9/query/commitments 200"]);
+      expect(lines.filter((l) => l.includes("/masks/"))).toEqual(["mod-shielded/9/masks/commitments/0/0 200"]);
+      expect(lines.filter((l) => l.endsWith("/manifest 200"))).toEqual(["mod-shielded/9/manifest 200"]);
+      // Its files moved with the target, read as of each newer height.
+      expect(report.log.filter((l) => /every file read again as of height/.test(l)).length).toBe(5);
+      expect(wallet.filesAt.shielded).toBe(14);
+      expect(wallet.shielded.commitmentsHeld).toBe(files.commitments(14).length / 36);
+      expect(module.height).toBe(15);
+      // The report keeps the private read's summary, and the Dust half's refusal.
+      expect(report.shielded?.calls).toBe(true);
+      expect(report.shielded?.height).toBe(9);
+      expect(report.error).toMatch(/^dust: TargetGone/);
+      expect(report.dust).toBeUndefined();
+    } finally {
+      wallet.close();
+    }
+  });
+
+  it("a half whose update fails goes back to what it held, in memory and in storage, and the next update asks the same ranges", async () => {
+    let failing = true;
+    const failingManifest = (inner: typeof fetch) =>
+      (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (failing && /\/\d+\/manifest$/.test(new URL(String(input)).pathname)) return new Response(JSON.stringify({ error: { code: "internal", message: "down" } }), { status: 500 });
+        return inner(input, init);
+      }) as typeof fetch;
+    const { module, wallet, storage, candidates } = await setup(12, 9, 0, { wrap: failingManifest });
+    try {
+      await wallet.saveFiles();
+      const stored = async () => Object.fromEntries(await Promise.all((await storage.keys("wallet/")).map(async (key) => [key.split("/").slice(3).join("/"), await storage.get<unknown>(key)])));
+      const held = () => [wallet.shielded.commitmentsHeld, wallet.shielded.nullifiersHeld, wallet.shielded.state.scanned, wallet.shielded.state.filesHeight, wallet.shielded.state.foundAt];
+      const before = { held: held(), stored: await stored() };
+      // Heights 10 to 12 hold a candidate: the update reads the files and scans, then its manifest fails.
+      const failed = await wallet.update();
+      expect(failed.error).toMatch(/^shielded: ServerError: 500/);
+      const ranges = module.requests.filter((r) => r.path.includes("/12/file/")).map((r) => `${r.path} ${r.range}`);
+      expect(ranges.sort()).toEqual([`mod-shielded/12/file/commitments bytes=${files.commitments(9).length}-`, `mod-shielded/12/file/nullifiers bytes=${files.nullifiers(9).length}-`]);
+      expect(held()).toEqual(before.held);
+      expect(candidates()).toEqual([]);
+      expect(wallet.filesAt.shielded).toBe(9);
+      expect(await stored()).toEqual(before.stored);
+      // The next update starts from the same counts: the same ranges, then what the failed one could not do.
+      failing = false;
+      const cut = module.requests.length;
+      const passed = await wallet.update();
+      expect(passed.error).toBeUndefined();
+      expect(module.requests.slice(cut).filter((r) => r.path.includes("/12/file/")).map((r) => `${r.path} ${r.range}`).sort()).toEqual(ranges.sort());
+      expect(candidates()).toEqual([19]);
+      expect(wallet.filesAt.shielded).toBe(12);
+      expect(((await stored())["shielded/commitments"] as Uint8Array).length).toBe(files.commitments(12).length);
     } finally {
       wallet.close();
     }

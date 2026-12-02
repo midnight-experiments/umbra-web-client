@@ -1,4 +1,4 @@
-import type { Storage } from "./storage.js";
+import type { Storage, StorageChange } from "./storage.js";
 
 const STORE = "values";
 
@@ -43,5 +43,29 @@ export class IndexedDbStorage implements Storage {
     const range = IDBKeyRange.bound(prefix, `${prefix}￿`);
     const keys = await this.#run("readonly", (s) => s.getAllKeys(range));
     return keys.map(String);
+  }
+
+  /** One transaction for all the changes: it commits whole, or an error in any of them aborts it. */
+  apply(changes: readonly StorageChange[]): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.#db.transaction(STORE, "readwrite");
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error ?? new Error("an IndexedDB transaction was aborted"));
+      try {
+        const store = transaction.objectStore(STORE);
+        for (const change of changes) {
+          if ("deleted" in change) store.delete(change.key);
+          else store.put(change.value, change.key);
+        }
+      } catch (error) {
+        // A value the store cannot copy: nothing of this save is kept.
+        reject(error);
+        try {
+          transaction.abort();
+        } catch {
+          // Already aborted.
+        }
+      }
+    });
   }
 }

@@ -11,6 +11,24 @@ export interface Storage {
   delete(key: string): Promise<void>;
   /** Every key that starts with `prefix`. */
   keys(prefix: string): Promise<string[]>;
+  /** Every change or none: a save of several values that fails part way leaves the store as it was. */
+  apply(changes: readonly StorageChange[]): Promise<void>;
+}
+
+/** One change of {@link Storage.apply}: a value written under a key, or the key deleted. */
+export type StorageChange = { readonly key: string; readonly value: unknown } | { readonly key: string; readonly deleted: true };
+
+/**
+ * Saves `values` under `prefix` (`<prefix>/<name>`) in one {@link Storage.apply}. With `dropRest`, every other key
+ * under the prefix is deleted in the same change: what was stored was of another chain or ledger era.
+ */
+export async function saveUnder(storage: Storage, prefix: string, values: Readonly<Record<string, unknown>>, dropRest = false): Promise<void> {
+  const changes: StorageChange[] = Object.entries(values).map(([name, value]) => ({ key: `${prefix}/${name}`, value }));
+  if (dropRest) {
+    const written = new Set(changes.map((c) => c.key));
+    for (const key of await storage.keys(`${prefix}/`)) if (!written.has(key)) changes.push({ key, deleted: true });
+  }
+  await storage.apply(changes);
 }
 
 /** A store in memory: Node runs and tests; a browser session that keeps nothing. */
@@ -32,5 +50,14 @@ export class MemoryStorage implements Storage {
 
   async keys(prefix: string): Promise<string[]> {
     return [...this.#values.keys()].filter((k) => k.startsWith(prefix));
+  }
+
+  async apply(changes: readonly StorageChange[]): Promise<void> {
+    // Every value copied before any is kept: one that cannot be copied leaves the store as it was.
+    const copies = changes.map((change) => ("deleted" in change ? change : { key: change.key, value: structuredClone(change.value) }));
+    for (const change of copies) {
+      if ("deleted" in change) this.#values.delete(change.key);
+      else this.#values.set(change.key, change.value);
+    }
   }
 }

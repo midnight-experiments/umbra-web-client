@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { sha256Hex } from "../src/lib/bytes.js";
-import { FileShrank, ModuleClient, MovedOn, ServerError } from "../src/net/http.js";
+import { FileShrank, heightAheadWait, ModuleClient, MovedOn, ServerError, TargetAhead } from "../src/net/http.js";
 import { Meter } from "../src/net/meter.js";
 import { standInFile, type StandInFile } from "./stand-in.js";
 
@@ -99,5 +99,70 @@ describe("a tail read against a stand-in file route", () => {
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MovedOn);
     expect(moving.statuses).toEqual([206, 412]);
+  });
+
+  it("reads a range as of a height with the manifest's etag in If-Match, and reports a 412", async () => {
+    const content = bytes(96, 5);
+    const paths: string[] = [];
+    const file = standInFile(() => content);
+    const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
+      paths.push(new URL(String(input)).pathname);
+      return file.fetch(input, init);
+    }) as typeof fetch;
+    const etag = await sha256Hex(content);
+    const read = await new ModuleClient("http://stand-in", "mod-dust", fetcher, new Meter()).fileRange("generation-paths", 32, 96, etag, 32, { height: 12 });
+    expect(read).toEqual(content.subarray(32));
+    // The route of the height, the range closed and under the etag.
+    expect(paths).toEqual(["/mod-dust/12/file/generation-paths"]);
+    expect(file.requests).toEqual([{ range: "bytes=32-95", ifMatch: `"${etag}"` }]);
+    // The file changed in place since the manifest: its etag is another, the read is refused and nothing is returned.
+    const other = await sha256Hex(bytes(64, 6));
+    const error = await client(standInFile(() => bytes(64, 5)))
+      .fileRange("generation-paths", 0, 64, other, 32, { height: 12 })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MovedOn);
+  });
+});
+
+describe("a read as of a height the server has not reached (409 height-ahead)", () => {
+  /** A server at `served()` that refuses a read as of a height above it, with its height as `X-Umbra-Height`. */
+  function ahead(served: () => number, content: Uint8Array) {
+    const statuses: number[] = [];
+    const file = standInFile(() => content);
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const at = Number(/\/(\d+)\/file\//.exec(new URL(String(input)).pathname)?.[1]);
+      if (at <= served()) {
+        const answer = await file.fetch(input, init);
+        statuses.push(answer.status);
+        return answer;
+      }
+      statuses.push(409);
+      return new Response(JSON.stringify({ code: "height-ahead", message: `height ${at} is ahead`, latest: served() }), { status: 409, headers: { "x-umbra-height": String(served()) } });
+    }) as typeof fetch;
+    return { fetcher, statuses };
+  }
+
+  it("is asked again until served, after 1, 2, 4 and 8 times the first wait, then every 10", async () => {
+    expect([0, 1, 2, 3, 4, 5, 9].map((waits) => heightAheadWait(1000, waits))).toEqual([1000, 2000, 4000, 8000, 10_000, 10_000, 10_000]);
+    let height = 8;
+    const { fetcher, statuses } = ahead(() => height, bytes(20));
+    const waited: string[] = [];
+    const reading = new ModuleClient("http://stand-in", "mod-shielded", fetcher, new Meter()).tail("commitments", 0, { height: 9, waitMs: 2, onWait: (text) => waited.push(text) });
+    setTimeout(() => (height = 9), 20);
+    expect((await reading).bytes).toEqual(bytes(20));
+    expect(statuses.at(-1)).toBe(206);
+    expect(statuses.slice(0, -1).every((status) => status === 409)).toBe(true);
+    expect(waited[0]).toBe("waiting for the server to reach height 9 (it serves 8)");
+  });
+
+  it("throws TargetAhead at the first refusal for a client that does not wait beyond the server's committed height", async () => {
+    const { fetcher, statuses } = ahead(() => 8, bytes(20));
+    const impatient = new ModuleClient("http://stand-in", "mod-shielded", fetcher, new Meter(), { waitsBeyondCommitted: false });
+    const error = await impatient.tail("commitments", 0, { height: 1008, waitMs: 2 }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TargetAhead);
+    expect([(error as TargetAhead).target, (error as TargetAhead).served]).toEqual([1008, 8]);
+    expect(statuses).toEqual([409]);
+    const ranged = await impatient.fileRange("generation-paths", 0, 20, "00", 1, { height: 1008, waitMs: 2 }).catch((e: unknown) => e);
+    expect(ranged).toBeInstanceOf(TargetAhead);
   });
 });
