@@ -12,7 +12,8 @@ through the page's hook for automated runs: no picture shows the words, and none
 Send's review (09 to 11) is of a wallet whose node is the public Preprod node; Send now was not pressed there. The
 transfer being sent (12, 13) is of the same wallet with a stand-in node in place of the public one, which forwards
 reads to the Preprod node and submits nothing ([tests.md](tests.md)): its root was checked and its proofs were made
-as for any transfer, and it was cancelled during the proofs.
+as for any transfer, and it was cancelled during the proofs. The transfer sent (22, 23) is a real one, from this
+wallet to test wallet B through the public Preprod node, taken later the same day at height 3,679,485.
 
 **`docs/wallet.png`**, the README's opening image, is `app/03-wallet.png`.
 
@@ -32,3 +33,5 @@ as for any transfer, and it was cancelled during the proofs.
 | 16 Details, Prover: what the prover is, its proving material (12 of 12 files, where from), Downloaded and Delete, the threads | 17 The same section's end: the last proof of each circuit, and the two test transactions proved (52.07 s and 5.45 s, 534 MiB), each with its hash | 18 Config: the UmbraDB server; the prover, in this page, with its last proofs' times; the proving material's source |
 | <img src="app/19-config-prover.png" width="230" alt="Config: the prover's threads and the Midnight Node RPC"> | <img src="app/20-config-wallet.png" width="230" alt="Config: the switches, the delay, Save Changes and Sync, this wallet, Logout"> | <img src="app/21-logout-confirmation.png" width="230" alt="Logout's confirmation"> |
 | 19 Config, further down: the prover's threads and the Midnight Node RPC with its Test | 20 Config's end: keeping what is synced, following new heights, the delay; Save Changes and Sync, Restore Default Settings; this wallet and Logout | 21 Logout's confirmation: the key and everything synced are deleted from this browser; the words open the wallet again |
+| <img src="app/22-send-sent.png" width="230" alt="A transfer sent: finalized in a block, every step done with its time"> | <img src="app/23-details-transfer-sent.png" width="230" alt="Details: the transfer sent, finalized, above the Prover section"> | |
+| 22 A transfer sent: 1 pssUSD finalized in block 3,679,483, and its steps with their times, the 4 proofs made in this page in 57.53 s | 23 Details afterwards: the transfer under Transfers sent, finalized; the prover's memory and the last proofs' times | |

@@ -143,6 +143,13 @@ for automated runs, the node's verdict asked and nothing submitted.
 - The prover's memory after a real transfer: 580 MiB.
 - From Send now to the outcome, in the Send sheet against a stand-in node ([tests.md](tests.md)): 61.7 s, the
   proofs 55.9 s of it.
+- **Sent from the page**, 2026-12-02 (transaction `f2a93986…f2ff`): test wallet A, 1 pssUSD to test wallet B from
+  the Send sheet, the public Preprod node. One coin of 87 spent, a change of 86, a fee of 0.385524 DUST. From Send
+  now to the outcome 78.8 s: the root against the node 0.9 s, the 4 proofs 57.5 s (a Dust spend 5.6 s, a Zswap spend
+  25.2 s, the last Zswap output 12.8 s), the check 0.2 s, the node's verdict 1.2 s, the submission 18.0 s. Prepared
+  at height 3,679,466, in block 3,679,483 and final there, 5.1 s after the submission to the block and 17.3 s to
+  finality. The prover's memory after it: 582 MiB. The next syncs: test wallet A's pssUSD is 1 lower, and test
+  wallet B holds a new coin of 1 at position 76,136.
 - **The proving material's download**, 29.95 MB through the dev server's path from `https://srs.midnight.network`,
   each file checked: 13.9, 13.9 and 20.8 s.
 - **The same transfer at a proof server** 9.0.0 on the same machine, chosen in place of the page's prover: 4 proofs

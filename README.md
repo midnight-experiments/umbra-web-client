@@ -225,6 +225,8 @@ On an Apple M4 Max, in headless Chrome; no figure is from a phone.
   the public node would take it (2026-12-02). With 2 threads the 3 proofs of the test transfer take 58.7 s, against
   49.8 to 56.0 s with 8.
 - **The same transfer at a proof server** on the same machine: 4 proofs in 2.4 to 3.1 s (2026-12-02).
+- **A transfer sent from the page** (2026-12-02, 1 pssUSD between two test wallets on Preprod): 78.8 s from Send now
+  to the outcome, its 4 proofs 57.5 s of it; in a block 5.1 s after the submission, final 17.3 s after it.
 - **A transfer submitted** from the command line (`scripts/send.ts --submit`, 2026-11-28): in a block 1.9 s after the
   submission, final 16.5 s after it.
 
@@ -251,9 +253,8 @@ environment variable and hands them to the wallet in memory. Each kind of test, 
 - **The prover needs a cross-origin isolated page** (two headers on every answer) and a browser with WebAssembly
   threads; without them a proof server can be set in Config.
 - **The prover's module is built from source**, with a pinned nightly Rust toolchain: no package of it is published.
-- **No transfer was submitted from the page**: Send now was pressed only against a stand-in node. A transfer proved
-  in the page was given to the public node for its verdict, which was that it would take it. The same code
-  submitted one from the command line, proved at a proof server.
+- **One transfer was sent from the page**, on Preprod from headless Chrome on a laptop; the failures of a
+  submission (an expired root, a node that does not answer) were seen only against a stand-in node.
 - **The server must be of UmbraDB's build `96998ed9` or later**, a test build with changes not yet on UmbraDB's `main`:
   an earlier server gives other `ETag`s and has no route as of a height.
 - **The public server answers the dev server's own origins only** (port 10572); a page on another origin reaches it
