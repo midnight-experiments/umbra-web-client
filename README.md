@@ -106,11 +106,15 @@ UMBRA_SERVER=http://127.0.0.1:10540 PROOF_SERVER=http://127.0.0.1:10573 MIDNIGHT
 - **Receive and Send, in the bar of screens** between Wallet and Details, while a wallet is open. Each opens its
   sheet over the screen shown, which does not change; neither is ever marked as the screen shown. **Receive** shows the wallet's addresses, one for
   each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
-  button. **Send** asks for the token, a shielded address and an amount; opening it starts a sync. **Review** shows the transfer at once:
-  the amount, the fee in Dust, the coins spent and the change. Its checks then run in the background (the root
-  against the node, the proofs, the node's verdict), and the button reads **Checking tokens…** and cannot be pressed
-  until they pass. It then reads **Send now**, which submits the transfer and follows it to finality ("Sending",
-  below). Nothing is sent before it is pressed.
+  button. **Send** asks for the token, a shielded address and an amount (a dot or a comma as its decimal separator;
+  a comma shows as a dot). Opening it starts a sync, and the form says so while it runs, or what it failed with;
+  **Review** pressed during it waits for it. A book beside the address opens the **address book**: named addresses
+  that come with the wallet (three Preprod test wallets), without the wallet's own. **Review** shows the transfer at
+  once: the amount, the fee in Dust, the coins spent and the change. Its checks then run in the background (the root
+  against the node, the proofs, the node's verdict), listed under **Steps** with each one's state, time and note, and
+  the button reads **Checking tokens…** and cannot be pressed until they pass. It then reads **Send now**, which
+  submits the transfer and follows it to finality; the sheet stays open until that ends, then says what came of it
+  ("Sending", below). Nothing is sent before it is pressed.
 - **One column with a phone's proportions**, on any screen: in a desktop's window the wallet stands as a framed app
   (412 points wide) in the middle of the page; on a phone it fills the screen.
 - **Each tab has its colour**: the Wallet on the brand's blue, the Details on white, the Config on black. A tab change
@@ -367,7 +371,23 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 - **Figures first, checks behind them.** The coins, the paths and the fee are local work (about 0.2 s), after which
   the review is on screen. The root check, the proofs, the well-formedness check and the node's verdict follow in
   the worker; each updates its line of the review, and a failed one leaves the review with its reason and no way to
-  send. Cancel drops the transfer while they run.
+  send. Every step is listed with its state (waiting, running, done, failed, cancelled), its time and a note.
+  **Cancel** drops the transfer while they run: the checks stop before their next step, and a proof under way at the
+  proof server ends on its own, its result dropped.
+- **A node that does not answer.** Each step that asks the node (the root, the verdict, the submission) has 20
+  seconds for an answer, the opening of the connection included; past it the connection is closed and the step fails
+  with "the node at … did not answer in 20 s". For a submission the time runs until the node's first status; after
+  that the node takes as long as it takes. A submission with no answer is kept as "no answer": it may or may not
+  reach the chain, and no coin is marked.
+- **A state the chain has moved past.** A verdict of `Custom` 241 (the root its coins' paths lead to is no longer
+  taken), 171 (the Dust spend is outside its time), 242 or 228 (the intent's time to live has passed) is not shown
+  as a refusal: the review says so, the wallet syncs whatever the last sync's age, and the transfer is built, proved
+  and checked again, three builds at most. The same happens at **Send now** when the Dust spend's time has passed
+  since the review. (`Custom 170`, an invalid Dust spend proof, is a refusal.)
+- **While it is sent.** The sheet stays open from **Send now** to the submission's end: its Close button, a click
+  beside it, Escape and a change of screen leave it, and Config's Logout waits. It then says one of: accepted and
+  finalized in a block; accepted in a block and not finalized within 3 minutes; submitted with no block yet; taken,
+  after which the node stopped answering; refused; or not answered. The record stays in Details, Transfers sent.
 - **The sync before a transfer.** Opening **Send** starts a sync, as opening the wallet does; a wallet whose last sync
   is older than three minutes when **Review** is pressed syncs first. The fee is priced with that sync's parameters and
   dated at its Dust height.
@@ -395,7 +415,10 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
   block 3,622,011 and final there, 1.9 s after submission to the block and 16.5 s to finality. The next syncs: wallet A holds the coin of 750,000 at position
   69,684 as spent and the change of 749,999 at position 75,731, with its path; its Dust chain moved one coin on (31
   spends, the coin at position 182,444); wallet B holds a new coin of 1 at position 75,732. The page's **Send now**
-  runs the same code and has not been pressed by a test.
+  runs the same code. It was pressed in a browser (2026-12-02) only against a stand-in node that forwards reads to
+  the Preprod node and answers the verdict and the submission itself, so nothing reached the chain: a verdict of
+  `Custom 241` once, then accepted (one note, a new sync, a second build, finalized); a submission never answered
+  ("no answer" after 20 s); a node that answers nothing (the root's step fails after 20 s).
 - **Not built**: unshielded Night, several token types in one transfer, a prover inside the page (the ledger
   package's `prove` takes any provider; the wallet SDK has one over WebAssembly with keys of its own to download), a
   fee from two Dust coins when one does not hold it.
@@ -406,7 +429,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 |---|---|
 | `index.html`, `src/ui/` | The page: Wallet, Details and Config tabs |
 | `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker: keys, both modules' sync, costs, the topics, the transfers |
-| `src/send/` | A transfer: the path as collapsed updates, the shielded inputs and outputs, the Dust fee, the proof server, the node |
+| `src/send/` | A transfer: the path as collapsed updates, the shielded inputs and outputs, the Dust fee, the proof server, the node; the amount as typed, the address book, the texts of an outcome |
 | `src/sync/` | `shielded.ts`, `dust.ts` (each module's one update path, a sync with its calls forced), the coin's decryption, `files.ts` (the files read as of a height and checked against their `ETag`), `common.ts` (the target height, the delay, the manifest of a height and its retries) |
 | `src/pir/` | The masks file and its setup identifier; a call to a name and the decoding of its rows |
 | `src/net/` | The requests to a module (a file read by its tail, `Content-Range` on every answer), their refusals, and the meter of bytes, calls and time, a lane for each module |
