@@ -98,6 +98,11 @@ syncing from the public Preprod server. Scripts written for the checks, not kept
 - **A real transfer proved in the page, not submitted.** Through the page's hook: 1 base unit of pssUSD built, its
   root checked with the public node, its 4 proofs made in the page, checked, and the node's verdict asked: the node
   would take it. The same with an external proof server chosen: the same verdict.
+- **A real transfer sent from the page.** From the Send sheet, once: test wallet A's 1 pssUSD to test wallet B (the
+  address book's entry), the public Preprod node. Review made no request; Send now ran every step with the page's
+  prover and the transfer was finalized in block 3,679,483. A sync of each wallet afterwards: A's pssUSD 1 lower,
+  and a new coin of 1 in B. The run checked first that the node was the Preprod one, the address B's, and the
+  review's amount the one asked for.
 - **Send now, against a stand-in node.** A script forwarded reads to the Preprod node and answered the verdict and
   the submission itself, so nothing reached the chain. With the page's prover: Review shows at once and makes no
   request; with no proving material held, its download from the review and Send now disabled until it is held; the
@@ -117,8 +122,8 @@ syncing from the public Preprod server. Scripts written for the checks, not kept
 
 ## Not covered
 
-- **A transfer submitted from the page** to a real node. `scripts/send.ts --submit` submitted one with the same code,
-  proved at a proof server.
+- **A submission's failures at a real node**: an expired root, a submission never answered and a node that answers
+  nothing were seen against a stand-in node only.
 - **The whole loop of a transfer** (the builds after an expired root, Cancel at each step, the submission) has no unit
   test: `test/` has no stand-in proof server or node. The prover's own WebAssembly runs in no unit test: `test/`
   drives its manager against a stand-in worker.
