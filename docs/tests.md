@@ -7,7 +7,7 @@ test covers. The figures the tests gave are in [measured.md](measured.md).
 
 | Kind | Command | Needs |
 |---|---|---|
-| The unit tests, 101 in 14 files | `npm test` | Node 24; nothing running |
+| The unit tests, 103 in 14 files | `npm test` | Node 24; nothing running |
 | The types | `npm run typecheck` | Node 24 |
 | A wallet synced in Node against a real server | `scripts/headless-sync.ts` | An UmbraDB server; a test wallet's words |
 | The page in headless Chrome against a real server | `scripts/browser-sync.ts` | The dev server running, Chrome, an UmbraDB server; a test wallet's words; for a transfer proved in the page, a node and the proving material's source |
@@ -36,7 +36,7 @@ socket, with the routes as of a height, whose files grow with UmbraDB's fixture 
 | `public.test.ts` | 4 | An address's default in Config: the public one, the given one, or the page's forwarded path |
 | `send.test.ts` | 3 | A path's root from collapsed updates alone; the SCALE compact integers; the choice of coins |
 | `send-steps.test.ts` | 16 | A node that does not answer in its time; the four codes of a state the chain has moved past; what is said of a transfer that failed, was cancelled or was submitted; an amount as typed; the address book |
-| `prover.test.ts` | 12 | The proving material: the ledger's 12 files; a download checked, kept with its source and resumed; a file missing, cut short, too long or of another hash names itself and keeps nothing; a file read by a prover is checked again and deleted when it no longer matches. The prover's worker, against a stand-in: started at the first proof, one proof at a time, given the material it asks for, ended by a stop or an error, started anew for another pool size. The estimate from the last proof of each circuit |
+| `prover.test.ts` | 14 | The proving material: the ledger's 12 files; a download checked, kept with its source and resumed; a file missing, cut short, too long or of another hash names itself and keeps nothing; a file read by a prover is checked again and deleted when it no longer matches. The prover's worker, against a stand-in: started at the first proof, one proof at a time, given the material it asks for, ended by a stop or an error, started anew for another pool size. The estimate from the last proof of each circuit. The material collected for a static build: every file checked, or none returned and the failing file named |
 
 ## Against a real server
 
@@ -93,7 +93,9 @@ syncing from the public Preprod server. Scripts written for the checks, not kept
 - **The prover in the page.** The proving material downloaded through the page (12 files, each checked); the two test
   transactions proved, with 8 threads and with 2, from the dev server and from a production build served by
   `vite preview`. The Zswap test transfer as proved was given to the ledger package in Node, outside the page: accepted
-  and applied, its hash the one the page showed, and all 65 copies with one byte changed refused. A material source
+  and applied, its hash the one the page showed, and all 65 copies with one byte changed refused. The static build
+  (`npm run build:static`) served by a file server that forwards nothing and sends only what `_headers` names: the
+  page cross-origin isolated, the material downloaded from its own `/srs`, both test transactions proved. A material source
   that answers every path with a page of its own: the first file named with its size, nothing kept.
 - **A real transfer proved in the page, not submitted.** Through the page's hook: 1 base unit of pssUSD built, its
   root checked with the public node, its 4 proofs made in the page, checked, and the node's verdict asked: the node
