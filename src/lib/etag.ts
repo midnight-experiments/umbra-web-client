@@ -9,10 +9,13 @@
  *               ‖ 0x00
  *               ‖ genesis                    32 bytes
  *               ‖ era                        8 bytes, unsigned, little-endian
- *               ‖ length(module) ‖ module    1 byte, then ASCII
- *               ‖ length(name)   ‖ name      1 byte, then ASCII
+ *               ‖ length(module) ‖ module    unsigned LEB128, then ASCII
+ *               ‖ length(name)   ‖ name      unsigned LEB128, then ASCII
  *               ‖ SHA-256(file bytes) )      32 bytes
  * ```
+ *
+ * A length is unsigned LEB128, which under 128 is one byte holding the length. A name is at most 64 characters
+ * (`NAME`), so each length is written here as that one byte.
  */
 
 import { fromHex, sha256, sha256Hex } from "./bytes.js";
