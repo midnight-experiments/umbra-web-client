@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { collectMaterial, fileOfProblem } from "../src/prove/material-collect.js";
 import { MATERIAL_BYTES, MATERIAL_FILES, type MaterialFile, MaterialStore, materialUrl } from "../src/prove/material.js";
 import { ProofStopped, type ProverWorker, ThreadedProver } from "../src/prove/page-prover.js";
 import type { FromProver, ToProver } from "../src/prove/prover-worker.js";
@@ -278,5 +279,27 @@ describe("the estimate of a transfer's proofs", () => {
   it("gives none before a proof of every circuit was made here", () => {
     expect(estimateProofs(null, { "midnight/dust/spend": 1 })).toBeUndefined();
     expect(estimateProofs({ ...last, circuits: { "midnight/dust/spend": 5_500 } }, { "midnight/zswap/spend": 1, "midnight/dust/spend": 1 })).toBeUndefined();
+  });
+});
+
+describe("the proving material collected for a static build", () => {
+  it("returns every file as the source gives it, checked", async () => {
+    const { fetch: fetcher, asked } = source();
+    const material = await collectMaterial(fetcher, SOURCE, FILES);
+    expect([...material.keys()]).toEqual(FILES.map((f) => f.path));
+    for (const file of FILES) expect(sha256(material.get(file.path)!)).toBe(file.sha256);
+    expect(asked).toEqual(FILES.map((f) => SOURCE + f.path));
+  });
+
+  it("returns nothing when one file fails a check, and names it", async () => {
+    const wrong = source((path) => (path === "a/1.verifier" ? filled(300, 9) : CONTENT[path]));
+    const failure = await collectMaterial(wrong.fetch, SOURCE, FILES).catch((error: Error) => error.message);
+    expect(failure).toMatch(/^a\/1\.verifier from .* hashes to /);
+    expect(fileOfProblem(String(failure), FILES)?.path).toBe("a/1.verifier");
+    const missing = source((path) => (path === "bls_2p3" ? undefined : CONTENT[path]));
+    const absent = await collectMaterial(missing.fetch, SOURCE, FILES).catch((error: Error) => error.message);
+    expect(absent).toBe(`bls_2p3: ${SOURCE} answered 404`);
+    expect(fileOfProblem(String(absent), FILES)?.path).toBe("bls_2p3");
+    expect(fileOfProblem("the download was stopped", FILES)).toBeUndefined();
   });
 });

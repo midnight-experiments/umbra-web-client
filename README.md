@@ -79,6 +79,12 @@ how to run a server.
 **The page must be cross-origin isolated** for its prover's threads: the dev server and `vite preview` send the two
 headers that make it so. Anything else that serves a build must send them too.
 
+**A build for a host that only serves files**: `npm run build:static` makes `dist/` (36 files, 46 MB) with the
+proving material in `dist/srs/`, each file checked, and the two headers in `dist/_headers`, the form Cloudflare Pages
+and Netlify read. The page's prover then works there with nothing forwarded. A browser reads the material only when
+its user asks for it, in Send's review or in Details. The public server answers a page from that host only once its
+`apiCorsOrigins` allows the host's origin.
+
 ## How the privacy works
 
 A sync reads every file at one block height T. The server answers three kinds of request:
@@ -234,7 +240,7 @@ Every figure, with its date and what it ran against: [docs/measured.md](docs/mea
 
 ## Tests
 
-`npm test` runs 101 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
+`npm test` runs 103 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
 of new heights and a transfer's pieces against a stand-in module and socket; the proving material's checks and the
 prover's handling of its worker. `npm run typecheck` checks the
 types. Scripts sync a wallet from a real server in Node and in headless Chrome, compare its reading with a reference
@@ -251,7 +257,8 @@ environment variable and hands them to the wallet in memory. Each kind of test, 
 - **A transfer takes about a minute to prove in the page** on a laptop, some 20 times a proof server's time on the
   same machine; the prover's memory reaches about 0.6 GiB. No phone's browser was tried.
 - **The prover needs a cross-origin isolated page** (two headers on every answer) and a browser with WebAssembly
-  threads; without them a proof server can be set in Config.
+  threads; without them a proof server can be set in Config. `npm run build:static` writes the headers for Cloudflare
+  Pages and Netlify only; that build was served by a file server on a laptop, not by either host.
 - **The prover's module is built from source**, with a pinned nightly Rust toolchain: no package of it is published.
 - **One transfer was sent from the page**, on Preprod from headless Chrome on a laptop; the failures of a
   submission (an expired root, a node that does not answer) were seen only against a stand-in node.

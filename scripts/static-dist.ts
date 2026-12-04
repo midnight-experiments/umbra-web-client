@@ -1,0 +1,89 @@
+/**
+ * Makes a build of the page (`dist/`, from `vite build`) stand alone on a host that only serves files, so the page's
+ * prover works there with no dev server:
+ *
+ *   npm run build:static
+ *
+ * - `dist/srs/`: the proving material, 12 public files (29.95 MB), where the page looks for it by default (its own
+ *   `/srs` path). Read from PROVING_MATERIAL, by default the ledger's own source, each file checked against the size
+ *   and SHA-256 the ledger expects (`src/prove/material.ts`); the page checks them again when it downloads them.
+ *   Checked files are kept in `.material/` and reused by the next build, each checked again.
+ * - `dist/_headers`: the two headers that make the page cross-origin isolated, which the prover's threads need, in
+ *   the form Cloudflare Pages and Netlify read. Another host needs the same two headers on every answer, set its
+ *   own way.
+ *
+ * `--dist DIR` and `--cache DIR` name other directories; `--no-cache` reads every file from the source.
+ */
+
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+import { collectMaterial, fileOfProblem } from "../src/prove/material-collect.js";
+import { MATERIAL_BYTES, MATERIAL_FILES, materialUrl } from "../src/prove/material.js";
+
+/** What makes a page cross-origin isolated: on every path, as Cloudflare Pages and Netlify read a `_headers` file. */
+const ISOLATION_HEADERS = `/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+`;
+
+const { values } = parseArgs({
+  options: {
+    dist: { type: "string", default: "dist" },
+    cache: { type: "string", default: ".material" },
+    "no-cache": { type: "boolean", default: false },
+  },
+});
+
+const out = process.stdout;
+const dist = resolve(values.dist);
+const cache = resolve(values.cache);
+const source = process.env.PROVING_MATERIAL ?? "https://srs.midnight.network";
+if (!existsSync(join(dist, "index.html"))) {
+  process.stderr.write(`${dist} holds no build of the page: run \`vite build\` first (npm run build:static does both)\n`);
+  process.exit(2);
+}
+
+// A file kept by an earlier build answers in place of the source; the checks are the same for both.
+const fromCache = new Set<string>();
+const fetcher: typeof fetch = async (input) => {
+  const url = String(input);
+  const file = MATERIAL_FILES.find((f) => materialUrl(source, f.path) === url);
+  const kept = file === undefined || values["no-cache"] ? undefined : join(cache, file.path);
+  if (file !== undefined && kept !== undefined && existsSync(kept)) {
+    fromCache.add(file.path);
+    return new Response(new Uint8Array(readFileSync(kept)));
+  }
+  return fetch(url);
+};
+
+let material: Map<string, Uint8Array>;
+try {
+  material = await collectMaterial(fetcher, source).catch(async (error: Error) => {
+    // A kept file that no longer passes its checks is deleted and read from the source, once.
+    const failed = fileOfProblem(error.message);
+    if (failed === undefined || !fromCache.has(failed.path)) throw error;
+    out.write(`${failed.path} kept in ${values.cache} failed its check: read from ${source} instead\n`);
+    rmSync(join(cache, failed.path), { force: true });
+    fromCache.clear();
+    return collectMaterial(fetcher, source);
+  });
+} catch (error) {
+  process.stderr.write(`the proving material could not be collected: ${(error as Error).message}\n`);
+  process.exit(1);
+}
+
+for (const [path, bytes] of material) {
+  for (const directory of values["no-cache"] ? [join(dist, "srs")] : [join(dist, "srs"), cache]) {
+    const to = join(directory, path);
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, bytes);
+  }
+}
+writeFileSync(join(dist, "_headers"), ISOLATION_HEADERS);
+
+const kept = MATERIAL_FILES.filter((f) => fromCache.has(f.path)).length;
+out.write(`${join(values.dist, "srs")}: ${material.size} files, ${MATERIAL_BYTES.toLocaleString("en-US")} bytes, each checked`);
+out.write(` (${material.size - kept} from ${source}${kept === 0 ? "" : `, ${kept} kept in ${values.cache}`})\n`);
+out.write(`${join(values.dist, "_headers")}: the two headers of a cross-origin isolated page, for Cloudflare Pages or Netlify\n`);

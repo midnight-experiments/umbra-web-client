@@ -130,6 +130,20 @@ gives a page no `SharedArrayBuffer`, and the prover's threads cannot share their
 of the page must send both. Under them the page still calls the public server and node directly: a request answered
 with CORS headers and a WebSocket are both allowed.
 
+**A build that stands alone** (`npm run build:static`, `scripts/static-dist.ts`): `vite build`, then two additions for
+a host that serves files and forwards nothing.
+
+- **`dist/srs/`**: the proving material's 12 files, so the page's default source, its own `/srs`, is answered by the
+  host itself. They are read from `PROVING_MATERIAL`, each checked against the ledger's size and SHA-256 by the code
+  the page downloads them with (`collectMaterial`, `src/prove/material-collect.ts`); one that fails ends the build.
+  Checked files are kept in `.material/` (not in the repository) and reused, each checked again.
+- **`dist/_headers`**: the two headers above for every path, as Cloudflare Pages and Netlify read them. Another host
+  sets them its own way.
+- **What a browser downloads**: the page's 23 files as before. The material is read only by the Download of Send's
+  review or of Details' Prover section, once, and never by a wallet set to a proof server.
+- **What it does not change**: the UmbraDB server's `apiCorsOrigins` must still allow the host's origin, and a proof
+  server, for a wallet set to one, needs its own address in Config (`/prover` is not forwarded there).
+
 An UmbraDB server answers a page on another origin only when its `apiCorsOrigins` setting allows the page's origin.
 The public server allows the dev server's own origins only (`http://127.0.0.1:10572`, `http://localhost:10572`); a
 page on another origin reaches it through `/umbra`, which leads to the public server when `UMBRA_SERVER` is not set.
