@@ -1,7 +1,8 @@
 /**
  * A wallet's keys, derived on the device from its mnemonic: the BIP-39 seed (no passphrase), the wallet SDK's HD
- * derivation at `m/44'/2400'/0'/role/0` (role 3 Zswap, role 2 Dust), then the ledger's `ZswapSecretKeys.fromSeed` and
- * `DustSecretKey.fromSeed`. A 32-byte Zswap seed in hex is taken too (shielded only, as the iOS app takes one).
+ * derivation at `m/44'/2400'/0'/role/0` (role 3 Zswap, role 2 Dust, role 0 Night), then the ledger's
+ * `ZswapSecretKeys.fromSeed` and `DustSecretKey.fromSeed`; the Night seed is the BIP-340 signing key of the unshielded
+ * address. A 32-byte Zswap seed in hex is taken too (shielded only, as the iOS app takes one).
  *
  * Nothing here is logged, stored or sent. The scan's secret, the encryption secret key's scalar, is read from the
  * ledger package's explicit serialization and checked against the package's own encryption public key.
@@ -34,9 +35,13 @@ export interface WalletKeys {
   readonly dustPublicKey?: bigint;
   /**
    * The unshielded (Night) address, 32 bytes in hex: the ledger's `addressFromKey` of the verifying key of the Night
-   * seed's signing key. Absent for a wallet opened from a Zswap seed alone. The signing key itself is not kept.
+   * seed's signing key. Absent for a wallet opened from a Zswap seed alone.
    */
   readonly unshieldedAddress?: string;
+  /** The verifying key of the unshielded address, hex: the owner an unshielded spend names. With `unshieldedAddress`. */
+  readonly unshieldedVerifyingKey?: string;
+  /** The Night seed, 32 bytes: the BIP-340 signing key of the unshielded address, for a spend's signature only. */
+  readonly unshieldedSigningKey?: Uint8Array;
   /** A name for the wallet's stored data: a digest of its public keys, never a secret. */
   readonly walletId: string;
 }
@@ -83,8 +88,10 @@ async function walletKeys(ledger: Ledger, kernel: Kernel, zswapSeed: Uint8Array,
   }
   const dust = dustSeed === undefined ? undefined : ledger.DustSecretKey.fromSeed(dustSeed);
   const dustPublicKey = dust?.publicKey;
-  // The Night address only: the signing key made from the seed is used for this one call and not kept.
-  const unshieldedAddress = nightSeed === undefined ? undefined : ledger.addressFromKey(ledger.signatureVerifyingKey({ tag: "schnorr", value: toHex(nightSeed) }));
+  // The Night seed is the signing key itself (`signingKeyFromBip340` writes the same bytes as hex): a copy is kept for
+  // an unshielded spend's signature, and cleared with the other keys.
+  const unshieldedVerifyingKey = nightSeed === undefined ? undefined : ledger.signatureVerifyingKey({ tag: "schnorr", value: toHex(nightSeed) }).value;
+  const unshieldedAddress = unshieldedVerifyingKey === undefined ? undefined : ledger.addressFromKey({ tag: "schnorr", value: unshieldedVerifyingKey });
   const publicText = `${zswap.coinPublicKey}/${zswap.encryptionPublicKey}/${dustPublicKey === undefined ? "" : dustPublicKey.toString(16)}`;
   const walletId = (await sha256Hex(new TextEncoder().encode(publicText))).slice(0, 24);
   return {
@@ -93,7 +100,7 @@ async function walletKeys(ledger: Ledger, kernel: Kernel, zswapSeed: Uint8Array,
     encryptionPublicKey: zswap.encryptionPublicKey,
     scanSecret,
     ...(dust === undefined ? {} : { dust, dustPublicKey: dustPublicKey! }),
-    ...(unshieldedAddress === undefined ? {} : { unshieldedAddress }),
+    ...(unshieldedAddress === undefined ? {} : { unshieldedAddress, unshieldedVerifyingKey: unshieldedVerifyingKey!, unshieldedSigningKey: nightSeed!.slice() }),
     walletId,
   };
 }
@@ -103,6 +110,7 @@ export function clearKeys(keys: WalletKeys): void {
   keys.scanSecret.fill(0);
   keys.zswap.clear();
   keys.dust?.clear();
+  keys.unshieldedSigningKey?.fill(0);
 }
 
 /** A non-negative integer in SCALE compact encoding, as the wallet SDK's `DustAddress` writes a Dust public key. */
@@ -132,5 +140,8 @@ export function addressesOf(keys: WalletKeys, network: string): { readonly shiel
 
 /** The prefix of a shielded address on `network`, for a page that checks a recipient's address. */
 export const shieldedAddressPrefix = (network: string): string => prefixFor("shield-addr", network);
+
+/** The prefix of an unshielded address on `network`. */
+export const unshieldedAddressPrefix = (network: string): string => prefixFor("addr", network);
 
 export { toHex };

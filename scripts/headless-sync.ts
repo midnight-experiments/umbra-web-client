@@ -143,6 +143,15 @@ for (const b of s.balances) process.stdout.write(`  ${b.type}  ${b.value}\n`);
 if (view.dust !== null) {
   process.stdout.write(`dust at height ${view.dust.height}: ${view.dust.chains.length} chains, balance ${view.dust.balance} specks at ${view.dust.at}, ${view.dust.pending} candidates pending\n`);
 }
+const u = view.unshielded;
+if (u !== null) {
+  process.stdout.write(
+    u.served === false
+      ? "unshielded: the server does not serve mod-unshielded\n"
+      : `unshielded at height ${u.height}: ${u.outputs.length} outputs (${u.outputs.filter((o) => o.spent).length} spent), topic ${u.topic}${u.problem === null ? "" : `  FAILED: ${u.problem}`}\n`,
+  );
+  for (const b of u.balances) process.stdout.write(`  ${b.type}  ${b.value}\n`);
+}
 if (values.out !== undefined) {
   mkdirSync(dirname(values.out), { recursive: true });
   writeFileSync(values.out, `${JSON.stringify({ view, reports }, null, 2)}\n`);

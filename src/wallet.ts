@@ -7,6 +7,11 @@
  * comes back after a minute away, when the topic missed a height, about every 10 seconds while the WebSocket is down,
  * and when something a topic message brought is due to be read. What each cost, and the following of new heights
  * through the `generations` topics.
+ *
+ * A wallet opened from a mnemonic also holds an unshielded half: the outputs of its unshielded address, read from
+ * `mod-unshielded` by address (`./sync/unshielded.ts`) at each sync, kept current by the topic `mod-unshielded.changes`
+ * and read again after a missed height or a reconnect. A server that does not serve the module leaves the two other
+ * halves as they are: the unshielded half says so.
  */
 
 import { addressesOf, clearKeys, keysFromSecret, type WalletKeys } from "./keys.js";
@@ -28,6 +33,7 @@ import {
   withSpentTime,
 } from "./lib/umbradb.js";
 import { ModuleClient } from "./net/http.js";
+import { addressParameter, NotServed, readChanges, type UnshieldedChanges, UnshieldedClient, UNSHIELDED_TOPIC } from "./net/unshielded.js";
 import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
 import { appended, DEFAULT_OPTIONS, drawStepBack, due, type ModuleUpdate, type SyncContext, type SyncOptions, TargetGone, type UpdateHow } from "./sync/common.js";
@@ -35,11 +41,13 @@ import { chainValue, dustParameters, type DustSummary, DustWallet, generationInf
 import { deleteUnder } from "./storage/storage.js";
 import { notTheFile } from "./sync/files.js";
 import { isSpent, markFound as markFoundShielded, readSpendPlaces, type ShieldedSummary, ShieldedWallet, updateShielded } from "./sync/shielded.js";
+import { outputKey, readUnshielded, type UnshieldedRead, UnshieldedWallet } from "./sync/unshielded.js";
 import { MATERIAL_BYTES, MATERIAL_FILES, type MaterialStatus } from "./prove/material.js";
 import { ProofStopped, type TestProof } from "./prove/page-prover.js";
 import { feeChains } from "./send/dust.js";
 import type { ProofCall } from "./send/prove.js";
 import { chooseCoins, decodeShieldedAddress, spendable } from "./send/shielded.js";
+import { chooseOutputs, decodeUnshieldedAddress } from "./send/unshielded.js";
 import { expiredReason, NodeRefusal, WouldRefuse } from "./send/node.js";
 import {
   draftTransfer,
@@ -85,6 +93,8 @@ export interface WalletOptions extends Partial<SyncOptions> {
 export interface SentTransfer {
   readonly hash: string;
   readonly at: string;
+  /** Absent in a record of a shielded transfer. */
+  readonly kind?: "shielded" | "unshielded";
   readonly type: string;
   readonly amount: string;
   readonly to: string;
@@ -102,6 +112,8 @@ export interface SentTransfer {
   error?: string;
   /** The positions of the coins it spends. Absent in a record stored before they were kept. */
   readonly positions?: readonly number[];
+  /** The unshielded outputs it spends, each as its intent hash, a slash and its output number. */
+  readonly outputs?: readonly string[];
   /** The change back to this wallet, in base units; null for none. Absent in a record stored before it was kept. */
   readonly change?: string | null;
   /**
@@ -127,16 +139,23 @@ const EXPIRED_DUST = "its Dust spend is outside the time the chain takes it";
 
 /** What a transfer would spend, from what the wallet holds now: worked out with no request and no proof. */
 export interface SendPlan {
+  readonly kind: "shielded" | "unshielded";
   readonly type: string;
   readonly amount: string;
   readonly to: string;
+  /** The coins a shielded transfer would spend; none for an unshielded one. */
   readonly inputs: readonly { readonly position: number; readonly value: string }[];
+  /** The outputs an unshielded transfer would spend; none for a shielded one. */
+  readonly outputs: readonly { readonly intentHash: string; readonly outputNo: number; readonly value: string }[];
   readonly change: string | null;
-  /** The height whose Zswap root the coins' paths lead to now; a sync before the transfer moves it. */
+  /**
+   * The height whose Zswap root the coins' paths lead to now; a sync before the transfer moves it. For an unshielded
+   * transfer, the height its outputs are synced to.
+   */
   readonly rootHeight: number | null;
   /**
    * The proofs it needs, by the ledger's circuit: one Zswap spend a coin spent, one Zswap output a new coin (the
-   * payment, the change), one Dust spend for the fee.
+   * payment, the change), one Dust spend for the fee. An unshielded transfer needs the Dust spend's alone.
    */
   readonly proofs: Readonly<Record<string, number>>;
 }
@@ -221,8 +240,37 @@ export interface SyncReport {
   readonly requests: readonly RequestLog[];
   readonly shielded?: ShieldedSummary;
   readonly dust?: DustSummary;
+  /**
+   * What it read of the unshielded outputs, when it read them. A failure of that read is here and not in `error`: the
+   * shielded and Dust halves' results stand without it.
+   */
+  readonly unshielded?: UnshieldedSummary;
   readonly log: readonly string[];
   readonly error?: string;
+}
+
+/** A sync's read of the unshielded outputs: what the server answered, or why there is nothing. */
+export interface UnshieldedSummary {
+  /** Whether the server serves `mod-unshielded`; null when the read failed before that was known. */
+  readonly served: boolean | null;
+  readonly read?: UnshieldedRead;
+  readonly error?: string;
+}
+
+/** One unshielded output, for the page. */
+export interface OutputView {
+  readonly intentHash: string;
+  readonly outputNo: number;
+  readonly type: string;
+  readonly value: string;
+  readonly height: number;
+  readonly txIndex: number;
+  readonly blockTime: string | null;
+  readonly spent: boolean;
+  readonly spentHeight?: number;
+  readonly spentTransaction?: number;
+  /** The hash of a transfer this wallet sent that spends it, until a row shows it spent. */
+  readonly sentIn?: string;
 }
 
 /** One timing of the scan on this device. */
@@ -313,6 +361,25 @@ export interface WalletView {
     readonly at: string;
     readonly pending: number;
   } | null;
+  /** The unshielded half; null for a wallet opened from a Zswap seed, which has no unshielded key. */
+  readonly unshielded: {
+    /** The address its rows are asked by, 32 bytes in hex. */
+    readonly address: string;
+    /** Whether the server serves `mod-unshielded`: null until a read was answered or refused. */
+    readonly served: boolean | null;
+    /** Why the last read failed; null when it passed or the module is not served. */
+    readonly problem: string | null;
+    /** The height the rows are synced to; null before the first read. */
+    readonly height: number | null;
+    readonly outputs: readonly OutputView[];
+    /** By token type: the sum of the rows with no spent height, and of those a transfer may spend now. */
+    readonly balances: readonly { readonly type: string; readonly value: string; readonly spendable: string }[];
+    /** The topic's subscription on the socket now: `none` when there is no socket or no answer yet. */
+    readonly topic: "none" | "subscribed" | "refused";
+    /** Whether the rows are at a height the topic's next frame follows. */
+    readonly inStep: boolean;
+    readonly lastRead: (UnshieldedRead & { readonly at: string }) | null;
+  } | null;
   readonly parameters: Record<string, unknown> | null;
   /**
    * Sending: where it proves and submits, the transfer under review (its checks running, failed, or passed and
@@ -352,9 +419,12 @@ export interface WalletView {
 }
 
 /** What became of a topic's message. */
-export type SocketOutcome = "applied" | "already held" | "gap" | "out of step" | "waiting for the wallet" | "not a topic of this wallet";
+export type SocketOutcome = "applied" | "already held" | "gap" | "out of step" | "waiting for the wallet" | "not a topic of this wallet" | "left out, read by the route";
 
-/** One message of a frame: its topic, its height, the bytes of each of its entries, and what became of it. */
+/**
+ * One message of a frame: its topic, its height, the bytes of each of its entries, and what became of it. For
+ * `mod-unshielded.changes` the entries are `created` and `spent`, each with its number of rows.
+ */
 export interface SocketMessageView {
   readonly topic: string;
   readonly height: number;
@@ -393,6 +463,9 @@ export interface SocketView {
   readonly steps: number;
   /** Blocks the wallet waits before reading what the scan found. */
   readonly delayBlocks: number;
+  /** The subscription to `mod-unshielded.changes` on this socket, and the height the unshielded rows are synced to. */
+  readonly unshieldedTopic: "none" | "subscribed" | "refused";
+  readonly unshieldedHeight: number | null;
   /** The last frames, oldest first. */
   readonly log: readonly SocketFrameView[];
   /** The last frame as received, cut after 2,000 characters. */
@@ -416,6 +489,11 @@ async function both(a: (() => Promise<void>) | undefined, b: (() => Promise<void
 export class Wallet {
   readonly shielded: ShieldedWallet;
   readonly dust: DustWallet | undefined;
+  /** The unshielded half; absent for a wallet opened from a Zswap seed. */
+  readonly unshielded: UnshieldedWallet | undefined;
+  /** The reads of the unshielded routes, one at a time; frames that arrive during one wait for its end. */
+  #unshieldedQueue: Promise<unknown> = Promise.resolve();
+  #unshieldedWork = 0;
   readonly reports: SyncReport[] = [];
   /**
    * The last sync of kind `first` (the wallet's first, or the first after its data was deleted), the last of kind
@@ -483,6 +561,7 @@ export class Wallet {
     };
     this.shielded = new ShieldedWallet(platform.storage, `${prefix}/shielded`);
     this.dust = keys.dust !== undefined && options.dust !== false ? new DustWallet(platform.storage, `${prefix}/dust`) : undefined;
+    this.unshielded = keys.unshieldedAddress === undefined ? undefined : new UnshieldedWallet(platform.storage, `${prefix}/unshielded`, keys.unshieldedAddress);
   }
 
   /** Opens the wallet of a mnemonic (or a Zswap seed in hex) against a server, with what an earlier session stored. */
@@ -500,6 +579,7 @@ export class Wallet {
     const wallet = new Wallet(platform, base, keys, options, prefix);
     await wallet.shielded.load();
     await wallet.dust?.load();
+    await wallet.unshielded?.load();
     wallet.transfers = (await platform.storage.get<SentTransfer[]>(`${prefix}/transfers`)) ?? [];
     // The last syncs' reports, shown before this session's first sync ends: none for a value this build cannot read.
     const saved = await platform.storage.get<SavedReports>(`${prefix}/reports`).catch(() => undefined);
@@ -536,6 +616,60 @@ export class Wallet {
   /** Whether an earlier session left a synced state. */
   get synced(): boolean {
     return this.shielded.state.manifest !== null;
+  }
+
+  /** Whether a read of the unshielded routes is waiting or running: the topic's frames wait for it to end. */
+  get unshieldedBusy(): boolean {
+    return this.#unshieldedWork > 0;
+  }
+
+  /**
+   * One read of the unshielded outputs, after any other: every page of `outputs` and the changes since for a wallet
+   * that holds none, the changes since the synced height otherwise. It never throws: a server without the module
+   * leaves `served` false, any other failure is the half's `problem`, and the shielded and Dust halves are not touched.
+   * Returns what the read did, for a sync's report.
+   */
+  readUnshielded(meter: Meter = new Meter(this.platform.now)): Promise<UnshieldedSummary | undefined> {
+    const half = this.unshielded;
+    if (half === undefined) return Promise.resolve(undefined);
+    this.#unshieldedWork++;
+    const run = this.#unshieldedQueue
+      .then(() => this.#readUnshielded(half, meter))
+      .finally(() => {
+        this.#unshieldedWork--;
+        this.#follow?.afterUnshielded();
+      });
+    this.#unshieldedQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #readUnshielded(half: UnshieldedWallet, meter: Meter): Promise<UnshieldedSummary> {
+    try {
+      const read = await meter.phase("unshielded", async (note) => {
+        const done = await readUnshielded(new UnshieldedClient(this.server, this.platform.fetch, meter), half);
+        note(`${done.kind === "outputs" ? "every output, then the changes since" : "the changes since the synced height"}: ${done.rows} row${done.rows === 1 ? "" : "s"} in ${done.pages} page${done.pages === 1 ? "" : "s"}, at height ${done.height}`);
+        return done;
+      });
+      half.served = true;
+      half.problem = null;
+      this.height = Math.max(this.height ?? 0, read.height);
+      await this.#settleSent("unshielded");
+      return { served: true, read };
+    } catch (e) {
+      if (e instanceof NotServed) {
+        half.served = false;
+        half.problem = null;
+        return { served: false };
+      }
+      half.problem = describe(e);
+      return { served: half.served, error: half.problem };
+    }
+  }
+
+  /** After a frame of the topic changed rows: they are saved, and a transfer whose outputs now show spent is settled. */
+  async unshieldedChanged(): Promise<void> {
+    await this.unshielded?.save();
+    await this.#settleSent("unshielded");
   }
 
   #context(module: "mod-shielded" | "mod-dust", meter: Meter, log: string[], waitsBeyondCommitted = true): SyncContext {
@@ -616,6 +750,10 @@ export class Wallet {
     let dust: ModuleUpdate<DustSummary> | undefined;
     let error: string | undefined;
     const timer = onPhase === undefined ? undefined : setInterval(() => onPhase(meter.phases), 250);
+    // The unshielded outputs, beside the two modules, on a lane of its own: at every sync, and at an update while the
+    // topic does not keep them current. Its failure is its own (`readUnshielded` never throws).
+    const unshieldedRead = kind === "sync" || (this.unshielded?.served !== false && this.#follow?.unshieldedInStep !== true) ? this.readUnshielded(meter.lane()) : undefined;
+    let unshielded: UnshieldedSummary | undefined;
     try {
       let target = given.height ?? (await this.#targetHeight(meter));
       let tails = given.tails;
@@ -698,6 +836,7 @@ export class Wallet {
     } catch (e) {
       error = describe(e);
     } finally {
+      unshielded = await unshieldedRead;
       if (timer !== undefined) clearInterval(timer);
       this.#follow?.afterWork(kind === "sync");
     }
@@ -711,6 +850,7 @@ export class Wallet {
       requests: meter.requests,
       ...(shielded?.summary === undefined ? {} : { shielded: shielded.summary }),
       ...(dust?.summary === undefined ? {} : { dust: dust.summary }),
+      ...(unshielded === undefined ? {} : { unshielded }),
       log,
       ...(error === undefined ? {} : { error }),
     };
@@ -760,6 +900,8 @@ export class Wallet {
     return this.#exclusive(async () => {
       await this.shielded.saveFiles();
       await this.dust?.saveFiles();
+      // The height the frames moved the unshielded rows to.
+      if (this.unshielded !== undefined && this.unshielded.state.height !== null) await this.unshielded.save();
     });
   }
 
@@ -900,16 +1042,38 @@ export class Wallet {
    * many proofs it needs. No request is made and nothing is proved; throws what is wrong with the request.
    */
   planSend(request: TransferRequest): SendPlan {
+    if (request.kind === "unshielded") {
+      const half = this.unshielded;
+      if (half === undefined) throw new Error("the wallet has no unshielded key: it was opened from a Zswap seed");
+      if (half.served === false) throw new Error("the server does not serve unshielded tokens (mod-unshielded)");
+      decodeUnshieldedAddress(request.to, this.network);
+      const outputs = chooseOutputs(half.spendable(request.type), request.amount);
+      const spent = outputs.reduce((n, o) => n + o.value, 0n);
+      const change = spent - request.amount;
+      return {
+        kind: "unshielded",
+        type: request.type,
+        amount: request.amount.toString(),
+        to: request.to.trim(),
+        inputs: [],
+        outputs: outputs.map((o) => ({ intentHash: o.intentHash, outputNo: o.outputNo, value: o.value.toString() })),
+        change: change === 0n ? null : change.toString(),
+        rootHeight: half.state.height,
+        proofs: { "midnight/dust/spend": 1 },
+      };
+    }
     decodeShieldedAddress(request.to, this.network);
     const coins = chooseCoins(spendable(this.shielded, request.type), request.amount);
     const spent = coins.reduce((n, c) => n + c.value, 0n);
     if (spent < request.amount) throw new Error("the wallet's coins that can be spent now do not hold that amount");
     const change = spent - request.amount;
     return {
+      kind: "shielded",
       type: request.type,
       amount: request.amount.toString(),
       to: request.to.trim(),
       inputs: coins.map((c) => ({ position: c.position, value: c.value.toString() })),
+      outputs: [],
       change: change === 0n ? null : change.toString(),
       rootHeight: this.shielded.state.manifest?.height ?? null,
       proofs: { "midnight/zswap/spend": coins.length, "midnight/zswap/output": change === 0n ? 1 : 2, "midnight/dust/spend": 1 },
@@ -943,7 +1107,9 @@ export class Wallet {
         if (report.error !== undefined) throw new Error(report.error);
       }
       if (typeof this.parameters?.parameters !== "string") throw new Error("the server gave no ledger parameters: the fee cannot be priced");
-      return { lead, draft: await draftTransfer(this.platform, this.keys, this.shielded, this.dust, settings, request, this.parameters.parameters, tell) };
+      // An unshielded transfer spends from the rows of that sync: a read of them that failed is the build's failure.
+      if (request.kind === "unshielded" && this.unshielded?.problem != null) throw new Error(`the unshielded outputs could not be read: ${this.unshielded.problem}`);
+      return { lead, draft: await draftTransfer(this.platform, this.keys, this.shielded, this.dust, settings, request, this.parameters.parameters, tell, this.unshielded) };
     } catch (e) {
       // The draft's own steps are lost with it: the sync's says whether it was the one that failed.
       throw new TransferFailure(failureText(lead, e));
@@ -1122,10 +1288,26 @@ export class Wallet {
     submit("running", "");
     const tx = prepared;
     const r = tx.review;
-    const record: SentTransfer = { hash: tx.hash, at: new Date().toISOString(), type: r.type, amount: r.amount, to: r.to, fee: r.fee, feeChain: tx.chainIndex, goodUntil: r.goodUntil, status: "unknown", positions: [...tx.positions], change: r.change };
+    const record: SentTransfer = {
+      hash: tx.hash,
+      at: new Date().toISOString(),
+      ...(r.kind === "unshielded" ? { kind: r.kind } : {}),
+      type: r.type,
+      amount: r.amount,
+      to: r.to,
+      fee: r.fee,
+      feeChain: tx.chainIndex,
+      goodUntil: r.goodUntil,
+      status: "unknown",
+      positions: [...tx.positions],
+      ...(tx.outputs.length === 0 ? {} : { outputs: [...tx.outputs] }),
+      change: r.change,
+    };
     let taken = false;
     const mark = (hash: string | undefined) => {
       for (const coin of this.shielded.state.coins) if (tx.positions.includes(coin.position)) hash === undefined ? delete coin.sentIn : (coin.sentIn = hash);
+      // The unshielded outputs it spends: pending from the moment the node takes it, until a row shows them spent.
+      for (const output of this.unshielded?.state.outputs ?? []) if (tx.outputs.includes(outputKey(output))) hash === undefined ? delete output.sentIn : (output.sentIn = hash);
       for (const chain of this.dust?.state.chains ?? []) if (chain.index === tx.chainIndex) hash === undefined ? delete chain.sentIn : (chain.sentIn = hash);
     };
     try {
@@ -1157,6 +1339,7 @@ export class Wallet {
     await this.platform.storage.set(`${this.#prefix}/transfers`, this.transfers);
     await this.shielded.save();
     await this.dust?.save();
+    if (tx.outputs.length > 0) await this.unshielded?.save();
     return record;
   }
 
@@ -1164,25 +1347,37 @@ export class Wallet {
    * After a sync: a sent transfer whose coins are spent is settled; one the chain can no longer take frees its coins.
    * What was found is written in the record, the first finding only (a chain still marked after its coins were seen
    * spent expires later), and the records are saved when one changed.
+   *
+   * With `scope` "unshielded" (after a read of the unshielded routes or a frame of the topic) only the unshielded
+   * outputs are looked at and saved: the coins and the chains belong to a sync, which may be running.
    */
-  async #settleSent(): Promise<void> {
+  async #settleSent(scope: "all" | "unshielded" = "all"): Promise<void> {
     const now = Date.now();
+    const all = scope === "all";
     let changed = false;
+    let outputsChanged = false;
     let recordsChanged = false;
     for (const record of this.transfers) {
-      const coins = this.shielded.state.coins.filter((c) => c.sentIn === record.hash);
-      const chains = (this.dust?.state.chains ?? []).filter((c) => c.sentIn === record.hash);
-      if (coins.length === 0 && chains.length === 0) continue;
+      const coins = all ? this.shielded.state.coins.filter((c) => c.sentIn === record.hash) : [];
+      const chains = all ? (this.dust?.state.chains ?? []).filter((c) => c.sentIn === record.hash) : [];
+      const outputs = (this.unshielded?.state.outputs ?? []).filter((o) => o.sentIn === record.hash);
+      if (coins.length === 0 && chains.length === 0 && outputs.length === 0) continue;
       const expired = now > Date.parse(record.goodUntil);
-      const allSpent = coins.length > 0 && coins.every(isSpent);
+      const allSpent = coins.length + outputs.length > 0 && coins.every(isSpent) && outputs.every((o) => o.spentHeight !== null);
       for (const coin of coins) {
         if (isSpent(coin) || expired) {
           delete coin.sentIn;
           changed = true;
         }
       }
+      for (const output of outputs) {
+        if (output.spentHeight !== null || expired) {
+          delete output.sentIn;
+          outputsChanged = true;
+        }
+      }
       if (expired) for (const chain of chains) delete chain.sentIn;
-      if (expired) changed = true;
+      if (expired && all) changed = true;
       const found = allSpent ? "spent" : expired ? "expired" : undefined;
       if (found !== undefined && record.settled === undefined) {
         record.settled = found;
@@ -1193,6 +1388,7 @@ export class Wallet {
       await this.shielded.save();
       await this.dust?.save();
     }
+    if (outputsChanged) await this.unshielded?.save();
     if (recordsChanged) await this.platform.storage.set(`${this.#prefix}/transfers`, this.transfers);
   }
 
@@ -1258,6 +1454,32 @@ export class Wallet {
         pending: d.state.candidates.length,
       };
     }
+    const u = this.unshielded;
+    const unshielded: WalletView["unshielded"] =
+      u === undefined
+        ? null
+        : {
+            address: u.address,
+            served: u.served,
+            problem: u.problem,
+            height: u.state.height,
+            outputs: u.state.outputs.map((o) => ({
+              intentHash: o.intentHash,
+              outputNo: o.outputNo,
+              type: o.tokenType,
+              value: o.value.toString(),
+              height: o.height,
+              txIndex: o.txIndex,
+              blockTime: o.blockTime,
+              spent: o.spentHeight !== null,
+              ...(o.spentHeight === null ? {} : { spentHeight: o.spentHeight, spentTransaction: o.spentTxIndex! }),
+              ...(o.sentIn === undefined ? {} : { sentIn: o.sentIn }),
+            })),
+            balances: [...u.balances()].map(([type, value]) => ({ type, value: value.toString(), spendable: u.spendable(type).reduce((n, o) => n + o.value, 0n).toString() })),
+            topic: this.#follow?.unshieldedTopic ?? "none",
+            inStep: this.#follow?.unshieldedInStep ?? false,
+            lastRead: u.lastRead,
+          };
     return {
       walletId: this.keys.walletId,
       server: this.server,
@@ -1273,6 +1495,7 @@ export class Wallet {
         pending: s.state.candidates.length,
       },
       dust,
+      unshielded,
       parameters: this.parameters,
       send: {
         prover: this.prover ?? null,
@@ -1323,6 +1546,9 @@ export class Wallet {
       { what: "shielded: group records read", bytes: [...s.groups.values()].reduce((n, g) => n + g.record.length, 0) },
     ];
     const d = this.dust;
+    const u = this.unshielded;
+    // A row is two 32-byte values, a value of up to 16 bytes and five numbers.
+    if (u !== undefined) out.push({ what: "unshielded: output rows", bytes: u.state.outputs.length * 120 });
     if (d !== undefined) {
       out.push(
         { what: "dust: first-coins map", bytes: d.map.length },
@@ -1381,6 +1607,8 @@ export class Wallet {
     this.filesAt.dust = null;
     await this.shielded.drop();
     await this.dust?.drop();
+    await this.#unshieldedQueue;
+    await this.unshielded?.drop();
     if (everywhere) await deleteUnder(this.platform.storage, `wallet/${this.keys.walletId}/`);
   }
 }
@@ -1398,13 +1626,37 @@ const SHIELDED_TOPIC = "mod-shielded.generations";
 const DUST_TOPIC = "mod-dust.generations";
 const NO_BYTES = new Uint8Array(0);
 
+/** A frame as read: see {@link readFrame}. The optional fields are absent when the frame gave none. */
+export interface Frame {
+  readonly type: string;
+  /** The messages of the `generations` topics. */
+  readonly messages: readonly TopicMessage[];
+  /** The frame's own height: a `height` frame's, and the height a `subscribed` frame acknowledges at. */
+  readonly height?: number;
+  /** A `height` frame's block hash, hex. */
+  readonly hash?: string;
+  /** The topics a `subscribed` frame says the connection holds. */
+  readonly topics?: readonly string[];
+  /** What an `error` frame refused. */
+  readonly error?: { readonly code: string; readonly message: string };
+  /** The messages of `mod-unshielded.changes`: one an address the block touched. */
+  readonly unshielded?: readonly UnshieldedChanges[];
+}
+
+/** A height as a frame gives it: a number, or a decimal string. */
+function frameHeight(value: unknown): number | undefined {
+  const n = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
 /**
  * Reads a frame whole, before anything of it is applied: its JSON, its type, and for a `height` frame each message.
  * Undefined for a frame that breaks the schema: text that is not JSON, messages that are not a list, a message with
  * no topic or height, an entry that is not lower-case hex, an entry of the wallet's topics that is not whole entries
- * of its file, a first-coins change log or a spend chunk that does not decode.
+ * of its file, a first-coins change log or a spend chunk that does not decode, a message of `mod-unshielded.changes`
+ * that is not `{ address, leftOut, spent, created }`.
  */
-export function readFrame(raw: string): { readonly type: string; readonly messages: readonly TopicMessage[] } | undefined {
+export function readFrame(raw: string): Frame | undefined {
   let frame: unknown;
   try {
     frame = JSON.parse(raw);
@@ -1412,14 +1664,29 @@ export function readFrame(raw: string): { readonly type: string; readonly messag
     return undefined;
   }
   if (typeof frame !== "object" || frame === null || Array.isArray(frame)) return undefined;
-  const given = frame as { type?: unknown; messages?: unknown };
+  const given = frame as { type?: unknown; messages?: unknown; height?: unknown; hash?: unknown; topics?: unknown; error?: { code?: unknown; message?: unknown } };
   const type = typeof given.type === "string" ? given.type : "untyped";
-  if (type !== "height" || given.messages === undefined || given.messages === null) return { type, messages: [] };
+  const height = frameHeight(given.height);
+  const own = {
+    ...(height === undefined ? {} : { height }),
+    ...(typeof given.hash === "string" && /^0x[0-9a-f]{64}$/.test(given.hash) ? { hash: given.hash.slice(2) } : {}),
+    ...(type === "subscribed" && Array.isArray(given.topics) && given.topics.every((t) => typeof t === "string") ? { topics: given.topics as string[] } : {}),
+    ...(type === "error" && typeof given.error === "object" && given.error !== null ? { error: { code: String(given.error.code ?? "unknown"), message: String(given.error.message ?? "") } } : {}),
+  };
+  if (type !== "height" || given.messages === undefined || given.messages === null) return { type, messages: [], ...own };
   if (!Array.isArray(given.messages)) return undefined;
   const messages: TopicMessage[] = [];
+  const unshielded: UnshieldedChanges[] = [];
   for (const item of given.messages as unknown[]) {
     const { topic, value } = (typeof item === "object" && item !== null ? item : {}) as { topic?: unknown; value?: unknown };
     if (typeof topic !== "string" || typeof value !== "object" || value === null) return undefined;
+    if (topic === UNSHIELDED_TOPIC) {
+      // Its value names no height: the frame's own is the block's.
+      const changes = readChanges(value);
+      if (changes === undefined) return undefined;
+      unshielded.push(changes);
+      continue;
+    }
     const { height, entries: hex } = value as { height?: unknown; entries?: unknown };
     if (typeof height !== "number" || !Number.isSafeInteger(height) || height < 0) return undefined;
     if (hex !== undefined && (typeof hex !== "object" || hex === null || Array.isArray(hex))) return undefined;
@@ -1444,7 +1711,7 @@ export function readFrame(raw: string): { readonly type: string; readonly messag
     }
     messages.push({ topic, height, entries, spendChunks });
   }
-  return { type, messages };
+  return { type, messages, ...own, ...(unshielded.length === 0 ? {} : { unshielded }) };
 }
 
 /** How often an update runs while the topic does not deliver (the socket down, or the files out of step with it). */
@@ -1469,7 +1736,22 @@ const SAVE_AFTER_MS = 30_000;
  * brings the files to a manifest's counts and puts them back in step; again every 10 seconds until it does. While the
  * socket is down, an update about every 10 seconds: the files' tails and the scan, and the private reads only for
  * something found whose delay has passed.
+ *
+ * A wallet with an unshielded address also subscribes to `mod-unshielded.changes`, in a message of its own, with its
+ * address as the topic's filter: a server without the module or without topic filters refuses that message and
+ * leaves the first subscription as it is. Once it is acknowledged the wallet reads `changes` since the height its rows
+ * are synced to (the routes up to the acknowledgement's height), then applies each frame of the next height with no
+ * request. A missed height, a message whose rows were left out, or a refused topic is read through `changes`: at once
+ * for a missed height, about every 10 seconds while the topic is refused and the routes are served.
  */
+/** A frame's height for the unshielded rows: its message of this wallet's address when it has one, and its line in the log. */
+interface UnshieldedHeight {
+  readonly height: number;
+  readonly hash: string | null;
+  readonly message: UnshieldedChanges | undefined;
+  readonly record: SocketMessageView | undefined;
+}
+
 class Follow {
   #socket: SocketLike | undefined;
   #stopped = false;
@@ -1500,6 +1782,16 @@ class Follow {
   #gapHeight: number | undefined;
   /** Messages that arrived during a sync or an update, each with its line in the log. */
   #waiting: { readonly message: TopicMessage; readonly record: SocketMessageView }[] = [];
+  /** Whether this socket's subscription to the `generations` topics was acknowledged. */
+  #filesAcked = false;
+  /** Whether this socket sent the subscription to `mod-unshielded.changes`, and what the server answered. */
+  #unshieldedSent = false;
+  #unshieldedTopic: "none" | "subscribed" | "refused" = "none";
+  /** A read of `changes` is due: the subscription was just taken, or a height was missed. */
+  #unshieldedGap = true;
+  /** Frames that arrived during a read of the unshielded routes. */
+  #unshieldedWaiting: UnshieldedHeight[] = [];
+  #unshieldedTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     readonly wallet: Wallet,
@@ -1521,6 +1813,85 @@ class Follow {
   /** Whether the files are at a known height that the topic's next message follows. */
   get inStep(): boolean {
     return this.#at.shielded !== null && (this.wallet.dust === undefined || this.#at.dust !== null);
+  }
+
+  get unshieldedTopic(): "none" | "subscribed" | "refused" {
+    return this.#unshieldedTopic;
+  }
+
+  /** Whether the unshielded rows are at a height the topic's next frame follows. */
+  get unshieldedInStep(): boolean {
+    return this.#connected && this.#unshieldedTopic === "subscribed" && !this.#unshieldedGap && this.wallet.unshielded?.state.height != null;
+  }
+
+  /**
+   * After a read of the unshielded routes, passed or not: one that passed put the rows at the server's height, and the
+   * frames that arrived meanwhile are applied now; one that failed is tried again in about 10 seconds.
+   */
+  afterUnshielded(): void {
+    const half = this.wallet.unshielded;
+    // Another read is waiting: the frames wait for it too.
+    if (half === undefined || this.#stopped || this.wallet.unshieldedBusy) return;
+    if (half.served === true && half.problem === null) this.#unshieldedGap = false;
+    const waiting = this.#unshieldedWaiting;
+    this.#unshieldedWaiting = [];
+    for (const item of waiting) this.#applyUnshielded(item);
+    this.#scheduleUnshielded();
+    this.onChange();
+  }
+
+  /**
+   * The next read of the unshielded routes while the socket is up and the topic does not keep the rows current (a
+   * missed height, a read that failed, a refused topic): at once (`soon`) for a missed height, else in about 10
+   * seconds. None while the server does not serve the module, and none while the socket is down: the updates made
+   * then read the routes too.
+   */
+  #scheduleUnshielded(soon = false): void {
+    const half = this.wallet.unshielded;
+    const needed = !this.#stopped && half !== undefined && this.#connected && this.#unshieldedTopic !== "none" && half.served !== false && !this.unshieldedInStep;
+    if (!needed) {
+      if (this.#unshieldedTimer !== undefined) clearTimeout(this.#unshieldedTimer);
+      this.#unshieldedTimer = undefined;
+      return;
+    }
+    if (this.#unshieldedTimer !== undefined) {
+      if (!soon) return;
+      clearTimeout(this.#unshieldedTimer);
+    }
+    this.#unshieldedTimer = setTimeout(
+      () => {
+        this.#unshieldedTimer = undefined;
+        // A read already waiting or running ends with `afterUnshielded`, which schedules the next one.
+        if (this.#stopped || this.wallet.unshieldedBusy) return;
+        void this.wallet.readUnshielded();
+      },
+      soon ? 0 : this.timing.tailReadMs,
+    );
+  }
+
+  /** A frame's height for the unshielded rows: applied now, or after the read of the routes under way. */
+  #unshieldedHeight(item: UnshieldedHeight): void {
+    if (this.wallet.unshieldedBusy) this.#unshieldedWaiting.push(item);
+    else this.#applyUnshielded(item);
+  }
+
+  #applyUnshielded(item: UnshieldedHeight): void {
+    const half = this.wallet.unshielded;
+    if (half === undefined) return;
+    const { outcome, changed } = half.applyFrame(item.height, item.hash, item.message);
+    if (item.record !== undefined) item.record.outcome = outcome === "left out" ? "left out, read by the route" : outcome;
+    if (outcome === "applied") {
+      // Rows that changed are saved now, and a transfer whose outputs they show spent is settled; a height with no
+      // change of this address is saved with the files.
+      if (changed > 0) void this.wallet.unshieldedChanged().catch(() => undefined).finally(() => this.onChange());
+      else this.#saveSoon();
+      return;
+    }
+    if (outcome === "already held") return;
+    // A missed height, rows left out, or nothing read yet: the routes are read at once.
+    this.#gaps++;
+    this.#unshieldedGap = true;
+    this.#scheduleUnshielded(true);
   }
 
   /**
@@ -1620,6 +1991,8 @@ class Follow {
       tailReads: this.#tailReads,
       steps: this.#steps,
       delayBlocks: this.wallet.delayBlocks,
+      unshieldedTopic: this.#unshieldedTopic,
+      unshieldedHeight: this.wallet.unshielded?.state.height ?? null,
       log: this.#log.map((frame) => ({ ...frame, messages: frame.messages.map((m) => ({ ...m })) })),
       lastFrame: this.#lastFrame,
     };
@@ -1647,6 +2020,7 @@ class Follow {
     this.#setState("stopped");
     if (this.#retry !== undefined) clearTimeout(this.#retry);
     if (this.#timer !== undefined) clearTimeout(this.#timer);
+    if (this.#unshieldedTimer !== undefined) clearTimeout(this.#unshieldedTimer);
     if (this.#saveTimer !== undefined) {
       clearTimeout(this.#saveTimer);
       this.#saveTimer = undefined;
@@ -1661,10 +2035,23 @@ class Follow {
     this.#url = url;
     const socket = this.wallet.platform.openSocket(url);
     this.#socket = socket;
+    // A new connection holds no subscription: what the last one acknowledged is not this one's.
+    this.#filesAcked = false;
+    this.#unshieldedSent = false;
+    this.#unshieldedTopic = "none";
+    this.#unshieldedGap = true;
+    this.#unshieldedWaiting = [];
     socket.onopen = () => {
       const topics = [SHIELDED_TOPIC, ...(this.wallet.dust === undefined ? [] : [DUST_TOPIC])];
       this.#topics = topics;
       socket.send(JSON.stringify({ type: "subscribe", topics }));
+      // The unshielded topic in a message of its own, with the wallet's address as its filter: a server that refuses
+      // it (no such module, or no topic filters) keeps the subscription above.
+      const half = this.wallet.unshielded;
+      if (half !== undefined) {
+        socket.send(JSON.stringify({ type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [addressParameter(half.address)] } } }));
+        this.#unshieldedSent = true;
+      }
     };
     socket.onmessage = (event) => {
       const raw = String(event.data);
@@ -1678,6 +2065,10 @@ class Follow {
         this.#gapHeight = undefined;
         this.#record({ at: new Date().toISOString(), type: "unreadable", bytes: raw.length, height: null, messages: [] }, raw);
         this.#schedule(true);
+        if (this.#unshieldedTopic === "subscribed") {
+          this.#unshieldedGap = true;
+          this.#scheduleUnshielded(true);
+        }
         this.onChange();
         return;
       }
@@ -1689,6 +2080,10 @@ class Follow {
       if (!this.#stopped) this.#setState("connecting");
       // Nothing is replayed after a reconnect: until then, an update about every 10 seconds.
       this.#schedule();
+      this.#unshieldedTopic = "none";
+      this.#unshieldedGap = true;
+      this.#unshieldedWaiting = [];
+      this.#scheduleUnshielded();
       this.onChange();
       if (!this.#stopped) this.#retry = setTimeout(() => this.#connect(), this.timing.reconnectMs);
     };
@@ -1699,19 +2094,44 @@ class Follow {
     const at = new Date().toISOString();
     const type = frame.type;
     if (frame.type === "subscribed") {
-      this.#connected = true;
-      this.#setState("connected");
       this.#record({ at, type, bytes: raw.length, height: null, messages: [] }, raw);
-      // A socket that connected again missed the heights published meanwhile: an update puts the files back in step,
-      // as of the server's height.
-      this.#gapHeight = undefined;
-      if (this.#subscribed) {
-        this.#gaps++;
-        this.#at.shielded = null;
-        if (this.wallet.dust !== undefined) this.#at.dust = null;
+      // The acknowledgement names every topic the connection holds: the first one is the `generations` topics', and
+      // one that names the unshielded topic is that subscription's. One that names no topic is taken as the first.
+      const files = frame.topics === undefined || frame.topics.includes(SHIELDED_TOPIC);
+      if (files && !this.#filesAcked) {
+        this.#filesAcked = true;
+        this.#connected = true;
+        this.#setState("connected");
+        // A socket that connected again missed the heights published meanwhile: an update puts the files back in
+        // step, as of the server's height.
+        this.#gapHeight = undefined;
+        if (this.#subscribed) {
+          this.#gaps++;
+          this.#at.shielded = null;
+          if (this.wallet.dust !== undefined) this.#at.dust = null;
+        }
+        this.#subscribed = true;
+        this.#schedule(true);
       }
-      this.#subscribed = true;
-      this.#schedule(true);
+      if (frame.topics?.includes(UNSHIELDED_TOPIC) === true && this.#unshieldedTopic !== "subscribed") {
+        this.#unshieldedTopic = "subscribed";
+        this.#topics = [...this.#topics.filter((t) => t !== UNSHIELDED_TOPIC), UNSHIELDED_TOPIC];
+        // The routes up to the acknowledgement's height, then the frames: `changes` since the height the rows are
+        // synced to, or every output for a wallet that holds none. Frames that arrive meanwhile wait for it.
+        this.#unshieldedGap = true;
+        void this.wallet.readUnshielded();
+      }
+      this.onChange();
+      return;
+    }
+    if (frame.type === "error") {
+      this.#record({ at, type, bytes: raw.length, height: null, messages: [] }, raw);
+      // The refusal of the unshielded topic: the one that follows the first acknowledgement, or one that names it.
+      if (this.#unshieldedSent && this.#unshieldedTopic === "none" && (this.#filesAcked || frame.error?.message.includes("mod-unshielded") === true)) {
+        this.#unshieldedTopic = "refused";
+        // The routes say whether the module is served at all: where they are, the rows are read about every 10 seconds.
+        void this.wallet.readUnshielded();
+      }
       this.onChange();
       return;
     }
@@ -1737,7 +2157,28 @@ class Follow {
         applied ||= record.outcome === "applied";
       }
     }
-    this.#record({ at, type, bytes: raw.length, height: records[0]?.height ?? null, messages: records }, raw);
+    // The unshielded rows: the frame's own height, with the message of this wallet's address when the block changed
+    // something of it. A frame with no such message is a height with no change.
+    const half = this.wallet.unshielded;
+    let mine: UnshieldedChanges | undefined;
+    let mineRecord: SocketMessageView | undefined;
+    for (const changes of frame.unshielded ?? []) {
+      const own = half !== undefined && changes.address === half.address && mine === undefined;
+      const record: SocketMessageView = { topic: UNSHIELDED_TOPIC, height: frame.height ?? 0, entries: { created: changes.created.length, spent: changes.spent.length }, outcome: own ? "waiting for the wallet" : "not a topic of this wallet" };
+      records.push(record);
+      if (own) [mine, mineRecord] = [changes, record];
+    }
+    if (half !== undefined && this.#unshieldedTopic === "subscribed") {
+      if (frame.height !== undefined) this.#unshieldedHeight({ height: frame.height, hash: frame.hash ?? null, message: mine, record: mineRecord });
+      else if (mine !== undefined) {
+        // A message in a frame that names no height cannot be placed: the routes are read.
+        mineRecord!.outcome = "gap";
+        this.#gaps++;
+        this.#unshieldedGap = true;
+        this.#scheduleUnshielded(true);
+      }
+    }
+    this.#record({ at, type, bytes: raw.length, height: records[0]?.height ?? frame.height ?? null, messages: records }, raw);
     if (height > 0) this.wallet.height = Math.max(this.wallet.height ?? 0, height);
     if (applied) this.#saveSoon();
     if (wasInStep && !this.inStep) this.#schedule(true);
