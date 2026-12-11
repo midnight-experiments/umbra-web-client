@@ -298,11 +298,11 @@ environment variable and hands them to the wallet in memory. Each kind of test, 
 - **Run in Chrome on macOS only.** Without WebGPU the first sync's scan runs on the CPU's threads, about 40 times
   slower an entry.
 - **One wallet key** (account 0, index 0) and one server; a wallet that changes servers syncs from nothing.
-- **Unshielded tokens with Bech32m addresses were run against a mock of `mod-unshielded` only.** The module's
-  earlier build, which took the address as `0x` hex, was read from two local servers (Preprod and Preview) with this
-  client as it was before the address changed form: every page of `outputs`, `changes`, the subscription's
-  acknowledgement and four frames (see `docs/tests.md`). No server ran the build that takes Bech32m text when this
-  was written. No unshielded transfer was proved, given to a node for its verdict or submitted. In a page, the
+- **Unshielded tokens were read from three local servers, not followed by a wallet.** Against UmbraDB pull request
+  151 at `f0b622d` on Preprod, Preview and Mainnet: every page of `outputs`, `changes`, the filtered subscription's
+  acknowledgement and frames with no message of the address; and test wallet A's unshielded outputs and balances on
+  Preprod (see `docs/tests.md`). A frame that carries the wallet's changes and an incomplete message were seen against
+  a mock only. No unshielded transfer was proved, given to a node for its verdict or submitted. In a page, the
   unshielded card and Send's review were seen with made-up rows from a local stand-in, with no WebSocket.
 - **Not built**: several token types in one transfer, a fee from two Dust coins when one does not
   hold it, a history beyond where a coin was spent and the transfers this browser sent.

@@ -92,19 +92,31 @@ scripts/test.sh                                                        # builds 
 
 ### Checked against a real `mod-unshielded`
 
-On 2026-12-11, read-only, with the client as it was at commit `c8fe4b4` (the address as `0x` hex), against two local
-servers that ran the module's earlier build, which took that form. The address asked for was 32 zero bytes, which
-holds outputs on both chains; no wallet's words were used.
+On 2026-12-11, read-only, against three local servers that run UmbraDB pull request 151 at `f0b622d` (the address as
+Bech32m text), with `d414308`'s client. The address asked for was 32 zero bytes, which holds outputs on all three
+chains, named as each network writes it (`mn_addr_preprod1…`, `mn_addr_preview1…`, `mn_addr1…`); no wallet's words
+were used for these.
 
-| | Preprod, height 3,762,639 | Preview, height 498,882 |
-|---|---|---|
-| First read | 605 rows: 7 pages of `outputs`, then `changes` | 3,185 rows: 32 pages of `outputs`, then `changes` |
-| The rows | 256 token types, in creation order, one row a key, all unspent | 129 token types, the same; a value of 18,446,664,113,709,551,615 read exactly |
-| Second read | `changes` since the height: no row | The same |
-| The topic, 40 seconds | The filtered subscription acknowledged with the height; no frame (that chain's copy does not advance) | Acknowledged; 4 frames at the next heights, each with no message of the address, applied |
+| | Preprod, height 3,762,639 | Preview, height 500,239 | Mainnet, height 3,842,652 |
+|---|---|---|---|
+| First read | 605 rows: 7 pages of `outputs`, then `changes` | 3,185 rows: 32 pages, then `changes` | 1,603 rows: 17 pages, then `changes` |
+| The rows | 256 token types, in creation order, one row a key, all unspent | 129 token types, the same; a value of 18,446,664,113,709,551,615 read exactly | 13 token types, the same |
+| Second read | `changes` since the height: no row | The same | The same |
+| The topic | The filtered subscription acknowledged with the height; no frame in 20 s (that chain's copy does not advance) | Acknowledged; 10 frames in 60 s at the next heights, each with no message of the address, applied | The same, 10 frames |
 
-Not seen there: a frame with a message of the address, a spent row, an incomplete message, a refusal of `since`.
-The client now sends Bech32m text, which those servers refuse with `400 invalid-request`.
+Before the servers moved to `f0b622d`, the same reads with the client's earlier form (`c8fe4b4`, the address as `0x`
+hex) against the module's earlier build gave the same rows on all three. The earlier build refused the Bech32m text
+with `400 invalid-request`; the client then kept no row and no height, and gave the refusal as the read's error.
+
+A wallet, the same day: `scripts/headless-sync.ts --server http://127.0.0.1:10540 --syncs 2 --follow 20` with test
+wallet A's words. The unshielded half read 108 outputs in 3 requests at height 3,762,639 (104 of them spent, three
+token types, NIGHT among them), then `changes` with no row at the second sync. The shielded and Dust halves were
+refused `503 not-ready` (that server had published no height since it restarted, its chain not moving), which left
+the unshielded half's rows and balances as read: a failure of one half does not touch the other. The run stopped
+before following, so the wallet's own subscription was not seen there. The balances were not compared with another
+wallet's reading.
+
+Not seen on a real server: a frame with a message of the address, an incomplete message, a refusal of `since`.
 
 ## Checked by hand in a browser
 
@@ -158,10 +170,10 @@ rows for any address and forwarded every other request to the public Preprod ser
 
 ## Not covered
 
-- **Unshielded tokens against a real server that takes Bech32m addresses**: no server ran that build of
-  `mod-unshielded`, so the address as text, `incompleteResponse` and the server's refusal of another form were read
-  from the module's documentation and a mock. The module's earlier build was read by the client's earlier form (see
-  "Checked against a real `mod-unshielded`"). No unshielded transfer went
+- **Unshielded tokens against a real server, in part**: the routes, the filtered subscription and empty frames were
+  read from three local servers (see "Checked against a real `mod-unshielded`"); a frame with a message of the
+  wallet's address, `incompleteResponse`, and the wallet's own subscription on a server whose other modules answer
+  were seen against the mock only. No unshielded transfer went
   through `draftTransfer` in a test: the Dust fee over a signed unshielded offer, its proof, the node's verdict and
   the marking of the outputs at a submission have no unit test (`test/` has no stand-in `mod-dust`, prover or node).
   In a page they were opened against made-up rows only (see "Checked by hand in a browser").
