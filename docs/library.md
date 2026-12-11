@@ -76,8 +76,8 @@ a wallet is open.
   submitted.
 - **Receive and Send, in the bar of screens** between Wallet and Details, while a wallet is open. Each opens its
   sheet over the screen shown, which does not change; neither is ever marked as the screen shown. **Receive** shows the wallet's addresses, one for
-  each kind of asset: shielded, unshielded (Night; this wallet does not read it yet) and Dust, each with a copy
-  button. **Send** asks for the token, a shielded address and an amount (a dot or a comma as its decimal separator;
+  each kind of asset: shielded, unshielded and Dust, each with a copy
+  button. **Send** asks for the token (shielded or unshielded), an address of the same kind and an amount (a dot or a comma as its decimal separator;
   a comma shows as a dot). Opening it starts a sync, and the form says so while it runs, or what it failed with;
   **Review** pressed during it waits for it. A book beside the address opens the **address book**: named addresses
   that come with the wallet (three Preprod test wallets), without the wallet's own. **Review** shows at once what
@@ -221,6 +221,11 @@ chunks are decoded into memory at each start (Mainnet's 1,264,762 spends, 10.9 M
 Max; their `etag` 5 ms). Never the mnemonic, a seed or a secret key. A second sync, in the same session or after a
 reload, reads only what is new.
 
+**The unshielded outputs** (a wallet opened from a mnemonic; the rows of `mod-unshielded`, `src/sync/unshielded.ts`)
+are kept the same way, as rows: each output's intent hash, output number, token type, value, the block and
+transaction that created it and the ones that spent it, with the height and block hash the rows are synced to. An
+output a sent transfer spends carries that transfer's hash until a row shows it spent.
+
 ## Following new heights
 
 **Follow new heights**, on by default, subscribes to `mod-shielded.generations` and
@@ -229,6 +234,36 @@ and scanned on the device (a spend shows at once, a coin of the wallet's as inco
 it sends nothing; with something, an update reads it after the delay. After a gap or a reconnect, an update brings
 every file to one height, and the next message then applies. While the socket is down, an update about every 10
 seconds. The Dust spends a message brings are kept in memory only: the spend file's bytes change only by a read.
+
+A wallet with an unshielded address sends a second subscription on the same socket, in a message of its own:
+`{ "type": "subscribe", "topics": { "mod-unshielded.changes": { "address": ["0x…"] } } }`. A server that refuses it
+keeps the first. Once it is acknowledged the wallet reads the routes up to the server's height, and each frame after
+that is one committed height:
+
+- **The next height**: its created rows are added and its spent rows marked, with no request. A frame with no message
+  of the address moves the height alone.
+- **Not the next height, rows left out (`leftOut`), a spend of an output the wallet has no row of, a frame it cannot
+  read, a reconnect**: nothing is applied, and `changes` is read from the height the rows are synced to.
+
+## The unshielded outputs
+
+`mod-unshielded` answers by address (`src/net/unshielded.ts`): `GET /mod-unshielded/v1/outputs?address=0x…` gives every
+output of the address, spent or not, in creation order, and `…/changes?address=0x…&since=H` the outputs created or
+spent above height H. Both answer `{ height, hash, outputs, nextCursor }` in pages.
+
+| When | What is read |
+|---|---|
+| A sync of a wallet with no rows | Every page of `outputs`; the first page's height is the height the rows are of. Then `changes` since that height |
+| Any later sync, an update while the topic does not keep the rows current, a gap in the topic | `changes` since the height the rows are synced to. Each row replaces the wallet's copy of the same intent hash and output number |
+| A frame of the topic at the next height | Nothing: the frame's rows are applied |
+
+- **The address** is the ledger's address of the verifying key of the wallet's Night key (HD role 0, account 0,
+  index 0): 32 bytes, sent as `0x` hex. It is public on chain, and the server sees which address the wallet asks for.
+- **A balance** is the sum of a token type's rows with no spent height. The Wallet screen's card shows one a token
+  type, and what of it a transfer can spend now when a sent transfer holds some of it.
+- **A server without the module** answers the routes `404`: the card says so, the read is not counted as the sync's
+  failure, and the routes are asked again only at the next sync. Any other failure of the read is shown on the card
+  and leaves the shielded and Dust halves as they are.
 
 ## A transfer
 
@@ -243,7 +278,7 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
 | Fee | A Dust spend of a chain's last coin: a one-use `DustLocalState` built from the coin's commitment path and its Night record's generation path, dated at the block time of the height both were read at. The fee is the transaction's `feesWithMargin` (5 blocks) under the ledger parameters the last sync read | The last Dust sync; `src/send/dust.ts` |
 | Root check | The node's own Zswap root after the manifest's height must be the root the inputs state | The node (`midnight_zswapStateRoot`) |
 | Proofs | One for each input, each output and the Dust spend, then the binding | The prover in the page (`src/prove/`), or a proof server's `/prove` when Config sets one (`src/send/prove.ts`) |
-| Check | Well-formed against a blank ledger state with the parameters in force: balanced, within limits, proofs verified | The ledger package |
+| Check | Well-formed against a blank ledger state with the parameters in force: balanced, within limits, proofs and signatures verified | The ledger package |
 | Node's verdict | The node validates the finished transaction against its newest state as its pool would, and takes nothing (`TaggedTransactionQueue_validate_transaction`) | The node |
 | Submission | Only after **Send now**: the unsigned extrinsic `Midnight.send_mn_transaction`, its indexes read from the node's metadata, followed to finality | The node; `src/send/node.ts` |
 
@@ -293,6 +328,27 @@ A shielded transfer is built from what the last sync holds. The private-sync ser
   a Dust time that names the height of the last Dust sync: both name a height at which the wallet synced.
 - **From the command line** (`scripts/send.ts`) the two halves are apart: a transfer is prepared and checked, and
   submitted only with `--submit`. Node has no prover of its own here, so it proves at a proof server (`--prover`).
+  `--unshielded` prepares an unshielded transfer to an `mn_addr_…` address.
+
+### An unshielded transfer
+
+Built from the wallet's rows of `mod-unshielded` (`src/send/unshielded.ts`); the steps that differ from a shielded
+transfer's:
+
+| Step | What | From |
+|---|---|---|
+| Outputs | The smallest unspent output of the token type that holds the amount, or the largest first until they do; never one a sent transfer already spends | The wallet's rows |
+| Inputs | Each output named in full: its value, token type, intent hash and output number, and as its owner the wallet's verifying key. No path and no proof: the node checks the output against its unspent set | `UtxoSpend` of the ledger package |
+| Outputs made | The payment to the recipient's address (an `mn_addr_…` address decoded to its 32 bytes), and the change to the wallet's own | `UtxoOutput` |
+| Offer | The inputs and outputs as the guaranteed unshielded offer of an intent, in segment 1 of the transaction | `UnshieldedOffer.new`, `Intent.new`, `Transaction.fromParts` |
+| Signature | One an input, by the wallet's unshielded signing key, over the intent's signature data for its segment; checked against the verifying key before it is put in. Signed before the fee is priced, so the fee counts the signatures | `Intent.signatureData`, `signData`, `UnshieldedOffer.addSignatures` |
+| Fee | The Dust spend as for a shielded transfer, its intent in segment 2: two intents cannot share a segment, and the signature covers its own intent only | `src/send/dust.ts` |
+| Root check | None: an unshielded spend states no root | |
+| Proofs | The Dust spend's alone, then the binding | |
+
+The transfer is good until the earlier of the Dust spend's time and the intent's time to live. From the moment the
+node takes it, the outputs it spends carry its hash: they stay in the balance, are left out of what a transfer can
+spend, and are freed when a row shows them spent or when the chain can no longer take the transfer.
 
 ## The prover in the page
 
