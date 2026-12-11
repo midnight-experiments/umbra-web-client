@@ -192,7 +192,7 @@ async function everyPage(page: (cursor: string | undefined) => Promise<Unshielde
 /**
  * One read of the routes: every page of `outputs` and the changes since for a wallet that holds nothing, the changes
  * since the synced height otherwise. Nothing is kept of a read that fails part way. A wallet synced above the server's
- * committed height (`out-of-range`: another server behind the same address) keeps its rows and throws
+ * committed height (`since-above-height`: another server behind the same address) keeps its rows and throws
  * {@link SinceAhead}.
  */
 export async function readUnshielded(client: UnshieldedClient, wallet: UnshieldedWallet): Promise<UnshieldedRead> {

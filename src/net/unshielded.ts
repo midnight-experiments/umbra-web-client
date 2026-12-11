@@ -76,7 +76,7 @@ export class NotServed extends Error {
   }
 }
 
-/** `changes` refused `out-of-range`: `since` is above the server's committed height. */
+/** `changes` refused (`400`, code `since-above-height`, of kind `out-of-range`): `since` is above the server's committed height. */
 export class SinceAhead extends Error {
   override readonly name = "SinceAhead";
   constructor(
@@ -205,7 +205,8 @@ export class UnshieldedClient {
       const given = (typeof json === "object" && json !== null ? json : {}) as { code?: unknown; message?: unknown; error?: { code?: unknown; message?: unknown } };
       const code = String(given.error?.code ?? given.code ?? "unknown");
       const message = String(given.error?.message ?? given.message ?? body.slice(0, 200));
-      if (code === "out-of-range" && since !== undefined) throw new SinceAhead(since, message);
+      // The module's own code, or the kind the specification names it by.
+      if ((code === "since-above-height" || code === "out-of-range") && since !== undefined) throw new SinceAhead(since, message);
       if (response.status === 404) throw new NotServed(path);
       throw new ServerError(response.status, code, `${path}: ${message}`);
     }

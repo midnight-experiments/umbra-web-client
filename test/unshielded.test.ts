@@ -44,7 +44,8 @@ const blockTime = (height: number): string => new Date(Date.UTC(2026, 11, 1) + h
  * - `outputs` answers every row of the address as of a height, `changes` the rows created or spent above `since`, in
  *   pages of `pageSize`. A cursor carries the height of its first page: later pages are read at it.
  * - Bytes are `0x` lower-case hex, heights and values decimal strings, as the routes give them.
- * - `since` above the height is refused `out-of-range`; a mock that does not serve the module answers `404`.
+ * - `since` above the height is refused `400` with the code `since-above-height`; a mock that does not serve the
+ *   module answers `404`.
  * - A request that is not of the module goes to `inner` (the stand-in of `mod-shielded`), or is answered `404`.
  */
 class MockUnshielded {
@@ -59,6 +60,8 @@ class MockUnshielded {
   afterAnswer?: (answers: number) => void;
   /** Answers the nth request (from 1) with a `500`. */
   failAt?: number;
+  /** The code of the refusal of a `since` above the height: the module's own, or the kind the specification names. */
+  aheadCode = "since-above-height";
   /** Gives every page the same cursor: pages that do not end. */
   loop = false;
   #answers = 0;
@@ -115,7 +118,7 @@ class MockUnshielded {
     };
     if (!this.served) return answer(404, { error: { code: "not-found", message: url.pathname } });
     if (this.failAt === this.requests.length + 1) return answer(500, { error: { code: "internal", message: "a failure of the test" } });
-    if (since !== null && since > this.height) return answer(400, { error: { code: "out-of-range", message: `since ${since} is above the committed height ${this.height}` } });
+    if (since !== null && since > this.height) return answer(400, { error: { code: this.aheadCode, message: "since: above the committed height" } });
     const [at, offset] = cursor === null ? [this.height, 0] : (cursor.split(".").map(Number) as [number, number]);
     const visible = query.get("address") !== `0x${this.address}` ? [] : this.rows.filter((r) => r.height <= at && (since === null || r.height > since || (r.spentHeight !== null && r.spentHeight > since && r.spentHeight <= at)));
     const outputs = visible.slice(offset, offset + this.pageSize).map((r) => {
@@ -228,7 +231,7 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     expect(wallet.state).toMatchObject({ height: null, outputs: [] });
   });
 
-  it("tells a server without the module (404) from a height the server has not reached (out-of-range)", async () => {
+  it("tells a server without the module (404) from a height the server has not reached (since-above-height)", async () => {
     const { mock, client, wallet } = alone(20);
     mock.create(3, 0, 100n);
     mock.served = false;
@@ -239,6 +242,9 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     // A server behind the wallet: its rows stay as they are.
     mock.height = 12;
     await expect(readUnshielded(client, wallet)).rejects.toBeInstanceOf(SinceAhead);
+    mock.aheadCode = "out-of-range";
+    await expect(readUnshielded(client, wallet)).rejects.toThrow("the server has not reached height 20");
+    expect(mock.requests.slice(-2)).toEqual(["changes since=20 400", "changes since=20 400"]);
     expect(wallet.state.height).toBe(20);
     expect(wallet.state.outputs).toHaveLength(1);
   });
