@@ -1,9 +1,11 @@
+import { bech32m } from "@scure/base";
 import { describe, expect, it } from "vitest";
 
-import { addressesOf, keysFromSecret, type WalletKeys } from "../src/keys.js";
+import { addressesOf, keysFromSecret, unshieldedAddressPrefix, type WalletKeys } from "../src/keys.js";
 import { fromHex, toHex } from "../src/lib/bytes.js";
 import { etagOfBytes } from "../src/lib/etag.js";
 import { parseManifest } from "../src/lib/umbradb.js";
+import { ServerError } from "../src/net/http.js";
 import { NotServed, readChanges, readRow, SinceAhead, UnshieldedClient, UNSHIELDED_TOPIC } from "../src/net/unshielded.js";
 import { nodePlatform } from "../src/platform/node.js";
 import type { Platform, SocketLike } from "../src/platform/types.js";
@@ -22,6 +24,9 @@ const NIGHT = "00".repeat(32);
 const OTHER_TOKEN = "7c".repeat(32);
 /** An address in the tests of the routes alone, where no key is needed. */
 const ADDRESS = toHex(drawn(77, 32));
+/** An address as the server takes and gives it: Bech32m text of the network over the 32 bytes. */
+const textOf = (address: string, network = "preprod"): string => bech32m.encode(unshieldedAddressPrefix(network), bech32m.toWords(fromHex(address, 32)), false);
+const ADDRESS_TEXT = textOf(ADDRESS);
 
 /** An output on the mock's chain. */
 interface ChainRow {
@@ -43,7 +48,8 @@ const blockTime = (height: number): string => new Date(Date.UTC(2026, 11, 1) + h
  *
  * - `outputs` answers every row of the address as of a height, `changes` the rows created or spent above `since`, in
  *   pages of `pageSize`. A cursor carries the height of its first page: later pages are read at it.
- * - Bytes are `0x` lower-case hex, heights and values decimal strings, as the routes give them.
+ * - The address is Bech32m text of Preprod (`mn_addr_preprod1…`) in a request, a filter and a message; any other form is
+ *   refused `400 invalid-request`. Other bytes are `0x` lower-case hex, heights and values decimal strings.
  * - `since` above the height is refused `400` with the code `since-above-height`; a mock that does not serve the
  *   module answers `404`.
  * - A request that is not of the module goes to `inner` (the stand-in of `mod-shielded`), or is answered `404`.
@@ -91,15 +97,16 @@ class MockUnshielded {
   /**
    * The next block: it creates an output for each `[value, type]` of `created` and spends `spent`, all in its
    * transaction 0. Returns the frame the topic sends a subscriber of the address: with no change of the address, a
-   * frame with no message; with `leftOut`, a message that says so and carries no rows.
+   * frame with no message; with `incomplete`, a message with `incompleteResponse: true` and no rows. No other message
+   * has that field.
    */
-  block(change: { readonly created?: readonly (readonly [bigint, string?])[]; readonly spent?: readonly ChainRow[]; readonly leftOut?: boolean } = {}): string {
+  block(change: { readonly created?: readonly (readonly [bigint, string?])[]; readonly spent?: readonly ChainRow[]; readonly incomplete?: boolean } = {}): string {
     const height = ++this.height;
     const created = (change.created ?? []).map(([value, type]) => this.create(height, 0, value, type));
     for (const row of change.spent ?? []) this.spend(row, height, 0);
     const spent = change.spent ?? [];
     const entry = (row: ChainRow) => ({ intentHash: `0x${row.intentHash}`, outputNo: row.outputNo, tokenType: `0x${row.tokenType}`, value: row.value.toString(), txIndex: 0 });
-    const value = change.leftOut === true ? { address: `0x${this.address}`, leftOut: true, spent: [], created: [] } : { address: `0x${this.address}`, leftOut: false, spent: spent.map(entry), created: created.map(entry) };
+    const value = change.incomplete === true ? { address: this.address, incompleteResponse: true, spent: [], created: [] } : { address: this.address, spent: spent.map(entry), created: created.map(entry) };
     const messages = created.length + spent.length === 0 ? [] : [{ topic: UNSHIELDED_TOPIC, value }];
     return JSON.stringify({ type: "height", height: String(height), hash: `0x${this.hash(height)}`, messages });
   }
@@ -120,7 +127,9 @@ class MockUnshielded {
     if (this.failAt === this.requests.length + 1) return answer(500, { error: { code: "internal", message: "a failure of the test" } });
     if (since !== null && since > this.height) return answer(400, { error: { code: this.aheadCode, message: "since: above the committed height" } });
     const [at, offset] = cursor === null ? [this.height, 0] : (cursor.split(".").map(Number) as [number, number]);
-    const visible = query.get("address") !== `0x${this.address}` ? [] : this.rows.filter((r) => r.height <= at && (since === null || r.height > since || (r.spentHeight !== null && r.spentHeight > since && r.spentHeight <= at)));
+    // Hex, another network's address and an upper-case form are refused; another address of the network has no row.
+    if (!/^mn_addr_preprod1[02-9ac-hj-np-z]+$/.test(query.get("address") ?? "")) return answer(400, { error: { code: "invalid-request", message: "input/address: expected an unshielded address of this network" } });
+    const visible = query.get("address") !== this.address ? [] : this.rows.filter((r) => r.height <= at && (since === null || r.height > since || (r.spentHeight !== null && r.spentHeight > since && r.spentHeight <= at)));
     const outputs = visible.slice(offset, offset + this.pageSize).map((r) => {
       const spent = r.spentHeight !== null && r.spentHeight <= at;
       return {
@@ -147,10 +156,10 @@ const balancesOf = (wallet: UnshieldedWallet): Record<string, bigint> => Object.
 
 /** A wallet's rows alone: the routes of a mock, read by the client, kept in a store of its own. */
 function alone(height: number) {
-  const mock = new MockUnshielded(ADDRESS, height);
+  const mock = new MockUnshielded(ADDRESS_TEXT, height);
   const storage = new MemoryStorage();
   const client = new UnshieldedClient("http://mock", mock.fetch);
-  const wallet = new UnshieldedWallet(storage, "w/unshielded", ADDRESS);
+  const wallet = new UnshieldedWallet(storage, "w/unshielded", ADDRESS, ADDRESS_TEXT);
   return { mock, storage, client, wallet };
 }
 
@@ -184,11 +193,11 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     expect(balancesOf(wallet)).toEqual({ [NIGHT]: 1_000_000n + 9n + 5n, [OTHER_TOKEN]: 250n });
     expect(wallet.spendable(NIGHT).map(outputKey)).toEqual([keyOf(a), keyOf(mock.rows[4]!), keyOf(mock.rows[5]!)]);
     // Kept as the wallet keeps its other synced data: another session's wallet of the address loads them.
-    const again = new UnshieldedWallet(storage, "w/unshielded", ADDRESS);
+    const again = new UnshieldedWallet(storage, "w/unshielded", ADDRESS, ADDRESS_TEXT);
     await again.load();
     expect(again.state).toEqual(wallet.state);
     // Another address's wallet under the same name holds nothing of them.
-    const stranger = new UnshieldedWallet(storage, "w/unshielded", "ab".repeat(32));
+    const stranger = new UnshieldedWallet(storage, "w/unshielded", "ab".repeat(32), textOf("ab".repeat(32)));
     await stranger.load();
     expect(stranger.state.outputs).toEqual([]);
   });
@@ -242,7 +251,7 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     mock.create(3, 0, 100n);
     mock.served = false;
     await expect(readUnshielded(client, wallet)).rejects.toBeInstanceOf(NotServed);
-    await expect(client.changes(ADDRESS, 5)).rejects.toBeInstanceOf(NotServed);
+    await expect(client.changes(ADDRESS_TEXT, 5)).rejects.toBeInstanceOf(NotServed);
     mock.served = true;
     await readUnshielded(client, wallet);
     // A server behind the wallet: its rows stay as they are.
@@ -253,6 +262,15 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     expect(mock.requests.slice(-2)).toEqual(["changes since=20 400", "changes since=20 400"]);
     expect(wallet.state.height).toBe(20);
     expect(wallet.state.outputs).toHaveLength(1);
+  });
+
+  it("names the address as Bech32m text: a server refuses the hex form", async () => {
+    const { mock, client } = alone(20);
+    mock.create(3, 0, 100n);
+    expect((await client.outputs(ADDRESS_TEXT)).outputs).toHaveLength(1);
+    await expect(client.outputs(`0x${ADDRESS}`)).rejects.toBeInstanceOf(ServerError);
+    await expect(client.outputs(textOf(ADDRESS, "preview"))).rejects.toThrow("expected an unshielded address of this network");
+    expect(mock.requests).toEqual(["outputs 200", "outputs 400", "outputs 400"]);
   });
 
   it("refuses an answer that is not of the routes' shape", () => {
@@ -272,7 +290,7 @@ describe("the unshielded outputs of an address, read from the routes", () => {
 
 describe("a frame of mod-unshielded.changes", () => {
   it("is read with the frame's own height and hash; a message of another shape breaks the frame", () => {
-    const mock = new MockUnshielded(ADDRESS, 7);
+    const mock = new MockUnshielded(ADDRESS_TEXT, 7);
     const a = mock.create(3, 0, 100n);
     const frame = readFrame(mock.block({ created: [[40n]], spent: [a] }))!;
     expect(frame.type).toBe("height");
@@ -281,8 +299,8 @@ describe("a frame of mod-unshielded.changes", () => {
     expect(frame.messages).toEqual([]);
     expect(frame.unshielded).toEqual([
       {
-        address: ADDRESS,
-        leftOut: false,
+        address: ADDRESS_TEXT,
+        incompleteResponse: false,
         spent: [{ intentHash: a.intentHash, outputNo: a.outputNo, tokenType: NIGHT, value: 100n, txIndex: 0, blockTime: null }],
         created: [{ intentHash: mock.rows[1]!.intentHash, outputNo: mock.rows[1]!.outputNo, tokenType: NIGHT, value: 40n, txIndex: 0, blockTime: null }],
       },
@@ -293,12 +311,17 @@ describe("a frame of mod-unshielded.changes", () => {
     expect(readFrame(JSON.stringify({ type: "subscribed", topics: ["mod-shielded.generations", UNSHIELDED_TOPIC], height: "9" }))).toEqual({ type: "subscribed", messages: [], height: 9, topics: ["mod-shielded.generations", UNSHIELDED_TOPIC] });
     expect(readFrame(JSON.stringify({ type: "error", error: { code: "not-found", message: "no topic mod-unshielded.changes" } }))).toEqual({ type: "error", messages: [], error: { code: "not-found", message: "no topic mod-unshielded.changes" } });
     const message = (value: unknown) => JSON.stringify({ type: "height", height: "10", hash: `0x${mock.hash(10)}`, messages: [{ topic: UNSHIELDED_TOPIC, value }] });
-    expect(readFrame(message({ address: `0x${ADDRESS}`, leftOut: true, spent: [], created: [] }))!.unshielded).toEqual([{ address: ADDRESS, leftOut: true, spent: [], created: [] }]);
-    // A message with no `leftOut` left nothing out.
-    expect(readChanges({ address: `0x${ADDRESS}`, spent: [], created: [] })).toEqual({ address: ADDRESS, leftOut: false, spent: [], created: [] });
-    expect(readFrame(message({ address: `0x${ADDRESS}`, leftOut: "no", spent: [], created: [] }))).toBeUndefined();
-    expect(readFrame(message({ address: ADDRESS, leftOut: false, spent: [], created: [] }))).toBeUndefined();
-    expect(readFrame(message({ address: `0x${ADDRESS}`, leftOut: false, spent: [{ intentHash: "0x12" }], created: [] }))).toBeUndefined();
+    // A block with more changes of the address than a message carries: `incompleteResponse` and no rows.
+    expect(readFrame(message({ address: ADDRESS_TEXT, incompleteResponse: true, spent: [], created: [] }))!.unshielded).toEqual([{ address: ADDRESS_TEXT, incompleteResponse: true, spent: [], created: [] }]);
+    // The field is in no other message.
+    expect(readChanges({ address: ADDRESS_TEXT, spent: [], created: [] })).toEqual({ address: ADDRESS_TEXT, incompleteResponse: false, spent: [], created: [] });
+    // Mainnet's address has no network in its prefix.
+    expect(readChanges({ address: textOf(ADDRESS, "mainnet"), spent: [], created: [] })?.address).toMatch(/^mn_addr1/);
+    expect(readFrame(message({ address: ADDRESS_TEXT, incompleteResponse: "no", spent: [], created: [] }))).toBeUndefined();
+    // An address that is not the text of an unshielded address: hex, or another kind of address.
+    expect(readFrame(message({ address: `0x${ADDRESS}`, spent: [], created: [] }))).toBeUndefined();
+    expect(readFrame(message({ address: ADDRESS_TEXT.replace("mn_addr_", "mn_dust_"), spent: [], created: [] }))).toBeUndefined();
+    expect(readFrame(message({ address: ADDRESS_TEXT, spent: [{ intentHash: "0x12" }], created: [] }))).toBeUndefined();
   });
 
   it("of the next height applies with no request: its created rows added, its spent rows marked", async () => {
@@ -337,14 +360,14 @@ describe("a frame of mod-unshielded.changes", () => {
     // None of these sent a request.
     expect(mock.requests.length).toBe(requests);
     // The rows the frames made are the rows the routes give.
-    const fresh = new UnshieldedWallet(new MemoryStorage(), "w/unshielded", ADDRESS);
+    const fresh = new UnshieldedWallet(new MemoryStorage(), "w/unshielded", ADDRESS, ADDRESS_TEXT);
     await readUnshielded(client, fresh);
     expect(wallet.state.outputs.map((o) => ({ ...o, blockTime: null }))).toEqual(fresh.state.outputs.map((o) => ({ ...o, blockTime: null })));
     expect(wallet.state.height).toBe(fresh.state.height);
     expect(b.spentHeight).toBeNull();
   });
 
-  it("that misses a height, leaves its rows out, or spends an output the wallet does not hold applies nothing: changes is read", async () => {
+  it("that misses a height, is incomplete, or spends an output the wallet does not hold applies nothing: changes is read", async () => {
     const { mock, client, wallet } = alone(7);
     const a = mock.create(3, 0, 100n);
     await readUnshielded(client, wallet);
@@ -361,7 +384,7 @@ describe("a frame of mod-unshielded.changes", () => {
     expect(mock.requests.at(-1)).toBe("changes since=7 200");
     expect(balancesOf(wallet)).toEqual({ [NIGHT]: 5n });
     // A block with more changes of the address than a message carries: the message says so and has no rows.
-    expect(apply(mock.block({ created: [[1n], [2n], [3n]], leftOut: true }))).toEqual({ outcome: "left out", changed: 0 });
+    expect(apply(mock.block({ created: [[1n], [2n], [3n]], incomplete: true }))).toEqual({ outcome: "incomplete", changed: 0 });
     expect(wallet.state.height).toBe(9);
     expect(await readUnshielded(client, wallet)).toMatchObject({ kind: "changes", pages: 2, rows: 3, height: 10 });
     expect(balancesOf(wallet)).toEqual({ [NIGHT]: 11n });
@@ -430,7 +453,7 @@ async function setup() {
   wallet.shielded.state.scanned = COMMITMENTS.length / 36;
   wallet.filesAt.shielded = 7;
   const half = wallet.unshielded!;
-  mock.address = half.address;
+  mock.address = half.addressText;
   /** Opens the newest socket and delivers what the server answers the wallet's subscriptions with. */
   const open = (unshielded: "subscribed" | "refused"): FakeSocket => {
     const socket = sockets.at(-1)!;
@@ -465,6 +488,9 @@ describe("a wallet's unshielded half", () => {
       const text = wallet.view().addresses.unshielded!;
       expect(text.startsWith("mn_addr_preprod1")).toBe(true);
       expect(decodeUnshieldedAddress(text, "preprod")).toBe(half.address);
+      // That text is what the wallet gives the server, in a request and in the topic's filter.
+      expect(half.addressText).toBe(text);
+      expect(text).toBe(text.toLowerCase());
       expect(() => decodeUnshieldedAddress(text, "mainnet")).toThrow("the address starts with mn_addr_preprod");
       expect(() => decodeUnshieldedAddress(wallet.view().addresses.shielded, "preprod")).toThrow();
       // Before any read: an address, no row, and whether the server serves the module not known.
@@ -477,6 +503,15 @@ describe("a wallet's unshielded half", () => {
         expect(() => seeded.planSend({ kind: "unshielded", to: text, type: NIGHT, amount: 1n })).toThrow("no unshielded key");
       } finally {
         seeded.close();
+      }
+      // The same words on Mainnet: the same 32 bytes, written with Mainnet's prefix.
+      const main = await Wallet.open(platform, "http://stand-in", MNEMONIC, { network: "mainnet", dust: false });
+      try {
+        expect(main.unshielded!.address).toBe(half.address);
+        expect(main.unshielded!.addressText).toMatch(/^mn_addr1[02-9ac-hj-np-z]+$/);
+        expect(decodeUnshieldedAddress(main.unshielded!.addressText, "mainnet")).toBe(half.address);
+      } finally {
+        main.close();
       }
     } finally {
       wallet.close();
@@ -494,10 +529,10 @@ describe("a wallet's unshielded half", () => {
       expect(report.error).toBeUndefined();
       expect(report.unshielded).toEqual({ served: true, read: { kind: "outputs", pages: 3, rows: 3, changed: 3, height: 7 } });
       // The request names the wallet's address, and is counted with the sync's others.
-      expect(report.requests.filter((r) => r.path.startsWith("mod-unshielded/v1/")).map((r) => r.path.replace(/0x[0-9a-f]+…/, "0x…"))).toEqual([
-        "mod-unshielded/v1/outputs?address=0x…",
-        "mod-unshielded/v1/outputs?address=0x…&cursor=…",
-        "mod-unshielded/v1/changes?address=0x…&since=7",
+      expect(report.requests.filter((r) => r.path.startsWith("mod-unshielded/v1/")).map((r) => r.path.replace(/mn_addr_preprod1[0-9a-z]{6}…/, "mn_addr_preprod1…"))).toEqual([
+        "mod-unshielded/v1/outputs?address=mn_addr_preprod1…",
+        "mod-unshielded/v1/outputs?address=mn_addr_preprod1…&cursor=…",
+        "mod-unshielded/v1/changes?address=mn_addr_preprod1…&since=7",
       ]);
       expect(view()).toMatchObject({ served: true, problem: null, height: 7 });
       expect(view().balances).toEqual([
@@ -526,7 +561,7 @@ describe("a wallet's unshielded half", () => {
       // Two subscriptions: the files' topics as before, and the unshielded topic with the address as its filter.
       expect(socket.sent.map((s) => JSON.parse(s))).toEqual([
         { type: "subscribe", topics: ["mod-shielded.generations"] },
-        { type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [`0x${half.address}`] } } },
+        { type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [half.addressText] } } },
       ]);
       await until(() => view().inStep);
       await idle();
@@ -550,20 +585,20 @@ describe("a wallet's unshielded half", () => {
       const last = wallet.view().socket!.log.at(-2)!;
       expect(last.messages).toEqual([{ topic: UNSHIELDED_TOPIC, height: 8, entries: { created: 1, spent: 1 }, outcome: "applied" }]);
       // The rows and the height the frames moved them to are stored.
-      const stored = new UnshieldedWallet(storage, half.prefix, half.address);
+      const stored = new UnshieldedWallet(storage, half.prefix, half.address, half.addressText);
       await until(() => wallet.view().socket !== null);
       await sleep(400);
       await stored.load();
       expect(stored.state.outputs.map((o) => o.spentHeight)).toEqual([8, null, null, null]);
 
-      // Rows left out of the message: the route is read from the synced height.
-      socket.deliver(mock.block({ created: [[1n], [2n]], leftOut: true }));
+      // An incomplete message (its rows are not in it): the route is read from the synced height.
+      socket.deliver(mock.block({ created: [[1n], [2n]], incomplete: true }));
       expect(view().inStep).toBe(false);
       await until(() => view().inStep);
       await idle();
-      const afterLeftOut = mock.requests.slice(settled);
-      expect(afterLeftOut[0]).toBe("changes since=9 200");
-      expect(afterLeftOut.every((r) => r.startsWith("changes since="))).toBe(true);
+      const afterIncomplete = mock.requests.slice(settled);
+      expect(afterIncomplete[0]).toBe("changes since=9 200");
+      expect(afterIncomplete.every((r) => r.startsWith("changes since="))).toBe(true);
       expect(half.state.height).toBe(10);
       expect(view().balances).toEqual([{ type: NIGHT, value: "110", spendable: "110" }]);
 
@@ -587,7 +622,7 @@ describe("a wallet's unshielded half", () => {
       mock.block({ created: [[1000n]] });
       await until(() => sockets.length > 1);
       const second = open("subscribed");
-      expect(JSON.parse(second.sent[1]!)).toEqual({ type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [`0x${half.address}`] } } });
+      expect(JSON.parse(second.sent[1]!)).toEqual({ type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [half.addressText] } } });
       await until(() => view().inStep && half.state.height === 13);
       await idle();
       const afterClose = mock.requests.slice(beforeClose);
@@ -634,7 +669,7 @@ describe("a wallet's unshielded half", () => {
       expect(half.spendable(NIGHT).map(outputKey)).toEqual([keyOf(b)]);
       expect(view().balances).toEqual([{ type: NIGHT, value: "47", spendable: "40" }]);
       // The marks and the records are stored.
-      const stored = new UnshieldedWallet(storage, half.prefix, half.address);
+      const stored = new UnshieldedWallet(storage, half.prefix, half.address, half.addressText);
       await stored.load();
       expect(stored.state.outputs.map((o) => o.sentIn)).toEqual([undefined, undefined, "cc"]);
       const key = (await storage.keys("wallet/")).find((k) => k.endsWith("/transfers"))!;

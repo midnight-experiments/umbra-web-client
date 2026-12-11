@@ -33,7 +33,7 @@ import {
   withSpentTime,
 } from "./lib/umbradb.js";
 import { ModuleClient } from "./net/http.js";
-import { addressParameter, NotServed, readChanges, type UnshieldedChanges, UnshieldedClient, UNSHIELDED_TOPIC } from "./net/unshielded.js";
+import { NotServed, readChanges, type UnshieldedChanges, UnshieldedClient, UNSHIELDED_TOPIC } from "./net/unshielded.js";
 import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
 import { appended, DEFAULT_OPTIONS, drawStepBack, due, type ModuleUpdate, type SyncContext, type SyncOptions, TargetGone, type UpdateHow } from "./sync/common.js";
@@ -419,7 +419,7 @@ export interface WalletView {
 }
 
 /** What became of a topic's message. */
-export type SocketOutcome = "applied" | "already held" | "gap" | "out of step" | "waiting for the wallet" | "not a topic of this wallet" | "left out, read by the route";
+export type SocketOutcome = "applied" | "already held" | "gap" | "out of step" | "waiting for the wallet" | "not a topic of this wallet" | "incomplete, read by the route";
 
 /**
  * One message of a frame: its topic, its height, the bytes of each of its entries, and what became of it. For
@@ -561,7 +561,7 @@ export class Wallet {
     };
     this.shielded = new ShieldedWallet(platform.storage, `${prefix}/shielded`);
     this.dust = keys.dust !== undefined && options.dust !== false ? new DustWallet(platform.storage, `${prefix}/dust`) : undefined;
-    this.unshielded = keys.unshieldedAddress === undefined ? undefined : new UnshieldedWallet(platform.storage, `${prefix}/unshielded`, keys.unshieldedAddress);
+    this.unshielded = keys.unshieldedAddress === undefined ? undefined : new UnshieldedWallet(platform.storage, `${prefix}/unshielded`, keys.unshieldedAddress, addressesOf(keys, this.network).unshielded!);
   }
 
   /** Opens the wallet of a mnemonic (or a Zswap seed in hex) against a server, with what an earlier session stored. */
@@ -1654,7 +1654,7 @@ function frameHeight(value: unknown): number | undefined {
  * Undefined for a frame that breaks the schema: text that is not JSON, messages that are not a list, a message with
  * no topic or height, an entry that is not lower-case hex, an entry of the wallet's topics that is not whole entries
  * of its file, a first-coins change log or a spend chunk that does not decode, a message of `mod-unshielded.changes`
- * that is not `{ address, leftOut, spent, created }`.
+ * that is not `{ address, spent, created }`.
  */
 export function readFrame(raw: string): Frame | undefined {
   let frame: unknown;
@@ -1741,7 +1741,7 @@ const SAVE_AFTER_MS = 30_000;
  * address as the topic's filter: a server without the module or without topic filters refuses that message and
  * leaves the first subscription as it is. Once it is acknowledged the wallet reads `changes` since the height its rows
  * are synced to (the routes up to the acknowledgement's height), then applies each frame of the next height with no
- * request. A missed height, a message whose rows were left out, or a refused topic is read through `changes`: at once
+ * request. A missed height, a message that is incomplete, or a refused topic is read through `changes`: at once
  * for a missed height, about every 10 seconds while the topic is refused and the routes are served.
  */
 /** A frame's height for the unshielded rows: its message of this wallet's address when it has one, and its line in the log. */
@@ -1879,7 +1879,7 @@ class Follow {
     const half = this.wallet.unshielded;
     if (half === undefined) return;
     const { outcome, changed } = half.applyFrame(item.height, item.hash, item.message);
-    if (item.record !== undefined) item.record.outcome = outcome === "left out" ? "left out, read by the route" : outcome;
+    if (item.record !== undefined) item.record.outcome = outcome === "incomplete" ? "incomplete, read by the route" : outcome;
     if (outcome === "applied") {
       // Rows that changed are saved now, and a transfer whose outputs they show spent is settled; a height with no
       // change of this address is saved with the files.
@@ -1888,7 +1888,7 @@ class Follow {
       return;
     }
     if (outcome === "already held") return;
-    // A missed height, rows left out, or nothing read yet: the routes are read at once.
+    // A missed height, an incomplete message, or nothing read yet: the routes are read at once.
     this.#gaps++;
     this.#unshieldedGap = true;
     this.#scheduleUnshielded(true);
@@ -2049,7 +2049,7 @@ class Follow {
       // it (no such module, or no topic filters) keeps the subscription above.
       const half = this.wallet.unshielded;
       if (half !== undefined) {
-        socket.send(JSON.stringify({ type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [addressParameter(half.address)] } } }));
+        socket.send(JSON.stringify({ type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [half.addressText] } } }));
         this.#unshieldedSent = true;
       }
     };
@@ -2163,7 +2163,7 @@ class Follow {
     let mine: UnshieldedChanges | undefined;
     let mineRecord: SocketMessageView | undefined;
     for (const changes of frame.unshielded ?? []) {
-      const own = half !== undefined && changes.address === half.address && mine === undefined;
+      const own = half !== undefined && changes.address === half.addressText && mine === undefined;
       const record: SocketMessageView = { topic: UNSHIELDED_TOPIC, height: frame.height ?? 0, entries: { created: changes.created.length, spent: changes.spent.length }, outcome: own ? "waiting for the wallet" : "not a topic of this wallet" };
       records.push(record);
       if (own) [mine, mineRecord] = [changes, record];

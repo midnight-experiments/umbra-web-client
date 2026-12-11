@@ -117,6 +117,11 @@ that address's holder's. A wallet opened from a Zswap seed has no unshielded key
 | `mod-dust` | For Dust, and for any transfer (the fee) | Its files as of a height, its PIR calls, the topic `mod-dust.generations` |
 | `mod-unshielded` | No | `GET /mod-unshielded/v1/outputs` and `/changes` by address, and the topic `mod-unshielded.changes` subscribed with the address as its filter (UmbraDB's keyed topic messages) |
 
+The wallet names its unshielded address to `mod-unshielded` as the Bech32m text of its network (`mn_addr1…` on
+Mainnet, `mn_addr_preprod1…` on Preprod), in the routes and in the topic's filter, and reads a message's `address` in
+that form. A server of another network, or one whose module takes another form of address, refuses the routes with
+`400`: the unshielded card then shows that refusal and no row is applied.
+
 Without `mod-unshielded` (its routes answer `404`) the unshielded part says the server does not serve it and nothing
 else changes. With the routes and no filtered topic (the subscription is refused), the wallet reads the route about
 every 10 seconds while the socket is up.
@@ -264,7 +269,7 @@ Every figure, with its date and what it ran against: [docs/measured.md](docs/mea
 
 ## Tests
 
-`npm test` runs 119 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
+`npm test` runs 120 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
 of new heights and a transfer's pieces against a stand-in module and socket; the unshielded outputs, their topic and
 an unshielded transfer's offer and signatures against a mock of `mod-unshielded`; the proving material's checks and
 the prover's handling of its worker. `npm run typecheck` checks the
@@ -293,8 +298,11 @@ environment variable and hands them to the wallet in memory. Each kind of test, 
 - **Run in Chrome on macOS only.** Without WebGPU the first sync's scan runs on the CPU's threads, about 40 times
   slower an entry.
 - **One wallet key** (account 0, index 0) and one server; a wallet that changes servers syncs from nothing.
-- **Unshielded tokens were run against a mock of `mod-unshielded` only**: no UmbraDB server served the module when
-  this was written. No unshielded transfer was proved, given to a node for its verdict or submitted. In a page, the
+- **Unshielded tokens with Bech32m addresses were run against a mock of `mod-unshielded` only.** The module's
+  earlier build, which took the address as `0x` hex, was read from two local servers (Preprod and Preview) with this
+  client as it was before the address changed form: every page of `outputs`, `changes`, the subscription's
+  acknowledgement and four frames (see `docs/tests.md`). No server ran the build that takes Bech32m text when this
+  was written. No unshielded transfer was proved, given to a node for its verdict or submitted. In a page, the
   unshielded card and Send's review were seen with made-up rows from a local stand-in, with no WebSocket.
 - **Not built**: several token types in one transfer, a fee from two Dust coins when one does not
   hold it, a history beyond where a coin was spent and the transfers this browser sent.

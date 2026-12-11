@@ -236,29 +236,35 @@ every file to one height, and the next message then applies. While the socket is
 seconds. The Dust spends a message brings are kept in memory only: the spend file's bytes change only by a read.
 
 A wallet with an unshielded address sends a second subscription on the same socket, in a message of its own:
-`{ "type": "subscribe", "topics": { "mod-unshielded.changes": { "address": ["0x…"] } } }`. A server that refuses it
-keeps the first. Once it is acknowledged the wallet reads the routes up to the server's height, and each frame after
+`{ "type": "subscribe", "topics": { "mod-unshielded.changes": { "address": ["mn_addr_preprod1…"] } } }`. The server
+compares a filter's value with a message's `address` as text, so the wallet gives the address exactly as the routes
+take it. A server that refuses the subscription keeps the first. Once it is acknowledged the wallet reads the routes up to the server's height, and each frame after
 that is one committed height:
 
 - **The next height**: its created rows are added and its spent rows marked, with no request. A frame with no message
   of the address moves the height alone.
-- **Not the next height, rows left out (`leftOut`), a spend of an output the wallet has no row of, a frame it cannot
-  read, a reconnect**: nothing is applied, and `changes` is read from the height the rows are synced to.
+- **Not the next height, an incomplete message (`incompleteResponse: true`, which the server sends with no rows when
+  a block holds more than 256 changes of the address), a spend of an output the wallet has no row of, a frame it
+  cannot read, a reconnect**: nothing is applied, and `changes` is read from the height the rows are synced to.
 
 ## The unshielded outputs
 
-`mod-unshielded` answers by address (`src/net/unshielded.ts`): `GET /mod-unshielded/v1/outputs?address=0x…` gives every
-output of the address, spent or not, in creation order, and `…/changes?address=0x…&since=H` the outputs created or
-spent above height H. Both answer `{ height, hash, outputs, nextCursor }` in pages.
+`mod-unshielded` answers by address (`src/net/unshielded.ts`): `GET /mod-unshielded/v1/outputs?address=mn_addr_…`
+gives every output of the address, spent or not, in creation order, and `…/changes?address=mn_addr_…&since=H` the
+outputs created or spent above height H. Both answer `{ height, hash, outputs, nextCursor }` in pages. A pass of
+`changes` gives an output created and spent above H twice, the same row both times.
 
 | When | What is read |
 |---|---|
 | A sync of a wallet with no rows | Every page of `outputs`; the first page's height is the height the rows are of. Then `changes` since that height |
-| Any later sync, an update while the topic does not keep the rows current, a gap in the topic | `changes` since the height the rows are synced to. Each row replaces the wallet's copy of the same intent hash and output number |
+| Any later sync, an update while the topic does not keep the rows current, a gap in the topic | `changes` since the height the rows are synced to. Each row replaces the wallet's copy of the same intent hash and output number, so a row given twice is held once |
 | A frame of the topic at the next height | Nothing: the frame's rows are applied |
 
 - **The address** is the ledger's address of the verifying key of the wallet's Night key (HD role 0, account 0,
-  index 0): 32 bytes, sent as `0x` hex. It is public on chain, and the server sees which address the wallet asks for.
+  index 0): 32 bytes. The wallet keeps its rows under those bytes in hex and names the address to the server as
+  Receive shows it: Bech32m text with the network's prefix (`mn_addr1…` on Mainnet, `mn_addr_<network>1…` elsewhere),
+  in lower case. The server refuses hex and another network's address with `400 invalid-request`, which the wallet
+  shows as the read's error. It is public on chain, and the server sees which address the wallet asks for.
 - **A balance** is the sum of a token type's rows with no spent height. The Wallet screen's card shows one a token
   type, and what of it a transfer can spend now when a sent transfer holds some of it.
 - **A server without the module** answers the routes `404`: the card says so, the read is not counted as the sync's

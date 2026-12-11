@@ -1,14 +1,19 @@
 /**
  * The wallet's requests to `mod-unshielded` of an UmbraDB server: the outputs of one address, by two routes.
  *
- * - `GET /mod-unshielded/v1/outputs?address=0x…&cursor=…&limit=…`: every output of the address, spent or not, in
- *   creation order.
- * - `GET /mod-unshielded/v1/changes?address=0x…&since=H&cursor=…&limit=…`: the address's outputs created or spent
- *   above height `since`.
+ * - `GET /mod-unshielded/v1/outputs?address=mn_addr_…&cursor=…&limit=…`: every output of the address, spent or not,
+ *   in creation order.
+ * - `GET /mod-unshielded/v1/changes?address=mn_addr_…&since=H&cursor=…&limit=…`: the address's outputs created or
+ *   spent above height `since`. An output created and spent above it comes twice in one pass, the same row both times.
  *
  * Both answer `{ height, hash, outputs, nextCursor }`: the committed height and block hash the answer was read at, a
- * page of rows, and the cursor of the next page (null on the last). Bytes are `0x` lower-case hex and integers are
- * decimal strings; the wallet holds hex without the `0x`.
+ * page of rows, and the cursor of the next page (null on the last).
+ *
+ * - **An address** is the unshielded address as the wallet writes it for the network: Bech32m text over the owner's 32
+ *   bytes, `mn_addr1…` on Mainnet and `mn_addr_<network>1…` elsewhere, in lower case. A request's `address`, the
+ *   topic's filter and a message's `address` are this text; the server refuses hex and another network's address.
+ * - **Other bytes** (an intent hash, a token type, a block hash) are `0x` lower-case hex and integers are decimal
+ *   strings; the wallet holds hex without the `0x`.
  *
  * Unlike the private-sync routes, these name the wallet's address: an unshielded address is public on chain, and the
  * server sees which address a wallet asks for.
@@ -52,10 +57,13 @@ export interface UnshieldedChange {
 
 /** A message of `mod-unshielded.changes`: one address's changes of one block. */
 export interface UnshieldedChanges {
-  /** 32 bytes, hex. */
+  /** The address as the server writes it: Bech32m text of the network. */
   readonly address: string;
-  /** The block held more changes of the address than a message carries: no rows, the wallet reads `changes`. */
-  readonly leftOut: boolean;
+  /**
+   * The block held more changes of the address than a message carries (256): no rows, the wallet reads `changes`.
+   * The server sends the field only when it is true.
+   */
+  readonly incompleteResponse: boolean;
   readonly spent: readonly UnshieldedChange[];
   readonly created: readonly UnshieldedChange[];
 }
@@ -88,6 +96,8 @@ export class SinceAhead extends Error {
 }
 
 const HEX32 = /^0x[0-9a-f]{64}$/;
+/** An unshielded address as text: the prefix of a network (none for Mainnet), `1`, and Bech32's lower-case characters. */
+const UNSHIELDED_ADDRESS = /^mn_addr(_[a-z0-9-]+)?1[02-9ac-hj-np-z]+$/;
 
 /** `0x` lower-case hex of 32 bytes, as the wallet holds it: without the `0x`. Undefined for anything else. */
 function hex32(value: unknown): string | undefined {
@@ -142,18 +152,15 @@ function readChange(value: unknown): UnshieldedChange | undefined {
 export function readChanges(value: unknown): UnshieldedChanges | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const v = value as Record<string, unknown>;
-  const address = hex32(v.address);
-  // A message with no `leftOut` is one that left nothing out.
-  const leftOut = v.leftOut === undefined ? false : v.leftOut;
-  if (address === undefined || typeof leftOut !== "boolean" || !Array.isArray(v.spent) || !Array.isArray(v.created)) return undefined;
+  const address = typeof v.address === "string" && UNSHIELDED_ADDRESS.test(v.address) ? v.address : undefined;
+  // The field is in a message only when it is true.
+  const incompleteResponse = v.incompleteResponse === undefined ? false : v.incompleteResponse;
+  if (address === undefined || typeof incompleteResponse !== "boolean" || !Array.isArray(v.spent) || !Array.isArray(v.created)) return undefined;
   const spent = v.spent.map(readChange);
   const created = v.created.map(readChange);
   if ([...spent, ...created].some((change) => change === undefined)) return undefined;
-  return { address, leftOut, spent: spent as UnshieldedChange[], created: created as UnshieldedChange[] };
+  return { address, incompleteResponse, spent: spent as UnshieldedChange[], created: created as UnshieldedChange[] };
 }
-
-/** The wallet's address in a request and in the topic's filter: `0x` and its 32 bytes of lower-case hex. */
-export const addressParameter = (address: string): string => `0x${address.toLowerCase()}`;
 
 export class UnshieldedClient {
   readonly #base: string;
@@ -166,14 +173,14 @@ export class UnshieldedClient {
     this.#meter = meter;
   }
 
-  /** A page of every output of `address` (hex, 32 bytes), in creation order. */
+  /** A page of every output of `address` (Bech32m text of the server's network), in creation order. */
   outputs(address: string, cursor?: string, limit?: number): Promise<UnshieldedPage> {
-    return this.#page("outputs", { address: addressParameter(address), cursor, limit: limit?.toString() }, undefined);
+    return this.#page("outputs", { address, cursor, limit: limit?.toString() }, undefined);
   }
 
   /** A page of the outputs of `address` created or spent above height `since`. */
   changes(address: string, since: number, cursor?: string, limit?: number): Promise<UnshieldedPage> {
-    return this.#page("changes", { address: addressParameter(address), since: String(since), cursor, limit: limit?.toString() }, since);
+    return this.#page("changes", { address, since: String(since), cursor, limit: limit?.toString() }, since);
   }
 
   async #page(route: "outputs" | "changes", parameters: Record<string, string | undefined>, since: number | undefined): Promise<UnshieldedPage> {
@@ -192,8 +199,9 @@ export class UnshieldedClient {
       }
     }
     const body = await response.text();
-    // What the log keeps of the request: the route and its parameters' names, the address by its first bytes.
-    const shown = `${path}?address=${parameters.address!.slice(0, 10)}…${since === undefined ? "" : `&since=${since}`}${parameters.cursor === undefined ? "" : "&cursor=…"}`;
+    // What the log keeps of the request: the route and its parameters' names, the address by its prefix and first characters.
+    const given = parameters.address!;
+    const shown = `${path}?address=${given.slice(0, given.indexOf("1") + 7)}…${since === undefined ? "" : `&since=${since}`}${parameters.cursor === undefined ? "" : "&cursor=…"}`;
     this.#meter?.record({ method: "GET", path: shown, status: response.status, bytesUp: 0, bytesDown: body.length, ms: performance.now() - started });
     let json: unknown;
     try {

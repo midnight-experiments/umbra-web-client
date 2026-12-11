@@ -9,10 +9,11 @@
  * - **First read**: every page of `outputs`. The first page's height is the height the rows are of. Then `changes`
  *   since that height, for what changed while the pages were read.
  * - **Later reads**: `changes` since the height the wallet is synced to. Each row replaces the wallet's copy of the
- *   same intent hash and output number.
+ *   same intent hash and output number, which also drops a row the server gives twice in one pass.
  * - **The topic** (`mod-unshielded.changes`, filtered by the address): a frame of the next height applies with no
- *   request: its created rows are added, its spent rows marked. A frame that is not the next height, one that says its
- *   rows were left out, or a spend of an output the wallet does not hold, applies nothing: `changes` is read.
+ *   request: its created rows are added, its spent rows marked. A frame that is not the next height, one whose message
+ *   is incomplete (`incompleteResponse`), or a spend of an output the wallet does not hold, applies nothing: `changes`
+ *   is read.
  * - **Balances** are the sums, by token type, of the rows with no spent height. An output used in a transfer this
  *   wallet sent is marked with that transfer's hash until a row shows it spent: it stays in the balance and is left out
  *   of what can be spent.
@@ -50,7 +51,7 @@ export interface UnshieldedRead {
 }
 
 /** What became of a frame's height: see {@link UnshieldedWallet.applyFrame}. */
-export type FrameOutcome = "applied" | "already held" | "gap" | "left out" | "out of step";
+export type FrameOutcome = "applied" | "already held" | "gap" | "incomplete" | "out of step";
 
 /** An output's name in the wallet: its intent hash and output number. */
 export const outputKey = (output: { readonly intentHash: string; readonly outputNo: number }): string => `${output.intentHash}/${output.outputNo}`;
@@ -72,8 +73,10 @@ export class UnshieldedWallet {
   constructor(
     readonly storage: Storage,
     readonly prefix: string,
-    /** The wallet's unshielded address, 32 bytes in hex. */
+    /** The wallet's unshielded address, 32 bytes in hex: what its stored rows are kept under. */
     readonly address: string,
+    /** The same address as the server takes and gives it: Bech32m text of the wallet's network. */
+    readonly addressText: string,
   ) {
     this.state = emptyState(address);
   }
@@ -143,15 +146,15 @@ export class UnshieldedWallet {
    * - `applied`: the height follows the synced one; its created rows are added and its spent rows marked.
    * - `already held`: a height at or below the synced one.
    * - `out of step`: nothing was read yet. `gap`: a height was missed, or the message spends an output the wallet
-   *   does not hold. `left out`: the message carries no rows. For these three nothing is applied and the wallet reads
-   *   `changes`.
+   *   does not hold. `incomplete`: the message says its rows are not in it. For these three nothing is applied and
+   *   the wallet reads `changes`.
    */
   applyFrame(height: number, hash: string | null, message: UnshieldedChanges | undefined): { readonly outcome: FrameOutcome; readonly changed: number } {
     const held = this.state.height;
     if (held === null) return { outcome: "out of step", changed: 0 };
     if (height <= held) return { outcome: "already held", changed: 0 };
     if (height > held + 1) return { outcome: "gap", changed: 0 };
-    if (message?.leftOut === true) return { outcome: "left out", changed: 0 };
+    if (message?.incompleteResponse === true) return { outcome: "incomplete", changed: 0 };
     let changed = 0;
     if (message !== undefined) {
       const created = message.created.map((c): UnshieldedRow => ({ intentHash: c.intentHash, outputNo: c.outputNo, tokenType: c.tokenType, value: c.value, height, txIndex: c.txIndex, blockTime: c.blockTime, spentHeight: null, spentTxIndex: null }));
@@ -196,7 +199,7 @@ async function everyPage(page: (cursor: string | undefined) => Promise<Unshielde
  * {@link SinceAhead}.
  */
 export async function readUnshielded(client: UnshieldedClient, wallet: UnshieldedWallet): Promise<UnshieldedRead> {
-  const address = wallet.address;
+  const address = wallet.addressText;
   const since = wallet.state.height;
   let read: UnshieldedRead;
   if (since === null) {

@@ -7,7 +7,7 @@ test covers. The figures the tests gave are in [measured.md](measured.md).
 
 | Kind | Command | Needs |
 |---|---|---|
-| The unit tests, 119 in 15 files | `npm test` | Node 24; nothing running |
+| The unit tests, 120 in 15 files | `npm test` | Node 24; nothing running |
 | The types | `npm run typecheck` | Node 24 |
 | A wallet synced in Node against a real server | `scripts/headless-sync.ts` | An UmbraDB server; a test wallet's words |
 | The page in headless Chrome against a real server | `scripts/browser-sync.ts` | The dev server running, Chrome, an UmbraDB server; a test wallet's words; for a transfer proved in the page, a node and the proving material's source |
@@ -36,7 +36,7 @@ socket, with the routes as of a height, whose files grow with UmbraDB's fixture 
 | `public.test.ts` | 4 | An address's default in Config: the public one, the given one, or the page's forwarded path |
 | `send.test.ts` | 3 | A path's root from collapsed updates alone; the SCALE compact integers; the choice of coins |
 | `send-steps.test.ts` | 16 | A node that does not answer in its time; the four codes of a state the chain has moved past; what is said of a transfer that failed, was cancelled or was submitted; an amount as typed; the address book |
-| `unshielded.test.ts` | 18 | Against a mock of `mod-unshielded` (its two routes in pages, the frames of its topic): every page of `outputs` as of the first page's height, then `changes`; the catch-up since the synced height; a frame that spends and creates applied with no request; a missed height, `leftOut` and a reconnect read by `changes`; the outputs of a sent transfer marked, left out of what can be spent, freed when spent or expired; a server without the module or without the topic; the offer a transfer builds (inputs, payment, change) and its signatures verified by the ledger, a wrong key refused |
+| `unshielded.test.ts` | 19 | Against a mock of `mod-unshielded` (its two routes in pages, the frames of its topic, the address as Bech32m text and any other form refused `400`): every page of `outputs` as of the first page's height, then `changes`; the catch-up since the synced height, a row given twice held once; the address as text in a request, in the filter and in a message, with Mainnet's prefix; a frame that spends and creates applied with no request; a missed height, `incompleteResponse` and a reconnect read by `changes`; the outputs of a sent transfer marked, left out of what can be spent, freed when spent or expired; a server without the module or without the topic; the offer a transfer builds (inputs, payment, change) and its signatures verified by the ledger, a wrong key refused |
 | `prover.test.ts` | 12 | The proving material: the ledger's 12 files; a download checked, kept with its source and resumed; a file missing, cut short, too long or of another hash names itself and keeps nothing; a file read by a prover is checked again and deleted when it no longer matches. The prover's worker, against a stand-in: started at the first proof, one proof at a time, given the material it asks for, ended by a stop or an error, started anew for another pool size. The estimate from the last proof of each circuit |
 
 ## Against a real server
@@ -90,6 +90,22 @@ scripts/import-universal-client.sh ../universal-gpu-reinspire-client   # into ve
 scripts/test.sh                                                        # builds there, imports, Node and Chrome
 ```
 
+### Checked against a real `mod-unshielded`
+
+On 2026-12-11, read-only, with the client as it was at commit `c8fe4b4` (the address as `0x` hex), against two local
+servers that ran the module's earlier build, which took that form. The address asked for was 32 zero bytes, which
+holds outputs on both chains; no wallet's words were used.
+
+| | Preprod, height 3,762,639 | Preview, height 498,882 |
+|---|---|---|
+| First read | 605 rows: 7 pages of `outputs`, then `changes` | 3,185 rows: 32 pages of `outputs`, then `changes` |
+| The rows | 256 token types, in creation order, one row a key, all unspent | 129 token types, the same; a value of 18,446,664,113,709,551,615 read exactly |
+| Second read | `changes` since the height: no row | The same |
+| The topic, 40 seconds | The filtered subscription acknowledged with the height; no frame (that chain's copy does not advance) | Acknowledged; 4 frames at the next heights, each with no message of the address, applied |
+
+Not seen there: a frame with a message of the address, a spent row, an incomplete message, a refusal of `since`.
+The client now sends Bech32m text, which those servers refuse with `400 invalid-request`.
+
 ## Checked by hand in a browser
 
 2026-12-02, headless Chrome and the page's hook, test wallet A on Preprod, the page on `http://localhost:10572`
@@ -142,8 +158,10 @@ rows for any address and forwarded every other request to the public Preprod ser
 
 ## Not covered
 
-- **Unshielded tokens against a real server**: the routes, the topic's acknowledgement and frames, and the rows a
-  real chain gives were read from the specification and a mock, since no server served `mod-unshielded`. No unshielded transfer went
+- **Unshielded tokens against a real server that takes Bech32m addresses**: no server ran that build of
+  `mod-unshielded`, so the address as text, `incompleteResponse` and the server's refusal of another form were read
+  from the module's documentation and a mock. The module's earlier build was read by the client's earlier form (see
+  "Checked against a real `mod-unshielded`"). No unshielded transfer went
   through `draftTransfer` in a test: the Dust fee over a signed unshielded offer, its proof, the node's verdict and
   the marking of the outputs at a submission have no unit test (`test/` has no stand-in `mod-dust`, prover or node).
   In a page they were opened against made-up rows only (see "Checked by hand in a browser").
