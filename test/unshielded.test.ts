@@ -217,6 +217,12 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     expect(quiet).toEqual({ kind: "changes", pages: 1, rows: 0, changed: 0, height: 30 });
     expect(wallet.state.height).toBe(30);
     expect(wallet.state.outputs.map(outputKey)).toEqual([keyOf(a), keyOf(b), keyOf(mock.rows[2]!), keyOf(mock.rows[3]!)]);
+    // A row given twice in one pass (the server gives an output created and spent above `since` in both parts of
+    // its answer, the same row both times) is held once.
+    const twice = { ...wallet.state.outputs[0]!, intentHash: "cd".repeat(32), height: 31, spentHeight: 32 };
+    expect(wallet.apply([twice, twice])).toBe(1);
+    expect(wallet.state.outputs.filter((o) => o.intentHash === twice.intentHash)).toHaveLength(1);
+    expect(balancesOf(wallet)).toEqual({ [NIGHT]: 40n + 60n + 7n });
   });
 
   it("keeps nothing of a read that fails part way, and refuses pages that do not end", async () => {
