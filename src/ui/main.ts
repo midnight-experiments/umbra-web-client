@@ -877,7 +877,13 @@ function walletTab(): string {
         <span class="overline">Dust</span>
         <p class="small">This wallet has no Dust key: it was opened from a Zswap seed, which holds shielded keys only. Its Dust is not read, and it cannot pay a fee.</p>
       </section>`
-      : `<section class="hero">
+      : v.served.dust === false
+        ? `<section class="hero" id="dust-unavailable">
+        <span class="overline">Dust</span>
+        <span class="big">Unavailable</span>
+        <p class="small dim">This server does not serve <span class="mono">mod-dust</span>: no Dust is read, and no fee can be paid.</p>
+      </section>`
+        : `<section class="hero">
         <button class="row-button" type="button" data-action="toggle" data-key="dust" aria-expanded="${ui.open.has("dust")}">
           <span class="row-main"><span class="overline">Dust</span><span class="big"><span id="dust-figure">${dustFigure(s)}</span> <span class="unit">DUST</span></span></span>
           <span class="row-side small">${plural(v.dust.chains.length, "chain")}${PLUS}</span>
@@ -911,17 +917,18 @@ function walletTab(): string {
     })
     .join("");
 
-  // A wallet with nothing synced yet shows its first sync, or why it failed, in place of balances of nothing.
-  if (v.shielded.height === null && (ui.running === "sync" || (ui.busy === "" && ui.syncFailure !== ""))) {
+  // A wallet with nothing synced yet shows its first sync, or why it failed, in place of balances of nothing. One whose
+  // server does not serve the shielded module shows its other parts.
+  if (v.shielded.height === null && v.served.shielded !== false && (ui.running === "sync" || (ui.busy === "" && ui.syncFailure !== ""))) {
     return `${words}${ui.running === "sync" ? firstSyncProgress(s) : firstSyncFailed(s)}${ui.notice ? `<section class="card"><p class="good small">${esc(ui.notice)}</p></section>` : ""}`;
   }
 
   // A problem or a notice shows on the screen itself; the sync's status is in the header.
   const messages = ui.error || ui.notice ? `<section class="card">${ui.error ? `<p class="bad small">${esc(ui.error)}</p>` : ""}${ui.notice ? `<p class="good small">${esc(ui.notice)}</p>` : ""}</section>` : "";
   return `${pendingBanner(s)}${words}${dust}${messages}
-  <section class="card">
+  <section class="card" id="shielded-card">
     <h2>Shielded tokens</h2>
-    ${types.length === 0 ? `<p class="dim small">No shielded coin found${v.shielded.height === null ? " yet" : ""}.</p>` : `<div class="tokens">${tokens}</div>`}
+    ${v.served.shielded === false ? `<p class="big">Unavailable</p><p class="small dim">This server does not serve <span class="mono">mod-shielded</span>.</p>` : types.length === 0 ? `<p class="dim small">No shielded coin found${v.shielded.height === null ? " yet" : ""}.</p>` : `<div class="tokens">${tokens}</div>`}
     ${unreadSpends ? `<div class="actions"><button type="button" data-action="history" ${ui.busy ? "disabled" : ""} title="Reads the nullifier table: it shows the server that this wallet holds a spent coin">Read where coins were spent</button></div>` : ""}
   </section>${unshieldedCard(s)}`;
 }
@@ -2121,6 +2128,8 @@ function readSendForm(s: State): SendRequest | string {
   const balance = BigInt((plain ? v.unshielded?.balances : v.shielded.balances)?.find((b) => b.type === type)?.value ?? "0");
   if (amount > available) return `The wallet can send ${units(available.toString(), t.decimals)} ${t.symbol} now${available < balance ? (plain ? " (the rest is in a transfer sent and not seen yet)" : " (the rest waits for a sync)") : ""}.`;
   if (v.dust === null) return "This wallet has no Dust key: it cannot pay a fee.";
+  if (v.served.dust === false) return "Dust is unavailable on this server (it does not serve mod-dust): the fee cannot be paid.";
+  if (!plain && v.served.shielded === false) return "Shielded tokens are unavailable on this server (it does not serve mod-shielded).";
   if (plain && v.unshielded?.served === false) return "This server does not serve unshielded tokens: the wallet cannot tell which outputs are unspent.";
   return { ...(plain ? { kind: "unshielded" as const } : {}), type, amount: amount.toString(), to: send.address.trim() };
 }

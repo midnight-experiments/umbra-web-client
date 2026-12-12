@@ -270,6 +270,10 @@ outputs created or spent above height H. Both answer `{ height, hash, outputs, n
 - **A server without the module** answers the routes `404`: the card says so, the read is not counted as the sync's
   failure, and the routes are asked again only at the next sync. Any other failure of the read is shown on the card
   and leaves the shielded and Dust halves as they are.
+- **A server with this module and without `mod-shielded` or `mod-dust`**: the height a sync asks of `mod-shielded`
+  (then of `mod-dust`) answers `404`, and that module is not served (`view().served`). It is left out of the run and of
+  the socket's first subscription, and shown Unavailable; with neither served, the open socket is the connection and
+  the unshielded topic its only subscription. A sync asks again; an update does not.
 
 ## A transfer
 

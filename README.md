@@ -113,7 +113,7 @@ that address's holder's. A wallet opened from a Zswap seed has no unshielded key
 
 | Module | Needed | What the wallet uses |
 |---|---|---|
-| `mod-shielded` | Yes | Its files as of a height, its PIR calls, the topic `mod-shielded.generations` |
+| `mod-shielded` | For shielded tokens | Its files as of a height, its PIR calls, the topic `mod-shielded.generations` |
 | `mod-dust` | For Dust, and for any transfer (the fee) | Its files as of a height, its PIR calls, the topic `mod-dust.generations` |
 | `mod-unshielded` | No | `GET /mod-unshielded/v1/outputs` and `/changes` by address, and the topic `mod-unshielded.changes` subscribed with the address as its filter (UmbraDB's keyed topic messages) |
 
@@ -123,7 +123,10 @@ that form. A server of another network, or one whose module takes another form o
 `400`: the unshielded card then shows that refusal and no row is applied.
 
 Without `mod-unshielded` (its routes answer `404`) the unshielded part says the server does not serve it and nothing
-else changes. With the routes and no filtered topic (the subscription is refused), the wallet reads the route about
+else changes. Without `mod-shielded` or `mod-dust` (its first request, the server's height, answers `404`) that part
+shows Unavailable on the Wallet screen and is not counted as the sync's failure; the other parts sync and follow
+their topics without it. A sync asks such a module again; an update does not. With no Dust, no transfer can pay its
+fee. With the routes and no filtered topic (the subscription is refused), the wallet reads the route about
 every 10 seconds while the socket is up.
 
 The wallet's secret (its mnemonic or Zswap seed) stays in the memory of the page's Web Worker: it is typed again at
@@ -269,7 +272,7 @@ Every figure, with its date and what it ran against: [docs/measured.md](docs/mea
 
 ## Tests
 
-`npm test` runs 120 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
+`npm test` runs 121 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
 of new heights and a transfer's pieces against a stand-in module and socket; the unshielded outputs, their topic and
 an unshielded transfer's offer and signatures against a mock of `mod-unshielded`; the proving material's checks and
 the prover's handling of its worker. `npm run typecheck` checks the

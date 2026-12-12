@@ -736,6 +736,63 @@ describe("a wallet's unshielded half", () => {
     }
   });
 
+  it("against a server that serves mod-unshielded only, shows shielded tokens and Dust unavailable and follows the unshielded topic", async () => {
+    const platform0 = await platformOf();
+    // Every path but the unshielded routes answers 404, as a server without mod-shielded and mod-dust does.
+    const mock = new MockUnshielded("", 7);
+    const sockets: FakeSocket[] = [];
+    const asked: string[] = [];
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      asked.push(new URL(String(input)).pathname);
+      return mock.fetch(input, init);
+    }) as typeof globalThis.fetch;
+    const platform: Platform = {
+      ...platform0,
+      storage: new MemoryStorage(),
+      fetch,
+      openSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    };
+    const wallet = await Wallet.open(platform, "http://stand-in", MNEMONIC, { delayBlocks: 0, heightAheadMs: 10 });
+    try {
+      mock.address = wallet.unshielded!.addressText;
+      mock.create(3, 0, 5n);
+      const report = await wallet.sync();
+      // Not an error: the two modules are not served, and the unshielded half read its rows.
+      expect(report.error).toBeUndefined();
+      expect(wallet.view().served).toEqual({ shielded: false, dust: false });
+      expect(report.unshielded).toMatchObject({ served: true });
+      expect(wallet.view().unshielded!.balances).toEqual([{ type: NIGHT, value: "5", spendable: "5" }]);
+      expect(asked.filter((p) => !p.startsWith("/mod-unshielded/"))).toEqual(["/mod-shielded/file/commitments", "/mod-dust/file/spends"]);
+      // An update asks neither module again.
+      asked.length = 0;
+      expect((await wallet.update()).error).toBeUndefined();
+      expect(asked.filter((p) => !p.startsWith("/mod-unshielded/"))).toEqual([]);
+      // A transfer is refused before anything is built: no Dust pays the fee.
+      expect(wallet.view().send.feeReady).toBe(false);
+      // The socket: no subscription to the files' topics, the unshielded topic only; the open socket is the connection.
+      wallet.follow(() => undefined, { tailReadMs: 60, reconnectMs: 15 });
+      const socket = sockets.at(-1)!;
+      socket.onopen?.({});
+      expect(socket.sent.map((m) => JSON.parse(m))).toEqual([{ type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [wallet.unshielded!.addressText] } } }]);
+      expect(wallet.view().socket).toMatchObject({ state: "connected" });
+      socket.deliver(JSON.stringify({ type: "subscribed", topics: [UNSHIELDED_TOPIC], height: "7" }));
+      await until(() => wallet.view().unshielded!.inStep);
+      // A frame of the next height that pays the address is applied with no request.
+      const before = mock.requests.length;
+      socket.deliver(mock.block({ created: [[2n]] }));
+      await until(() => wallet.view().unshielded!.height === 8);
+      expect(mock.requests.length).toBe(before);
+      expect(wallet.view().unshielded!.balances).toEqual([{ type: NIGHT, value: "7", spendable: "7" }]);
+      expect(asked.filter((p) => !p.startsWith("/mod-unshielded/"))).toEqual([]);
+    } finally {
+      wallet.close();
+    }
+  });
+
   it("against a server that serves the routes and refuses the topic reads the changes about every tail-read time", async () => {
     const { wallet, mock, half, open, view } = await setup();
     try {

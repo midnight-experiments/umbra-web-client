@@ -138,9 +138,14 @@ if (Number(values.follow) > 0 && !failed) {
 
 const view = wallet.view();
 const s = view.shielded;
-process.stdout.write(`\nshielded at height ${s.height}: ${s.coins.length} coins (${s.coins.filter((c) => c.spent).length} spent), ${s.pending} candidates pending\n`);
+process.stdout.write(
+  view.served.shielded === false
+    ? "\nshielded: unavailable, the server does not serve mod-shielded\n"
+    : `\nshielded at height ${s.height}: ${s.coins.length} coins (${s.coins.filter((c) => c.spent).length} spent), ${s.pending} candidates pending\n`,
+);
 for (const b of s.balances) process.stdout.write(`  ${b.type}  ${b.value}\n`);
-if (view.dust !== null) {
+if (view.dust !== null && view.served.dust === false) process.stdout.write("dust: unavailable, the server does not serve mod-dust\n");
+else if (view.dust !== null) {
   process.stdout.write(`dust at height ${view.dust.height}: ${view.dust.chains.length} chains, balance ${view.dust.balance} specks at ${view.dust.at}, ${view.dust.pending} candidates pending\n`);
 }
 const u = view.unshielded;

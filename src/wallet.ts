@@ -32,7 +32,7 @@ import {
   type SpendChunk,
   withSpentTime,
 } from "./lib/umbradb.js";
-import { ModuleClient } from "./net/http.js";
+import { ModuleClient, ServerError } from "./net/http.js";
 import { NotServed, readChanges, type UnshieldedChanges, UnshieldedClient, UNSHIELDED_TOPIC } from "./net/unshielded.js";
 import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
@@ -344,6 +344,11 @@ export interface WalletView {
   readonly network: string;
   readonly addresses: { readonly shielded: string; readonly unshielded: string | null; readonly dust: string | null };
   readonly genesis: string | null;
+  /**
+   * Whether the server serves `mod-shielded` and `mod-dust`: null until a height was asked of the module, false when it
+   * answered `404`. A module not served is shown unavailable; the other parts of the wallet sync without it.
+   */
+  readonly served: { readonly shielded: boolean | null; readonly dust: boolean | null };
   readonly shielded: {
     readonly height: number | null;
     readonly blockTime: string | null;
@@ -613,6 +618,12 @@ export class Wallet {
     return this.#work > 0;
   }
 
+  /**
+   * Whether the server serves `mod-shielded` and `mod-dust`: null until a height was asked of the module, false when it
+   * answered `404`. A sync asks again; an update leaves a module not served out.
+   */
+  readonly served: { shielded: boolean | null; dust: boolean | null } = { shielded: null, dust: null };
+
   /** Whether an earlier session left a synced state. */
   get synced(): boolean {
     return this.shielded.state.manifest !== null;
@@ -723,9 +734,27 @@ export class Wallet {
    * answered `409` and waited for). Not the heights the topic's frames named (`height`, the clock the delay is counted
    * against): a frame may name a height no server reached.
    */
-  async #targetHeight(meter: Meter): Promise<number> {
+  async #targetHeight(meter: Meter, recheck = false): Promise<number | undefined> {
     return meter.phase("height", async (note) => {
-      const served = await new ModuleClient(this.server, "mod-shielded", this.platform.fetch, meter).serverHeight("commitments");
+      // The height of `mod-shielded`, or of `mod-dust` on a server without it. A module that answers `404` is not
+      // served: undefined when neither is.
+      const ask = async (key: "shielded" | "dust", module: "mod-shielded" | "mod-dust", file: string): Promise<number | undefined> => {
+        if (!recheck && this.served[key] === false) return undefined;
+        try {
+          const height = await new ModuleClient(this.server, module, this.platform.fetch, meter).serverHeight(file);
+          this.served[key] = true;
+          return height;
+        } catch (e) {
+          if (!notServed(e)) throw e;
+          this.served[key] = false;
+          return undefined;
+        }
+      };
+      const served = (await ask("shielded", "mod-shielded", "commitments")) ?? (this.dust === undefined ? undefined : await ask("dust", "mod-dust", "spends"));
+      if (served === undefined) {
+        note(`the server serves ${this.dust === undefined ? "no mod-shielded" : "neither mod-shielded nor mod-dust"}: no file is read`);
+        return undefined;
+      }
       const target = Math.max(served, this.shielded.state.filesHeight ?? 0, this.dust?.state.filesHeight ?? 0);
       note(`the server at ${served}: every file is read as of height ${target}`);
       return target;
@@ -755,64 +784,78 @@ export class Wallet {
     const unshieldedRead = kind === "sync" || (this.unshielded?.served !== false && this.#follow?.unshieldedInStep !== true) ? this.readUnshielded(meter.lane()) : undefined;
     let unshielded: UnshieldedSummary | undefined;
     try {
-      let target = given.height ?? (await this.#targetHeight(meter));
-      let tails = given.tails;
-      // A missed message's height is not waited for beyond the server's committed height: a frame may name a height no
-      // server reached, or one of another server behind the same address. The server's own height is then taken.
-      let waits = !(given.tails && given.height !== undefined);
-      const privateDone = new Set<"shielded" | "dust">();
-      /** A pass's result over the module's earlier one of this run: the summary and reasons of its private read are kept. */
-      const over = <S extends { readonly calls: boolean }>(earlier: ModuleUpdate<S> | undefined, now: ModuleUpdate<S>): ModuleUpdate<S> =>
-        earlier?.summary?.calls === true && now.summary?.calls !== true ? { ...now, summary: earlier.summary, reasons: earlier.reasons } : now;
-      for (let attempt = 0; ; attempt++) {
-        const how = (module: "shielded" | "dust"): UpdateHow => ({ sync: kind === "sync", tails, delay: kind === "sync" ? 0 : this.delayBlocks, target, privateRead: !privateDone.has(module) });
-        // Both modules at the same time; a failure of one does not hide the other's result.
-        const dustWallet = this.dust;
-        const before = { shielded: this.shielded.snapshot(), dust: dustWallet?.snapshot() };
-        const [s, d] = await Promise.allSettled([
-          updateShielded(this.#context("mod-shielded", meter.lane(), log, waits), this.shielded, how("shielded")),
-          dustWallet === undefined ? Promise.resolve(undefined) : Promise.resolve().then(() => updateDust(this.#context("mod-dust", meter.lane(), log, waits), dustWallet, how("dust"))),
-        ]);
-        if (s.status === "fulfilled") {
-          shielded = over(shielded, s.value);
-          this.filesAt.shielded = s.value.filesAt ?? null;
-          if (s.value.summary?.calls === true) privateDone.add("shielded");
-        } else {
-          // What the failed pass read is not kept: the half is as before it, at the height its files were at.
-          this.shielded.restore(before.shielded);
-          if (notTheFile(s.reason)) this.filesAt.shielded = null;
-        }
-        if (d.status === "fulfilled") {
-          if (d.value !== undefined) {
-            dust = over(dust, d.value);
-            this.filesAt.dust = d.value.filesAt ?? null;
-            if (d.value.summary?.calls === true) privateDone.add("dust");
+      const asked = given.height ?? (await this.#targetHeight(meter, kind === "sync"));
+      // Neither module served: no file is read, and the unshielded half is the run.
+      if (asked !== undefined) {
+        let target = asked;
+        let tails = given.tails;
+        // A missed message's height is not waited for beyond the server's committed height: a frame may name a height no
+        // server reached, or one of another server behind the same address. The server's own height is then taken.
+        let waits = !(given.tails && given.height !== undefined);
+        const privateDone = new Set<"shielded" | "dust">();
+        /** A pass's result over the module's earlier one of this run: the summary and reasons of its private read are kept. */
+        const over = <S extends { readonly calls: boolean }>(earlier: ModuleUpdate<S> | undefined, now: ModuleUpdate<S>): ModuleUpdate<S> =>
+          earlier?.summary?.calls === true && now.summary?.calls !== true ? { ...now, summary: earlier.summary, reasons: earlier.reasons } : now;
+        for (let attempt = 0; ; attempt++) {
+          const how = (module: "shielded" | "dust"): UpdateHow => ({ sync: kind === "sync", tails, delay: kind === "sync" ? 0 : this.delayBlocks, target, privateRead: !privateDone.has(module) });
+          // Both modules at the same time; a failure of one does not hide the other's result.
+          // A module the server does not serve is left out; one that answers `404` now is not served from here on.
+          const dustWallet = this.served.dust === false ? undefined : this.dust;
+          const shieldedServed = this.served.shielded !== false;
+          const before = { shielded: this.shielded.snapshot(), dust: dustWallet?.snapshot() };
+          const [s, d] = await Promise.allSettled([
+            shieldedServed ? updateShielded(this.#context("mod-shielded", meter.lane(), log, waits), this.shielded, how("shielded")) : Promise.resolve(undefined),
+            dustWallet === undefined ? Promise.resolve(undefined) : Promise.resolve().then(() => updateDust(this.#context("mod-dust", meter.lane(), log, waits), dustWallet, how("dust"))),
+          ]);
+          for (const [key, result] of [["shielded", s], ["dust", d]] as const) {
+            if (result.status === "rejected" && notServed(result.reason)) {
+              this.served[key] = false;
+              log.push(`${key}: the server does not serve mod-${key} (404)`);
+            } else if (result.status === "fulfilled" && result.value !== undefined) this.served[key] = true;
           }
-        } else {
-          dustWallet?.restore(before.dust!);
-          if (notTheFile(d.reason)) this.filesAt.dust = null;
-        }
-        const gone = [s, d].flatMap((r) => (r.status === "rejected" && r.reason instanceof TargetGone ? [r.reason] : []));
-        if (gone.length > 0 && attempt < 5) {
-          const ahead = gone.find((g) => g.ahead && g.latest !== undefined);
-          if (ahead !== undefined) {
-            // T was a message's, above the server's committed height: the server's own, never below the files' height.
-            target = Math.max(ahead.latest!, this.shielded.state.filesHeight ?? 0, this.dust?.state.filesHeight ?? 0);
-            waits = true;
+          if (s.status === "fulfilled") {
+            if (s.value !== undefined) {
+              shielded = over(shielded, s.value);
+              this.filesAt.shielded = s.value.filesAt ?? null;
+              if (s.value.summary?.calls === true) privateDone.add("shielded");
+            }
           } else {
-            // A newer T for both modules, every file read as of it.
-            const latest = Math.max(...gone.map((g) => g.latest ?? 0));
-            target = Math.max(target + 1, latest > 0 ? latest : await this.#targetHeight(meter));
+            // What the failed pass read is not kept: the half is as before it, at the height its files were at.
+            this.shielded.restore(before.shielded);
+            if (notTheFile(s.reason)) this.filesAt.shielded = null;
           }
-          tails = true;
-          log.push(`${gone.map((g) => g.message).join("; ")}: every file read again as of height ${target}`);
-          continue;
+          if (d.status === "fulfilled") {
+            if (d.value !== undefined) {
+              dust = over(dust, d.value);
+              this.filesAt.dust = d.value.filesAt ?? null;
+              if (d.value.summary?.calls === true) privateDone.add("dust");
+            }
+          } else {
+            dustWallet?.restore(before.dust!);
+            if (notTheFile(d.reason)) this.filesAt.dust = null;
+          }
+          const gone = [s, d].flatMap((r) => (r.status === "rejected" && r.reason instanceof TargetGone ? [r.reason] : []));
+          if (gone.length > 0 && attempt < 5) {
+            const ahead = gone.find((g) => g.ahead && g.latest !== undefined);
+            if (ahead !== undefined) {
+              // T was a message's, above the server's committed height: the server's own, never below the files' height.
+              target = Math.max(ahead.latest!, this.shielded.state.filesHeight ?? 0, this.dust?.state.filesHeight ?? 0);
+              waits = true;
+            } else {
+              // A newer T for both modules, every file read as of it.
+              const latest = Math.max(...gone.map((g) => g.latest ?? 0));
+              target = Math.max(target + 1, latest > 0 ? latest : ((await this.#targetHeight(meter)) ?? target + 1));
+            }
+            tails = true;
+            log.push(`${gone.map((g) => g.message).join("; ")}: every file read again as of height ${target}`);
+            continue;
+          }
+          const errors: string[] = [];
+          if (s.status === "rejected" && !notServed(s.reason)) errors.push(`shielded: ${describe(s.reason)}`);
+          if (d.status === "rejected" && !notServed(d.reason)) errors.push(`dust: ${describe(d.reason)}`);
+          if (errors.length > 0) error = errors.join("; ");
+          break;
         }
-        const errors: string[] = [];
-        if (s.status === "rejected") errors.push(`shielded: ${describe(s.reason)}`);
-        if (d.status === "rejected") errors.push(`dust: ${describe(d.reason)}`);
-        if (errors.length > 0) error = errors.join("; ");
-        break;
       }
       for (const result of [shielded, dust]) if (result?.height !== undefined) this.height = Math.max(this.height ?? 0, result.height);
       const calls = shielded?.summary?.calls === true || dust?.summary?.calls === true;
@@ -1486,6 +1529,7 @@ export class Wallet {
       network: this.network,
       addresses: addressesOf(this.keys, this.network),
       genesis: s.state.manifest?.genesis ?? null,
+      served: { ...this.served },
       shielded: {
         height: s.state.manifest?.height ?? null,
         blockTime: s.state.manifest?.blockTime ?? null,
@@ -1810,9 +1854,10 @@ class Follow {
     return this.#connected;
   }
 
-  /** Whether the files are at a known height that the topic's next message follows. */
+  /** Whether the files are at a known height that the topic's next message follows. A module not served has none. */
   get inStep(): boolean {
-    return this.#at.shielded !== null && (this.wallet.dust === undefined || this.#at.dust !== null);
+    const served = this.wallet.served;
+    return (served.shielded === false || this.#at.shielded !== null) && (this.wallet.dust === undefined || served.dust === false || this.#at.dust !== null);
   }
 
   get unshieldedTopic(): "none" | "subscribed" | "refused" {
@@ -2042,9 +2087,19 @@ class Follow {
     this.#unshieldedGap = true;
     this.#unshieldedWaiting = [];
     socket.onopen = () => {
-      const topics = [SHIELDED_TOPIC, ...(this.wallet.dust === undefined ? [] : [DUST_TOPIC])];
+      // The topics of the modules the server serves (or may serve: not asked yet).
+      const served = this.wallet.served;
+      const topics = [...(served.shielded === false ? [] : [SHIELDED_TOPIC]), ...(this.wallet.dust === undefined || served.dust === false ? [] : [DUST_TOPIC])];
       this.#topics = topics;
-      socket.send(JSON.stringify({ type: "subscribe", topics }));
+      if (topics.length > 0) socket.send(JSON.stringify({ type: "subscribe", topics }));
+      else {
+        // No file to follow: the open socket is the connection, and the unshielded topic's own answer says the rest.
+        this.#filesAcked = true;
+        this.#connected = true;
+        this.#setState("connected");
+        this.#schedule();
+        this.onChange();
+      }
       // The unshielded topic in a message of its own, with the wallet's address as its filter: a server that refuses
       // it (no such module, or no topic filters) keeps the subscription above.
       const half = this.wallet.unshielded;
@@ -2097,7 +2152,7 @@ class Follow {
       this.#record({ at, type, bytes: raw.length, height: null, messages: [] }, raw);
       // The acknowledgement names every topic the connection holds: the first one is the `generations` topics', and
       // one that names the unshielded topic is that subscription's. One that names no topic is taken as the first.
-      const files = frame.topics === undefined || frame.topics.includes(SHIELDED_TOPIC);
+      const files = frame.topics === undefined || frame.topics.includes(SHIELDED_TOPIC) || frame.topics.includes(DUST_TOPIC);
       if (files && !this.#filesAcked) {
         this.#filesAcked = true;
         this.#connected = true;
@@ -2298,3 +2353,8 @@ class Follow {
 }
 
 export { toHex };
+
+/** A module's answer that the server does not serve it: `404` (no module route, or a file route of no module). */
+function notServed(e: unknown): boolean {
+  return e instanceof ServerError && e.status === 404;
+}
