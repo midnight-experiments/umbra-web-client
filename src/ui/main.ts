@@ -526,6 +526,11 @@ function foldedTable(rows: readonly FoldedRow[], total?: { readonly title: strin
 }
 
 /** Lines of a name and a value. */
+/** A value of a line of pairs that may be longer than the line: it wraps between words, under its label's line. */
+function wrap(html: string): string {
+  return `<span class="wrap">${html}</span>`;
+}
+
 function pairs(rows: readonly (readonly [string, string])[], totalLast = false): string {
   return `<dl class="pairs">${rows.map(([label, value], i) => `<div class="${totalLast && i === rows.length - 1 ? "total" : ""}"><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
@@ -613,7 +618,7 @@ function coinRows(coins: readonly CoinView[], decimals: number): string {
       const cells: [string, string][] = [
         ["Position", int(c.position)],
         ...(c.spent ? [["Spent at", c.spentHeight === undefined ? "height not read yet" : `height ${int(c.spentHeight)}`] as [string, string]] : []),
-        ["Path", c.spent ? "–" : c.pathHeight === undefined ? "group not read yet" : `to the root of ${int(c.pathHeight)}${c.groupReadFull ? "" : " (group still filling)"}`],
+        ["Path", c.spent ? "–" : wrap(c.pathHeight === undefined ? "group not read yet" : `to the root of ${int(c.pathHeight)}${c.groupReadFull ? "" : " (group still filling)"}`)],
         ["Commitment", `<span class="mono break">${esc(c.commitment)}</span>`],
       ];
       return `<div class="fold coin${c.spent ? " spent" : ""}">
@@ -638,9 +643,10 @@ function outputRows(outputs: readonly OutputView[], decimals: number): string {
       const open = ui.open.has(key);
       const state = o.spent ? badge("spent") : o.sentIn !== undefined ? badge("sent, not seen yet", "warning") : badge("unspent", "success");
       const cells: [string, string][] = [
-        ["Created at", `height ${int(o.height)}, transaction ${int(o.txIndex)}${o.blockTime === null ? "" : `, ${esc(o.blockTime.slice(0, 19).replace("T", " "))} UTC`}`],
-        ...(o.spentHeight === undefined ? [] : [["Spent at", `height ${int(o.spentHeight)}, transaction ${int(o.spentTransaction ?? 0)}`] as [string, string]]),
-        ["Output", `number ${int(o.outputNo)} of the intent`],
+        ["Created at", wrap(`height&nbsp;${int(o.height)}, transaction&nbsp;${int(o.txIndex)}`)],
+        ...(o.blockTime === null ? [] : [["Block time", wrap(`${esc(o.blockTime.slice(0, 19).replace("T", " "))} UTC`)] as [string, string]]),
+        ...(o.spentHeight === undefined ? [] : [["Spent at", wrap(`height&nbsp;${int(o.spentHeight)}, transaction&nbsp;${int(o.spentTransaction ?? 0)}`)] as [string, string]]),
+        ["Output", wrap(`number ${int(o.outputNo)} of the intent`)],
         ["Intent hash", `<span class="mono break">${esc(o.intentHash)}</span>`],
       ];
       return `<div class="fold coin${o.spent ? " spent" : ""}">
