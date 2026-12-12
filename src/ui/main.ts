@@ -1370,6 +1370,18 @@ async function getText(url: string): Promise<string> {
   return response.text();
 }
 
+/** A GET's status and text, for an answer whose status says something (a `404` of a module not served). */
+async function getStatus(url: string): Promise<{ readonly status: number; readonly text: string }> {
+  let response: Response;
+  try {
+    response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
+  } catch (error) {
+    if ((error as Error).name === "TimeoutError") throw new Error(`no answer in ${TEST_TIMEOUT_MS / 1000} s`);
+    throw new Error(`unreachable, or the browser was not allowed to read the answer${elsewhere(url) ? " (a server on another origin must allow this page: for UmbraDB, its apiCorsOrigins setting)" : ""}`);
+  }
+  return { status: response.status, text: await response.text() };
+}
+
 /** A WebSocket opened for one exchange: `run` sends and reads, and ends it with `done` or `fail`. Closed in every case. */
 function withSocket<T>(url: string, run: (socket: WebSocket, done: (value: T) => void, fail: (error: Error) => void) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -1409,7 +1421,10 @@ const sameGenesis = (found: string, expected: string): string => {
   return "genesis as expected";
 };
 
-/** The UmbraDB server: the ledger parameters, each sync module's manifest, and a subscription to the topics. */
+/**
+ * The UmbraDB server: the ledger parameters, which of the wallet's modules it serves (`404`: not served), and a
+ * subscription to a topic of one it serves. It fails only when it answers no module of the wallet's.
+ */
 async function testServer(base: string, genesis: string): Promise<string> {
   const root = base.trim().replace(/\/+$/, "");
   const json = <T>(text: string, what: string): T => {
@@ -1420,18 +1435,33 @@ async function testServer(base: string, genesis: string): Promise<string> {
     }
   };
   const parameters = json<{ height?: string }>(await getText(`${root}/core-ledger-parameters/v1/parameters`), "the ledger parameters");
-  const shielded = json<{ genesis?: string; height?: number }>(await getText(`${root}/mod-shielded/manifest`), "mod-shielded");
-  const parts = [`height ${int(Number(parameters.height ?? shielded.height))}`, sameGenesis(shielded.genesis ?? "", genesis), "mod-shielded answers"];
-  try {
-    json(await getText(`${root}/mod-dust/manifest`), "mod-dust");
-    parts.push("mod-dust answers");
-  } catch (error) {
-    parts.push(`no mod-dust (${(error as Error).message})`);
-  }
+  const parts = parameters.height === undefined ? [] : [`height ${int(Number(parameters.height))}`];
+  /** A module's answer: undefined when it is not served (`404`); any other failure is the test's. */
+  const module = async <T>(path: string, what: string, served: (status: number) => boolean = (status) => status === 200): Promise<T | null | undefined> => {
+    const status = await getStatus(`${root}/${path}`);
+    if (status.status === 404) return undefined;
+    if (!served(status.status)) throw new Error(`${what}: HTTP ${status.status}`);
+    return status.status === 200 ? json<T>(status.text, what) : null;
+  };
+  const shielded = await module<{ genesis?: string }>("mod-shielded/manifest", "mod-shielded");
+  if (shielded) parts.push(sameGenesis(shielded.genesis ?? "", genesis), "mod-shielded answers");
+  else parts.push("no mod-shielded (shielded tokens unavailable)");
+  const dust = await module("mod-dust/manifest", "mod-dust");
+  parts.push(dust === undefined ? "no mod-dust (Dust unavailable)" : "mod-dust answers");
+  // A request with no address: the module refuses it `400`, which says it is served.
+  const unshielded = await module("mod-unshielded/v1/outputs", "mod-unshielded", (status) => status === 400 || status === 200);
+  parts.push(unshielded === undefined ? "no mod-unshielded" : "mod-unshielded answers");
+  if (shielded === undefined && dust === undefined && unshielded === undefined) throw new Error(`${parts.join("; ")}: it serves none of the wallet's modules`);
+  // The WebSocket: a topic of a module it serves, or, with only mod-unshielded, the socket's opening (its topic takes
+  // the wallet's address, which this test does not have).
+  const topic = shielded !== undefined ? "mod-shielded.generations" : dust !== undefined ? "mod-dust.generations" : undefined;
   const url = new URL(root, location.href).href.replace(/^http/, "ws");
   try {
     await withSocket<void>(url, (socket, done, fail) => {
-      socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "subscribe", topics: ["mod-shielded.generations"] })));
+      socket.addEventListener("open", () => {
+        if (topic === undefined) done();
+        else socket.send(JSON.stringify({ type: "subscribe", topics: [topic] }));
+      });
       socket.addEventListener("message", (event) => {
         try {
           if ((JSON.parse(String(event.data)) as { type?: string }).type === "subscribed") done();
@@ -1443,7 +1473,7 @@ async function testServer(base: string, genesis: string): Promise<string> {
   } catch (error) {
     throw new Error(`${parts.join("; ")}; but the topics' WebSocket at ${url}: ${(error as Error).message}`);
   }
-  parts.push("the topics' WebSocket subscribes");
+  parts.push(topic === undefined ? "the topics' WebSocket opens" : "the topics' WebSocket subscribes");
   return parts.join("; ");
 }
 

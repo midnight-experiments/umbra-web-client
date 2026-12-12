@@ -62,8 +62,9 @@ a wallet is open.
   node), and between them the **Prover**, a choice of two. **In this page (WebAssembly)**, the default, shows where
   the proving material is downloaded from and how many threads the prover takes. **External proof server** shows that
   server's address in their place. A test
-  uses the address as typed, saved or not, and sends nothing of the wallet: the server's height, manifests and
-  topics; the material's smallest file and its hash; the proof server's version and readiness; the node's chain,
+  uses the address as typed, saved or not, and sends nothing of the wallet: the server's height, which of
+  `mod-shielded`, `mod-dust` and `mod-unshielded` it serves (one that answers `404` is reported missing, and the test
+  fails only when none answers), and its topics; the material's smallest file and its hash; the proof server's version and readiness; the node's chain,
   genesis and finalized height. Then the network
   and the genesis expected, the wallet's start date, the scan, the padding of the calls, whether synced data is kept
   in the browser, and the following of new heights. It is kept in the browser's local storage. Two buttons, each a
