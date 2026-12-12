@@ -26,21 +26,22 @@ export type Request =
   | { readonly method: "unfollow" }
   /**
    * What a transfer would spend, from what the wallet holds: the answer's `plan`. No request is made and nothing is
-   * proved. `amount` is in base units.
+   * proved. `amount` is in base units. `kind` is `unshielded` for a transfer of unshielded outputs to an unshielded
+   * address; without it the transfer is a shielded one. The same for `send` and `prepare-send`.
    */
-  | { readonly method: "plan-send"; readonly type: string; readonly amount: string; readonly to: string }
+  | { readonly method: "plan-send"; readonly kind?: "unshielded"; readonly type: string; readonly amount: string; readonly to: string }
   /**
    * A whole transfer: built, proved, checked, then submitted to the node, which spends the coins. `send-steps` follows
    * every step, `send-status` the node's reports. An answer with an `error` is a transfer that ended before its
    * submission: the error is the whole text for the user.
    */
-  | { readonly method: "send"; readonly type: string; readonly amount: string; readonly to: string }
+  | { readonly method: "send"; readonly kind?: "unshielded"; readonly type: string; readonly amount: string; readonly to: string }
   /**
    * A transfer built, proved and checked, the node's verdict asked, and nothing submitted: for an automated run that
    * checks the page's proofs against a node. The answer carries the figures; the checks then run on their own and end
    * in `send-checked`, the state holding the review.
    */
-  | { readonly method: "prepare-send"; readonly type: string; readonly amount: string; readonly to: string }
+  | { readonly method: "prepare-send"; readonly kind?: "unshielded"; readonly type: string; readonly amount: string; readonly to: string }
   /** Stops the transfer being sent before its next step, and the proof under way in the page. A submission that started goes on. */
   | { readonly method: "cancel-send" }
   /** Downloads what is missing of the proving material from `source` (a base URL); `proving` follows it. */
@@ -112,6 +113,14 @@ function sendProgress(opened: Wallet): OnSendStep {
   };
 }
 
+/** A transfer as the wallet takes it, from a request of the page. */
+const transferOf = (request: { readonly kind?: "unshielded"; readonly type: string; readonly amount: string; readonly to: string }) => ({
+  ...(request.kind === undefined ? {} : { kind: request.kind }),
+  type: request.type,
+  amount: BigInt(request.amount),
+  to: request.to,
+});
+
 /** A request's answer: the state, and for some requests a value of their own. */
 type Answer = { readonly state?: State; readonly plan?: SendPlan; readonly proved?: Readonly<Record<string, Uint8Array>> } | undefined;
 
@@ -173,7 +182,7 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
     case "prepare-send": {
       const opened = wallet!;
       const onStep = sendProgress(opened);
-      await opened.reviewSend({ type: request.type, amount: BigInt(request.amount), to: request.to }, onStep);
+      await opened.reviewSend(transferOf(request), onStep);
       // The checks go on after this answer; a failed one is in the review, so this promise does not reject.
       void opened.checkSend(onStep).then(() => {
         if (wallet === opened) post({ event: "send-checked", state: state() });
@@ -181,9 +190,9 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
       return state();
     }
     case "plan-send":
-      return { plan: wallet!.planSend({ type: request.type, amount: BigInt(request.amount), to: request.to }) };
+      return { plan: wallet!.planSend(transferOf(request)) };
     case "send":
-      await wallet!.send({ type: request.type, amount: BigInt(request.amount), to: request.to }, (status) => post({ event: "send-status", status }), sendProgress(wallet!));
+      await wallet!.send(transferOf(request), (status) => post({ event: "send-status", status }), sendProgress(wallet!));
       return state();
     case "cancel-send":
       wallet!.cancelSend();

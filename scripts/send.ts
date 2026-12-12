@@ -1,9 +1,10 @@
 /**
- * A shielded transfer from the command line: sync, prepare (coins, paths, fee, proofs, check), and, only with
- * `--submit`, send it to the node and follow it to finality.
+ * A transfer from the command line: sync, prepare (coins, paths, fee, proofs, check), and, only with `--submit`, send
+ * it to the node and follow it to finality. With `--unshielded` the transfer spends unshielded outputs, to an
+ * unshielded address (`--token` is then an unshielded token type: 64 zeros for Night).
  *
  *   node --env-file=<file with the mnemonic> --import tsx scripts/send.ts --to ADDRESS --token HEX --amount UNITS
- *        [--env NAME] [--server URL] [--prover URL] [--node WS-URL] [--submit] [--out FILE]
+ *        [--unshielded] [--env NAME] [--server URL] [--prover URL] [--node WS-URL] [--submit] [--out FILE]
  *
  * `--amount` is in base units. Without `--submit` nothing reaches the chain. The mnemonic is read from the environment
  * variable `--env` names and handed to the wallet code in memory; only public values are written.
@@ -26,6 +27,7 @@ const { values } = parseArgs({
     to: { type: "string" },
     token: { type: "string" },
     amount: { type: "string" },
+    unshielded: { type: "boolean", default: false },
     submit: { type: "boolean", default: false },
     out: { type: "string" },
   },
@@ -60,12 +62,18 @@ try {
   const sync = await wallet.sync();
   if (sync.error !== undefined) throw new Error(`the sync failed: ${sync.error}`);
   out.write(`synced: shielded height ${sync.shielded?.height}, Dust height ${sync.dust?.height}, ${sync.totals.ms.toFixed(0)} ms\n`);
-  const review = await wallet.prepareSend({ type: values.token, amount: BigInt(values.amount), to: values.to });
+  if (values.unshielded) {
+    const u = sync.unshielded;
+    if (u?.served !== true || u.error !== undefined) throw new Error(u?.served === false ? "the server does not serve mod-unshielded" : `the unshielded outputs could not be read: ${u?.error ?? "no unshielded key"}`);
+    out.write(`unshielded outputs at height ${u.read?.height}: ${wallet.view().unshielded?.outputs.filter((o) => !o.spent).length} unspent\n`);
+  }
+  const review = await wallet.prepareSend({ ...(values.unshielded ? { kind: "unshielded" as const } : {}), type: values.token, amount: BigInt(values.amount), to: values.to });
   record.review = review;
   out.write(`\nprepared ${review.hash}\n`);
   for (const s of review.steps) out.write(`  ${s.step.padEnd(24)}${`${s.ms.toFixed(0)} ms`.padStart(10)}  ${s.note}\n`);
   for (const p of review.proofs) out.write(`  proof ${p.circuit.padEnd(24)}${`${p.ms.toFixed(0)} ms`.padStart(10)}  ${p.up} bytes up, ${p.down} down\n`);
-  out.write(`  inputs ${review.inputs.map((i) => `${i.value} at ${i.position}`).join(", ")}; pays ${review.amount}; change ${review.change ?? "none"}\n`);
+  const inputs = review.kind === "unshielded" ? review.outputs.map((o) => `${o.value} of ${o.intentHash.slice(0, 16)}…/${o.outputNo}`) : review.inputs.map((i) => `${i.value} at ${i.position}`);
+  out.write(`  inputs ${inputs.join(", ")}; pays ${review.amount}; change ${review.change ?? "none"}\n`);
   out.write(`  fee ${review.fee} specks from chain ${review.feeChain}; ${review.bytes} bytes; good until ${review.goodUntil}\n`);
   if (values.submit) {
     out.write("\nsubmitting\n");

@@ -12,6 +12,9 @@ UmbraDB PIR Wallet: a web wallet for Midnight that syncs its shielded tokens and
 - **Proofs made in the page**: a transfer is proved by the ledger's own prover, compiled to WebAssembly, inside the
   page; the coins' secret keys do not leave it. It takes about a minute on a laptop. A proof server of one's own
   can be set in its place.
+- **Unshielded tokens by address**: from a server that serves `mod-unshielded` the wallet also reads the outputs of
+  its unshielded address, shows their balances and can send them. That read is not private: it names the address,
+  which is public on chain.
 - **Experimental**: built and tested on Midnight's Preprod network, not audited, not for real funds.
 
 ## What it does
@@ -20,8 +23,9 @@ UmbraDB PIR Wallet: a web wallet for Midnight that syncs its shielded tokens and
 |---|---|
 | Create or restore | 24 new words shown once, or a wallet restored from its mnemonic (12 to 24 words) or a 32-byte Zswap seed in hex. The words are hidden as dots until the eye shows them |
 | Private sync | Shielded tokens and Dust synced from an UmbraDB server, every file read at one block height; new heights followed over the server's WebSocket |
+| Unshielded tokens | The balance of each token type at the wallet's unshielded address, read from the server's `mod-unshielded` and kept current over its WebSocket. A server without that module leaves the rest working: the card says the server does not serve unshielded tokens |
 | Receive | The shielded, unshielded and Dust addresses, each with a copy button |
-| Send | A shielded token to a shielded address, typed or picked from the address book; reviewed with no request, then built, proved in the page, checked with a Midnight node and submitted to it |
+| Send | A shielded token to a shielded address, typed or picked from the address book, or an unshielded token to an unshielded address; reviewed with no request, then built, proved in the page, checked with a Midnight node and submitted to it |
 | Details | Each sync phase by phase with every request the server received, the WebSocket, the transfers sent, the prover and its test transactions, the tables' sizes, the scan, the ledger parameters |
 | Config | The addresses, each with Test; the prover; the network, the start date, the scan, the padding of the PIR calls, the following of new heights; Logout |
 
@@ -91,12 +95,39 @@ A sync reads every file at one block height T. The server answers three kinds of
 - **PIR calls** for the records the wallet needs (its coins, their Merkle paths, its Dust records): each call holds
   encrypted requests the server cannot read, the wallet's own padded with dummies to a count Config sets.
 - **The WebSocket** of new heights, the same two topics for every wallet.
+- **Unshielded outputs, by address**, when the server serves `mod-unshielded`: the wallet asks for the outputs of its
+  unshielded address and subscribes to that address's changes. These requests name the address.
 
 What the server learns: the address and times of the requests, the heights read, how far into each file the wallet
 already held (at a first sync with a start date, about that date), and how many requests each PIR call carried (the
 padding hides the exact count, except with `none`). An update between syncs that finds nothing sends no PIR call, so a
 call after an update shows that something was found; Config's delay moves that read later. What it does not learn: the
-wallet's keys and addresses, which coins and records are the wallet's, its balances, and whom it pays.
+wallet's keys, its shielded and Dust addresses, which coins and records are the wallet's, its shielded and Dust
+balances, and whom it pays.
+
+A server that serves `mod-unshielded` also learns the wallet's unshielded address, from the same connection as the
+private sync: the address and its outputs are public on chain, and the server now knows that this private sync is
+that address's holder's. A wallet opened from a Zswap seed has no unshielded key and sends none of these requests.
+
+## What the server must serve
+
+| Module | Needed | What the wallet uses |
+|---|---|---|
+| `mod-shielded` | For shielded tokens | Its files as of a height, its PIR calls, the topic `mod-shielded.generations` |
+| `mod-dust` | For Dust, and for any transfer (the fee) | Its files as of a height, its PIR calls, the topic `mod-dust.generations` |
+| `mod-unshielded` | No | `GET /mod-unshielded/v1/outputs` and `/changes` by address, and the topic `mod-unshielded.changes` subscribed with the address as its filter (UmbraDB's keyed topic messages) |
+
+The wallet names its unshielded address to `mod-unshielded` as the Bech32m text of its network (`mn_addr1…` on
+Mainnet, `mn_addr_preprod1…` on Preprod), in the routes and in the topic's filter, and reads a message's `address` in
+that form. A server of another network, or one whose module takes another form of address, refuses the routes with
+`400`: the unshielded card then shows that refusal and no row is applied.
+
+Without `mod-unshielded` (its routes answer `404`) the unshielded part says the server does not serve it and nothing
+else changes. Without `mod-shielded` or `mod-dust` (its first request, the server's height, answers `404`) that part
+shows Unavailable on the Wallet screen and is not counted as the sync's failure; the other parts sync and follow
+their topics without it. A sync asks such a module again; an update does not. With no Dust, no transfer can pay its
+fee. With the routes and no filtered topic (the subscription is refused), the wallet reads the route about
+every 10 seconds while the socket is up.
 
 The wallet's secret (its mnemonic or Zswap seed) stays in the memory of the page's Web Worker: it is typed again at
 each session, and a reload or Logout drops it. What a sync reads is public chain data, kept in the browser's IndexedDB
@@ -143,8 +174,8 @@ worker reports.
 
 - **The page** (`index.html`, `src/ui/`): the screens Wallet, Details and Config, the sheets Receive and Send, drawn
   from the worker's state. Styled with the Midnight design system's tokens.
-- **The wallet** (`src/worker.ts`, `src/wallet.ts`): the keys, the shielded and Dust syncs, the following of new
-  heights, the reports of what each sync cost, the transfers.
+- **The wallet** (`src/worker.ts`, `src/wallet.ts`): the keys, the shielded and Dust syncs, the unshielded outputs,
+  the following of new heights, the reports of what each sync cost, the transfers.
 - **UmbraDB's private-sync client library** (`vendor/umbradb/`), copied unchanged from UmbraDB: the table layout, the
   manifest, the record formats, the Merkle paths, the IPIR+SP client's TypeScript layer, and the test vectors.
 - **The IPIR+SP client and the scan** (`vendor/universal-client/`): the WebAssembly and the WebGPU scan built by
@@ -160,9 +191,9 @@ worker reports.
 | `index.html`, `src/ui/` | The page |
 | `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker |
 | `src/sync/` | Each module's sync and update, the files read as of a height and checked against their `ETag` |
-| `src/pir/`, `src/net/`, `src/lib/` | The masks file and a PIR call; the requests, their refusals and their meter; the file `etag` |
+| `src/pir/`, `src/net/`, `src/lib/` | The masks file and a PIR call; the requests (the modules' files, the unshielded outputs by address), their refusals and their meter; the file `etag` |
 | `src/scan/` | The scan: a pool of workers over the CPU kernel, and the check a GPU passes before the WebGPU scan is used |
-| `src/send/` | A transfer: the coins and paths, the Dust fee, the node, a proof server's client, the address book |
+| `src/send/` | A transfer: the coins and paths, the unshielded outputs and their signature, the Dust fee, the node, a proof server's client, the address book |
 | `src/prove/` | The prover in the page: its worker, the proving material's download and checks, two test transactions of made-up keys |
 | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads) |
 | `scripts/` | A sync, a transfer and the page from the command line; the two scripts that copy the vendored parts in |
@@ -207,6 +238,13 @@ runs in a worker, one proof at a time, with its proving material read from the b
 each transaction. Details, Prover, shows the material, the threads and the time of the last proofs, and proves two
 test transactions of made-up keys ([docs/library.md](docs/library.md#the-prover-in-the-page)).
 
+**An unshielded transfer** runs the same steps with three differences. Step 2 is **Outputs and signature**: the
+unspent outputs of the wallet's address that pay the amount (the smallest that holds it, or the largest first), the
+payment to the recipient's unshielded address and the change back to the wallet's, signed with the key of the
+wallet's unshielded address, one signature an output spent. There is no root to check against the node, so step 4
+is left out. The only proof is the Dust spend's. The outputs spent show as sent, and are left out of what the next
+transfer can spend, until the server shows them spent or the chain stops taking the transfer.
+
 **What leaves the page**: to the node, its genesis and root questions and the proved transaction (for its verdict,
 then the submission); to the UmbraDB server, the sync's requests and none for the transfer; to no one, the coins'
 secret keys. With an external proof server chosen in Config, that server is given the transaction's parts with the
@@ -234,9 +272,10 @@ Every figure, with its date and what it ran against: [docs/measured.md](docs/mea
 
 ## Tests
 
-`npm test` runs 101 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
-of new heights and a transfer's pieces against a stand-in module and socket; the proving material's checks and the
-prover's handling of its worker. `npm run typecheck` checks the
+`npm test` runs 121 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
+of new heights and a transfer's pieces against a stand-in module and socket; the unshielded outputs, their topic and
+an unshielded transfer's offer and signatures against a mock of `mod-unshielded`; the proving material's checks and
+the prover's handling of its worker. `npm run typecheck` checks the
 types. Scripts sync a wallet from a real server in Node and in headless Chrome, compare its reading with a reference
 wallet's, and prove a transfer in the page for the node's verdict without submitting it. No test types a test
 wallet's words: a script reads them from an
@@ -262,7 +301,13 @@ environment variable and hands them to the wallet in memory. Each kind of test, 
 - **Run in Chrome on macOS only.** Without WebGPU the first sync's scan runs on the CPU's threads, about 40 times
   slower an entry.
 - **One wallet key** (account 0, index 0) and one server; a wallet that changes servers syncs from nothing.
-- **Not built**: unshielded Night, several token types in one transfer, a fee from two Dust coins when one does not
+- **Unshielded tokens were read from three local servers, not followed by a wallet.** Against UmbraDB pull request
+  151 at `f0b622d` on Preprod, Preview and Mainnet: every page of `outputs`, `changes`, the filtered subscription's
+  acknowledgement and frames with no message of the address; and test wallet A's unshielded outputs and balances on
+  Preprod (see `docs/tests.md`). A frame that carries the wallet's changes and an incomplete message were seen against
+  a mock only. No unshielded transfer was proved, given to a node for its verdict or submitted. In a page, the
+  unshielded card and Send's review were seen with made-up rows from a local stand-in, with no WebSocket.
+- **Not built**: several token types in one transfer, a fee from two Dust coins when one does not
   hold it, a history beyond where a coin was spent and the transfers this browser sent.
 - **Three token names**: a table of three Preprod test tokens; any other token type shows its first bytes and base
   units.

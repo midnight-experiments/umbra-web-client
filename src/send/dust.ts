@@ -114,6 +114,8 @@ export function payFeeWithDust(
     readonly from: FeeChain;
     readonly ttl: Date;
     readonly parameters: LedgerParameters;
+    /** The segment of the Dust intent: 1 by default; another one when `base` holds an intent of its own there. */
+    readonly segment?: number;
   },
 ): PaidTransaction {
   if (keys.dust === undefined || keys.dustPublicKey === undefined) throw new Error("the wallet holds no Dust key");
@@ -125,7 +127,7 @@ export function payFeeWithDust(
     const [, spend] = args.local.spend(keys.dust, coin, vFee, args.from.ctime);
     const intent = ledger.Intent.new(args.ttl);
     intent.dustActions = new ledger.DustActions("signature", "pre-proof", args.from.ctime, [spend], []);
-    const balancing = ledger.Transaction.fromParts(args.network).addIntent({ tag: "specific", value: 1 }, intent);
+    const balancing = ledger.Transaction.fromParts(args.network).addIntent({ tag: "specific", value: args.segment ?? 1 }, intent);
     const fee = erasedBase.merge(balancing.eraseProofs()).feesWithMargin(args.parameters, FEE_BLOCKS_MARGIN);
     if (vFee >= fee) return { transaction: args.base.merge(balancing), fee: vFee, rounds: round };
     vFee = fee;

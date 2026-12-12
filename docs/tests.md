@@ -7,7 +7,7 @@ test covers. The figures the tests gave are in [measured.md](measured.md).
 
 | Kind | Command | Needs |
 |---|---|---|
-| The unit tests, 101 in 14 files | `npm test` | Node 24; nothing running |
+| The unit tests, 121 in 15 files | `npm test` | Node 24; nothing running |
 | The types | `npm run typecheck` | Node 24 |
 | A wallet synced in Node against a real server | `scripts/headless-sync.ts` | An UmbraDB server; a test wallet's words |
 | The page in headless Chrome against a real server | `scripts/browser-sync.ts` | The dev server running, Chrome, an UmbraDB server; a test wallet's words; for a transfer proved in the page, a node and the proving material's source |
@@ -36,6 +36,7 @@ socket, with the routes as of a height, whose files grow with UmbraDB's fixture 
 | `public.test.ts` | 4 | An address's default in Config: the public one, the given one, or the page's forwarded path |
 | `send.test.ts` | 3 | A path's root from collapsed updates alone; the SCALE compact integers; the choice of coins |
 | `send-steps.test.ts` | 16 | A node that does not answer in its time; the four codes of a state the chain has moved past; what is said of a transfer that failed, was cancelled or was submitted; an amount as typed; the address book |
+| `unshielded.test.ts` | 20 | Against a mock of `mod-unshielded` (its two routes in pages, the frames of its topic, the address as Bech32m text and any other form refused `400`): every page of `outputs` as of the first page's height, then `changes`; the catch-up since the synced height, a row given twice held once; the address as text in a request, in the filter and in a message, with Mainnet's prefix; a frame that spends and creates applied with no request; a missed height, `incompleteResponse` and a reconnect read by `changes`; the outputs of a sent transfer marked, left out of what can be spent, freed when spent or expired; a server without the module or without the topic; a server that serves this module only (shielded and Dust not served, the topic followed alone); the offer a transfer builds (inputs, payment, change) and its signatures verified by the ledger, a wrong key refused |
 | `prover.test.ts` | 12 | The proving material: the ledger's 12 files; a download checked, kept with its source and resumed; a file missing, cut short, too long or of another hash names itself and keeps nothing; a file read by a prover is checked again and deleted when it no longer matches. The prover's worker, against a stand-in: started at the first proof, one proof at a time, given the material it asks for, ended by a stop or an error, started anew for another pool size. The estimate from the last proof of each circuit |
 
 ## Against a real server
@@ -60,6 +61,10 @@ node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --measure --
 # a transfer prepared and checked, not submitted (add --submit to send it); --amount is in base units
 node --env-file=<secrets file> --import tsx scripts/send.ts --to <shielded address> --token <64 hex> --amount 1 \
      --prover http://127.0.0.1:10573 --node ws://<node>:9944
+# the same for an unshielded token, from a server that serves mod-unshielded: the outputs it would spend, the fee,
+# the node's verdict; nothing is submitted
+node --env-file=<secrets file> --import tsx scripts/send.ts --unshielded --to <unshielded address> --token <64 hex> \
+     --amount 1 --prover http://127.0.0.1:10573 --node ws://<node>:9944
 # the page's Send sheet up to its review (Send now is never pressed), then the same transfer built, proved in the
 # page and checked through the page's hook: the node's verdict is asked and nothing is submitted
 node --env-file=<secrets file> --import tsx scripts/browser-sync.ts --screenshot results/page.png \
@@ -84,6 +89,34 @@ IPIR+SP client against its test server:
 scripts/import-universal-client.sh ../universal-gpu-reinspire-client   # into vendor/universal-client/
 scripts/test.sh                                                        # builds there, imports, Node and Chrome
 ```
+
+### Checked against a real `mod-unshielded`
+
+On 2026-12-11, read-only, against three local servers that run UmbraDB pull request 151 at `f0b622d` (the address as
+Bech32m text), with `d414308`'s client. The address asked for was 32 zero bytes, which holds outputs on all three
+chains, named as each network writes it (`mn_addr_preprod1…`, `mn_addr_preview1…`, `mn_addr1…`); no wallet's words
+were used for these.
+
+| | Preprod, height 3,762,639 | Preview, height 500,239 | Mainnet, height 3,842,652 |
+|---|---|---|---|
+| First read | 605 rows: 7 pages of `outputs`, then `changes` | 3,185 rows: 32 pages, then `changes` | 1,603 rows: 17 pages, then `changes` |
+| The rows | 256 token types, in creation order, one row a key, all unspent | 129 token types, the same; a value of 18,446,664,113,709,551,615 read exactly | 13 token types, the same |
+| Second read | `changes` since the height: no row | The same | The same |
+| The topic | The filtered subscription acknowledged with the height; no frame in 20 s (that chain's copy does not advance) | Acknowledged; 10 frames in 60 s at the next heights, each with no message of the address, applied | The same, 10 frames |
+
+Before the servers moved to `f0b622d`, the same reads with the client's earlier form (`c8fe4b4`, the address as `0x`
+hex) against the module's earlier build gave the same rows on all three. The earlier build refused the Bech32m text
+with `400 invalid-request`; the client then kept no row and no height, and gave the refusal as the read's error.
+
+A wallet, the same day: `scripts/headless-sync.ts --server http://127.0.0.1:10540 --syncs 2 --follow 20` with test
+wallet A's words. The unshielded half read 108 outputs in 3 requests at height 3,762,639 (104 of them spent, three
+token types, NIGHT among them), then `changes` with no row at the second sync. The shielded and Dust halves were
+refused `503 not-ready` (that server had published no height since it restarted, its chain not moving), which left
+the unshielded half's rows and balances as read: a failure of one half does not touch the other. The run stopped
+before following, so the wallet's own subscription was not seen there. The balances were not compared with another
+wallet's reading.
+
+Not seen on a real server: a frame with a message of the address, an incomplete message, a refusal of `since`.
 
 ## Checked by hand in a browser
 
@@ -120,7 +153,34 @@ syncing from the public Preprod server. Scripts written for the checks, not kept
 - **Logout** with nothing running, during a sync, and with a server that never answers (checked before the prover
   was added; not again since).
 
+2026-12-11, the app's browser pane, a new wallet of 24 words made in the page and deleted after, the page syncing
+from a local stand-in not kept in the repository: it answered `/mod-unshielded/v1/outputs` and `/changes` with made-up
+rows for any address and forwarded every other request to the public Preprod server; it had no WebSocket.
+
+- **The unshielded card and Send's review.** The Wallet screen's card showed NIGHT and a second token type with
+  their balances and, opened, each output as spent or unspent; an output the stand-in added a minute later showed
+  without a reload (the route read at an update, the socket being down). Receive showed the unshielded address. Send
+  offered the two unshielded tokens, refused the wallet's own address, and its review of 3 NIGHT showed the two
+  outputs it would spend (2.5 and 1), the change of 0.5 and the height the outputs were synced to. Details showed
+  the unshielded outputs' section. Send now was not pressed: the wallet held no Dust, and nothing was built.
+- **A server that serves `mod-unshielded` only** (the local Preview server at UmbraDB pull request 151's `f0b622d`,
+  through the dev server's `/umbra`), with a new wallet: the first sync passed, Dust and Shielded tokens showed
+  Unavailable, the unshielded card showed no output at height 501,769, the WebSocket connected, and the frames moved
+  that height to 501,785 with no request. No error in the console.
+- **The public Preprod server, which has no `mod-unshielded`**, asked directly: the route answered `404` with code
+  `not-found`, and the filtered subscription was answered `{ "type": "error", "error": { "code": "invalid-request" } }`
+  after the first subscription's acknowledgement, the connection left open. The server's height did not move during
+  the check, so no frame was seen after the refusal.
+
 ## Not covered
+
+- **Unshielded tokens against a real server, in part**: the routes, the filtered subscription and empty frames were
+  read from three local servers (see "Checked against a real `mod-unshielded`"); a frame with a message of the
+  wallet's address, `incompleteResponse`, and the wallet's own subscription on a server whose other modules answer
+  were seen against the mock only. No unshielded transfer went
+  through `draftTransfer` in a test: the Dust fee over a signed unshielded offer, its proof, the node's verdict and
+  the marking of the outputs at a submission have no unit test (`test/` has no stand-in `mod-dust`, prover or node).
+  In a page they were opened against made-up rows only (see "Checked by hand in a browser").
 
 - **A submission's failures at a real node**: an expired root, a submission never answered and a node that answers
   nothing were seen against a stand-in node only.

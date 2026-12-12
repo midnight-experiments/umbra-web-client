@@ -1,8 +1,9 @@
 /**
  * The page, in three tabs:
  *
- * - **Wallet**: at first a choice, a new wallet or an existing one restored from its mnemonic; then the Dust total and
- *   one row a shielded token (its coins on a click). The wallet's addresses are in the Receive sheet.
+ * - **Wallet**: at first a choice, a new wallet or an existing one restored from its mnemonic; then the Dust total,
+ *   one row a shielded token (its coins on a click) and one row an unshielded token (its outputs on a click). The
+ *   wallet's addresses are in the Receive sheet.
  * - **Details**: the last sync phase by phase (requests, PIR calls, bytes, time), every request the server received,
  *   the tables' and the held data's sizes, a measurement of the scan, the ledger parameters, the earlier syncs.
  * - **Config**: the server, the network and its genesis, the start date, the padding of the calls, the scan, what is
@@ -29,7 +30,7 @@ import { amountTyped, parseUnits } from "../send/amount.js";
 import { keptText, outcomeText } from "../send/outcome.js";
 import { MATERIAL_FILES, materialUrl } from "../prove/material.js";
 import type { TransferReview, TransferStep } from "../send/transfer.js";
-import { type ChainView, type CoinView, estimateProofs, type LastProof, type ProvingView, type SendPlan, type SentTransfer, type SyncReport, type WalletOptions } from "../wallet.js";
+import { type ChainView, type CoinView, estimateProofs, type LastProof, type OutputView, type ProvingView, type SendPlan, type SentTransfer, type SyncReport, type WalletOptions } from "../wallet.js";
 import type { Reply, Request, State } from "../worker.js";
 import { IndexedDbStorage } from "../storage/indexeddb.js";
 import { deleteUnder } from "../storage/storage.js";
@@ -40,6 +41,11 @@ const TOKENS: Record<string, { symbol: string; decimals: number }> = {
   "087d1d5d35316e7e25a1b069ac302742547d784f46410deb4d20266fd3ea9f1f": { symbol: "twETH", decimals: 18 },
   a5c902be8fff1a0c3f10a926b24c3eaa8a93215535915b5af47d2c6a59febab5: { symbol: "twUSDC", decimals: 6 },
   ccfdc19774aea0e419bc53a6e65e0d13792e858dde64c7383ca4586aebb96975: { symbol: "pssUSD", decimals: 6 },
+};
+
+/** The unshielded tokens the page names: Night, the ledger's native token, whose type is 32 zero bytes. */
+const UNSHIELDED_TOKENS: Record<string, { symbol: string; decimals: number }> = {
+  [`${"0".repeat(64)}`]: { symbol: "NIGHT", decimals: 6 },
 };
 
 /** The networks the page knows: the address prefix, and the genesis a manifest must name (empty: the server's is taken). */
@@ -171,7 +177,7 @@ interface SendState {
   /** What the node reported, in order. */
   statuses: string[];
   /** What the form asked for, and what it would spend: the review shows these. */
-  request: { type: string; amount: string; to: string } | undefined;
+  request: SendRequest | undefined;
   plan: SendPlan | undefined;
   /** The transfer being sent, once it is built: its fee, and its hash once it is proved. */
   review: TransferReview | undefined;
@@ -180,6 +186,13 @@ interface SendState {
   /** How it ended: the record of a transfer that was submitted, or the text of one that was not. */
   result: SentTransfer | undefined;
   failure: string;
+}
+/** A transfer as the Send form asks for it: `kind` only for an unshielded one, the amount in base units. */
+interface SendRequest {
+  kind?: "unshielded";
+  type: string;
+  amount: string;
+  to: string;
 }
 let openings = 0;
 const newSend = (): SendState => ({
@@ -427,6 +440,17 @@ function exactUnits(value: string, decimals: number): string {
 }
 
 const tokenOf = (type: string): { symbol: string; decimals: number } => TOKENS[type] ?? { symbol: `${type.slice(0, 8)}…`, decimals: 0 };
+const unshieldedTokenOf = (type: string): { symbol: string; decimals: number } => UNSHIELDED_TOKENS[type] ?? { symbol: `${type.slice(0, 8)}…`, decimals: 0 };
+/** A transfer's token: an unshielded token for an unshielded transfer, a shielded one otherwise. */
+const transferToken = (transfer: { readonly kind?: string; readonly type: string }): { symbol: string; decimals: number } => (transfer.kind === "unshielded" ? unshieldedTokenOf(transfer.type) : tokenOf(transfer.type));
+/**
+ * The Send form's token choice: a shielded token by its type, an unshielded one by `u:` and its type (the two kinds of
+ * token type are different sets, and a value of one could be a value of the other).
+ */
+const UNSHIELDED_CHOICE = "u:";
+const choiceOf = (value: string): { readonly kind: "shielded" | "unshielded"; readonly type: string } =>
+  value.startsWith(UNSHIELDED_CHOICE) ? { kind: "unshielded", type: value.slice(UNSHIELDED_CHOICE.length) } : { kind: "shielded", type: value };
+const choiceToken = (value: string): { symbol: string; decimals: number } => transferToken(choiceOf(value));
 const bytes = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} kB` : `${n} B`);
 /** Bytes sent and received as one figure in the unit of the larger: `0.42/1.34 MB U/D`. */
 function upDown(up: number, down: number): string {
@@ -603,6 +627,83 @@ function coinRows(coins: readonly CoinView[], decimals: number): string {
   return `<div class="folds coins">${lines}</div>`;
 }
 
+/**
+ * An unshielded token's outputs, one line each: the amount and whether it is spent. A click opens the output's other
+ * figures: where it was created and spent, and the intent hash and output number that name it.
+ */
+function outputRows(outputs: readonly OutputView[], decimals: number): string {
+  const lines = outputs
+    .map((o) => {
+      const key = `output:${o.intentHash}/${o.outputNo}`;
+      const open = ui.open.has(key);
+      const state = o.spent ? badge("spent") : o.sentIn !== undefined ? badge("sent, not seen yet", "warning") : badge("unspent", "success");
+      const cells: [string, string][] = [
+        ["Created at", `height ${int(o.height)}, transaction ${int(o.txIndex)}${o.blockTime === null ? "" : `, ${esc(o.blockTime.slice(0, 19).replace("T", " "))} UTC`}`],
+        ...(o.spentHeight === undefined ? [] : [["Spent at", `height ${int(o.spentHeight)}, transaction ${int(o.spentTransaction ?? 0)}`] as [string, string]]),
+        ["Output", `number ${int(o.outputNo)} of the intent`],
+        ["Intent hash", `<span class="mono break">${esc(o.intentHash)}</span>`],
+      ];
+      return `<div class="fold coin${o.spent ? " spent" : ""}">
+        <button class="row-button" type="button" data-action="toggle" data-key="${esc(key)}" aria-expanded="${open}">
+          <span class="fold-title amount">${units(o.value, decimals)}</span><span class="fold-value">${state}</span>${PLUS}
+        </button>
+        ${open ? `<div class="detail">${pairs(cells)}</div>` : ""}
+      </div>`;
+    })
+    .join("");
+  return `<div class="folds coins">${lines}</div>`;
+}
+
+/**
+ * The Wallet tab's card of unshielded tokens: one row a token type with its balance (the sum of the outputs with no
+ * spent height) and its outputs on a click. In place of the rows it says when the server does not serve them, when the
+ * last read failed, or that this wallet has no unshielded key.
+ */
+function unshieldedCard(s: State): string {
+  const u = s.view.unshielded;
+  if (u === null) {
+    return `<section class="card" id="unshielded">
+      <h2>Unshielded tokens</h2>
+      <p class="dim small">This wallet has no unshielded key: it was opened from a Zswap seed, which holds shielded keys only.</p>
+    </section>`;
+  }
+  const types = [...new Set(u.outputs.map((o) => o.type))];
+  const tokens = types
+    .map((type) => {
+      const t = unshieldedTokenOf(type);
+      const outputs = u.outputs.filter((o) => o.type === type);
+      const unspent = outputs.filter((o) => !o.spent);
+      const pending = unspent.filter((o) => o.sentIn !== undefined);
+      const balance = u.balances.find((b) => b.type === type)?.value ?? "0";
+      const key = `${UNSHIELDED_CHOICE}${type}`;
+      const open = ui.open.has(key);
+      return `<div class="token">
+        <button class="row-button" type="button" data-action="toggle" data-key="${esc(key)}" aria-expanded="${open}">
+          <span class="row-main"><span class="symbol">${esc(t.symbol)}</span><span class="small dim">${plural(unspent.length, "output")}${outputs.length > unspent.length ? `, ${int(outputs.length - unspent.length)} spent` : ""}${
+            pending.length > 0 ? `, ${int(pending.length)} sent and not seen yet` : ""
+          }</span></span>
+          <span class="amount-big">${units(balance, t.decimals)}</span>${PLUS}
+        </button>
+        ${open ? `<div class="detail">${outputRows(outputs, t.decimals)}<p class="dim small mono break">Token type ${esc(type)}</p></div>` : ""}
+      </div>`;
+    })
+    .join("");
+  const state =
+    u.served === false
+      ? `<p class="small" id="unshielded-not-served">This server does not serve unshielded tokens (its module <span class="mono">mod-unshielded</span> answers not found). The shielded tokens and the Dust are not affected.${u.outputs.length > 0 ? " The outputs below are what an earlier read held." : ""}</p>`
+      : u.problem !== null
+        ? `<p class="bad small break" id="unshielded-problem">The unshielded outputs could not be read: ${esc(u.problem)}${u.height === null ? "" : `. The outputs below are of height ${int(u.height)}`}.</p>`
+        : u.height === null
+          ? `<p class="dim small">Not read yet: a sync reads them.</p>`
+          : "";
+  const none = u.height !== null && types.length === 0 && u.served !== false ? `<p class="dim small">No unshielded output of this wallet's address at height ${int(u.height)}.</p>` : "";
+  const topic = u.served === true && u.topic === "refused" ? `<p class="dim small">The server refused the topic of new outputs: they are read again about every 10 seconds, and at each sync.</p>` : "";
+  return `<section class="card" id="unshielded">
+    <h2>Unshielded tokens</h2>
+    ${state}${none}${types.length === 0 ? "" : `<div class="tokens">${tokens}</div>`}${topic}
+  </section>`;
+}
+
 function chainRows(chains: readonly ChainView[]): string {
   return table(
     [["First coin", true], ["Night", true], ["Night state"], ["Coin now at", true], ["Fees paid", true], ["Check"], ["Worth, DUST", true]],
@@ -776,7 +877,13 @@ function walletTab(): string {
         <span class="overline">Dust</span>
         <p class="small">This wallet has no Dust key: it was opened from a Zswap seed, which holds shielded keys only. Its Dust is not read, and it cannot pay a fee.</p>
       </section>`
-      : `<section class="hero">
+      : v.served.dust === false
+        ? `<section class="hero" id="dust-unavailable">
+        <span class="overline">Dust</span>
+        <span class="big">Unavailable</span>
+        <p class="small dim">This server does not serve <span class="mono">mod-dust</span>: no Dust is read, and no fee can be paid.</p>
+      </section>`
+        : `<section class="hero">
         <button class="row-button" type="button" data-action="toggle" data-key="dust" aria-expanded="${ui.open.has("dust")}">
           <span class="row-main"><span class="overline">Dust</span><span class="big"><span id="dust-figure">${dustFigure(s)}</span> <span class="unit">DUST</span></span></span>
           <span class="row-side small">${plural(v.dust.chains.length, "chain")}${PLUS}</span>
@@ -810,19 +917,20 @@ function walletTab(): string {
     })
     .join("");
 
-  // A wallet with nothing synced yet shows its first sync, or why it failed, in place of balances of nothing.
-  if (v.shielded.height === null && (ui.running === "sync" || (ui.busy === "" && ui.syncFailure !== ""))) {
+  // A wallet with nothing synced yet shows its first sync, or why it failed, in place of balances of nothing. One whose
+  // server does not serve the shielded module shows its other parts.
+  if (v.shielded.height === null && v.served.shielded !== false && (ui.running === "sync" || (ui.busy === "" && ui.syncFailure !== ""))) {
     return `${words}${ui.running === "sync" ? firstSyncProgress(s) : firstSyncFailed(s)}${ui.notice ? `<section class="card"><p class="good small">${esc(ui.notice)}</p></section>` : ""}`;
   }
 
   // A problem or a notice shows on the screen itself; the sync's status is in the header.
   const messages = ui.error || ui.notice ? `<section class="card">${ui.error ? `<p class="bad small">${esc(ui.error)}</p>` : ""}${ui.notice ? `<p class="good small">${esc(ui.notice)}</p>` : ""}</section>` : "";
   return `${pendingBanner(s)}${words}${dust}${messages}
-  <section class="card">
+  <section class="card" id="shielded-card">
     <h2>Shielded tokens</h2>
-    ${types.length === 0 ? `<p class="dim small">No shielded coin found${v.shielded.height === null ? " yet" : ""}.</p>` : `<div class="tokens">${tokens}</div>`}
+    ${v.served.shielded === false ? `<p class="big">Unavailable</p><p class="small dim">This server does not serve <span class="mono">mod-shielded</span>.</p>` : types.length === 0 ? `<p class="dim small">No shielded coin found${v.shielded.height === null ? " yet" : ""}.</p>` : `<div class="tokens">${tokens}</div>`}
     ${unreadSpends ? `<div class="actions"><button type="button" data-action="history" ${ui.busy ? "disabled" : ""} title="Reads the nullifier table: it shows the server that this wallet holds a spent coin">Read where coins were spent</button></div>` : ""}
-  </section>`;
+  </section>${unshieldedCard(s)}`;
 }
 
 // ── the Details tab ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -972,7 +1080,9 @@ function frameRows(k: NonNullable<State["view"]["socket"]>): FoldedRow[] {
       ...(outcomes.length === 0 ? {} : { under: esc(outcomes.join(", ")) }),
       cells: f.messages.flatMap((m): [string, string][] => {
         const topic = m.topic.replace(/^mod-/, "").replace(/\.generations$/, "");
-        return [[`${topic}: result`, esc(m.outcome)], ...Object.entries(m.entries).map(([name, size]): [string, string] => [`${topic}: ${name}`, size === 0 ? "empty" : bytes(size)])];
+        // The unshielded topic's entries are rows, not bytes of a file.
+        const rows = m.topic === "mod-unshielded.changes";
+        return [[`${topic}: result`, esc(m.outcome)], ...Object.entries(m.entries).map(([name, size]): [string, string] => [`${topic}: ${name}`, size === 0 ? (rows ? "none" : "empty") : rows ? plural(size, "row") : bytes(size)])];
       }),
       ...(f.messages.length === 0
         ? {
@@ -1053,9 +1163,10 @@ const TRANSFER_STATE: Readonly<Record<SentTransfer["status"], readonly [string, 
 
 /** What the syncs since a transfer found of its coins; empty for one that marked no coin. */
 function settledText(r: SentTransfer): string {
-  if (r.settled === "spent") return "A sync saw its coins spent.";
-  if (r.settled === "expired") return "Not seen spent before the chain stopped taking it: its coins are free again.";
-  return r.status === "refused" || (r.status === "unknown" && r.inBlock === undefined) ? "" : "Its coins show as sent until a sync sees them spent.";
+  const what = r.kind === "unshielded" ? "outputs" : "coins";
+  if (r.settled === "spent") return `A sync saw its ${what} spent.`;
+  if (r.settled === "expired") return `Not seen spent before the chain stopped taking it: its ${what} are free again.`;
+  return r.status === "refused" || (r.status === "unknown" && r.inBlock === undefined) ? "" : `Its ${what} show as sent until a sync sees them spent.`;
 }
 
 /** "Transfers sent", there whether or not one was: each with the node's verdict, the coins it spends and what the syncs since found. */
@@ -1067,7 +1178,7 @@ function transfersSection(s: State): string {
       : `<div class="folds">${[...sent]
           .reverse()
           .map((r, i) => {
-            const t = tokenOf(r.type);
+            const t = transferToken(r);
             const key = `sent:${sent.length - 1 - i}`;
             const open = ui.open.has(key);
             const [state, tone] = TRANSFER_STATE[r.status];
@@ -1076,7 +1187,9 @@ function transfersSection(s: State): string {
               ["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`],
               ["Fee", `${units(r.fee, 15)} DUST`],
               ["Height", height === undefined ? "none" : `${int(height.height)}${r.toInBlockMs === undefined ? "" : `, in a block after ${ms(r.toInBlockMs)}`}${r.toFinalizedMs === undefined ? "" : `, final after ${ms(r.toFinalizedMs)}`}`],
-              ["Coins it spends", r.positions === undefined ? "not kept" : `${r.positions.map(int).join(", ")}${r.change === undefined || r.change === null ? "" : `; change ${units(r.change, t.decimals)}`}`],
+              r.kind === "unshielded"
+                ? ["Outputs it spends", `${(r.outputs ?? []).map((o) => `<span class="mono break">${esc(o.slice(0, 16))}…/${esc(o.split("/")[1] ?? "")}</span>`).join(", ")}${r.change === undefined || r.change === null ? "" : `; change ${units(r.change, t.decimals)}`}`]
+                : ["Coins it spends", r.positions === undefined ? "not kept" : `${r.positions.map(int).join(", ")}${r.change === undefined || r.change === null ? "" : `; change ${units(r.change, t.decimals)}`}`],
               ["Sent", `${esc(r.at.slice(0, 19).replace("T", " "))} UTC`],
               ["Transaction hash", `<span class="mono break">${esc(r.hash)}</span>`],
             ];
@@ -1089,8 +1202,28 @@ function transfersSection(s: State): string {
             </div>`;
           })
           .join("")}</div>
-        <p class="small dim">A transfer is built from what the last sync holds, with no request to the private-sync server: the coins' paths, and a Dust coin's two paths for the fee. Its proofs are made by the prover in this page, or at the proof server when Config sets one; the node receives the finished transaction.</p>`,
+        <p class="small dim">A transfer is built from what the last sync holds, with no request to the private-sync server: the coins' paths (or, for an unshielded transfer, the outputs' rows and a signature of the unshielded key), and a Dust coin's two paths for the fee. Its proofs are made by the prover in this page, or at the proof server when Config sets one; the node receives the finished transaction.</p>`,
   );
+}
+
+/** "Unshielded outputs": what the wallet holds of `mod-unshielded`, how it was read last, and the topic's state. */
+function unshieldedSection(s: State): string {
+  const u = s.view.unshielded;
+  const under = u === null ? "No unshielded key" : u.served === false ? "Not served by this server" : u.height === null ? "Not read yet" : `${plural(u.outputs.length, "output")} at height ${int(u.height)}`;
+  return section("unshielded", "Unshielded outputs", under, () => {
+    if (u === null) return `<p class="small dim">This wallet was opened from a Zswap seed: it has no unshielded address.</p>`;
+    const last = u.lastRead;
+    return `${pairs([
+      ["Address asked by", `<span class="mono break">0x${esc(u.address)}</span>`],
+      ["Served by this server", u.served === null ? "not known yet" : u.served ? "yes" : "no: its routes answer not found"],
+      ["Synced to height", u.height === null ? "–" : int(u.height)],
+      ["Outputs held", `${int(u.outputs.length)}, ${int(u.outputs.filter((o) => !o.spent).length)} unspent`],
+      ["Last read", last === null ? "none in this session" : `${clock(last.at)}: ${last.kind === "outputs" ? "every output, then the changes since" : "the changes since the synced height"}, ${plural(last.rows, "row")} in ${plural(last.pages, "page")}`],
+      ["Topic", u.topic === "subscribed" ? (u.inStep ? "subscribed, in step" : "subscribed, being put in step") : u.topic === "refused" ? "refused by the server" : "not subscribed"],
+    ])}
+    ${u.problem === null ? "" : `<p class="bad small break">${esc(u.problem)}</p>`}
+    <p class="small dim">The server is asked for the outputs of this address in the clear: an unshielded address and its outputs are public on chain. Nothing of the shielded tokens or the Dust is in these requests.</p>`;
+  });
 }
 
 const TEST_TONE: Readonly<Record<ProvingView["tests"][number]["state"], string>> = { waiting: "", running: "accent", done: "success", failed: "warning", stopped: "" };
@@ -1200,7 +1333,7 @@ function detailsTab(): string {
         ${all.length > EARLIER_SHOWN ? `<div class="actions"><button type="button" data-action="sheet" data-sheet="syncs">See all ${plural(all.length, "sync")}</button></div>` : ""}`,
   );
 
-  return syncSection(s, true) + syncSection(s, false) + updateSection(s) + socketSection(s) + transfersSection(s) + proverSection(s) + sizes + scan + parameters + earlier;
+  return syncSection(s, true) + syncSection(s, false) + updateSection(s) + socketSection(s) + unshieldedSection(s) + transfersSection(s) + proverSection(s) + sizes + scan + parameters + earlier;
 }
 
 // ── the Config tab ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -1235,6 +1368,18 @@ async function getText(url: string): Promise<string> {
   }
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.text();
+}
+
+/** A GET's status and text, for an answer whose status says something (a `404` of a module not served). */
+async function getStatus(url: string): Promise<{ readonly status: number; readonly text: string }> {
+  let response: Response;
+  try {
+    response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
+  } catch (error) {
+    if ((error as Error).name === "TimeoutError") throw new Error(`no answer in ${TEST_TIMEOUT_MS / 1000} s`);
+    throw new Error(`unreachable, or the browser was not allowed to read the answer${elsewhere(url) ? " (a server on another origin must allow this page: for UmbraDB, its apiCorsOrigins setting)" : ""}`);
+  }
+  return { status: response.status, text: await response.text() };
 }
 
 /** A WebSocket opened for one exchange: `run` sends and reads, and ends it with `done` or `fail`. Closed in every case. */
@@ -1276,7 +1421,10 @@ const sameGenesis = (found: string, expected: string): string => {
   return "genesis as expected";
 };
 
-/** The UmbraDB server: the ledger parameters, each sync module's manifest, and a subscription to the topics. */
+/**
+ * The UmbraDB server: the ledger parameters, which of the wallet's modules it serves (`404`: not served), and a
+ * subscription to a topic of one it serves. It fails only when it answers no module of the wallet's.
+ */
 async function testServer(base: string, genesis: string): Promise<string> {
   const root = base.trim().replace(/\/+$/, "");
   const json = <T>(text: string, what: string): T => {
@@ -1287,18 +1435,33 @@ async function testServer(base: string, genesis: string): Promise<string> {
     }
   };
   const parameters = json<{ height?: string }>(await getText(`${root}/core-ledger-parameters/v1/parameters`), "the ledger parameters");
-  const shielded = json<{ genesis?: string; height?: number }>(await getText(`${root}/mod-shielded/manifest`), "mod-shielded");
-  const parts = [`height ${int(Number(parameters.height ?? shielded.height))}`, sameGenesis(shielded.genesis ?? "", genesis), "mod-shielded answers"];
-  try {
-    json(await getText(`${root}/mod-dust/manifest`), "mod-dust");
-    parts.push("mod-dust answers");
-  } catch (error) {
-    parts.push(`no mod-dust (${(error as Error).message})`);
-  }
+  const parts = parameters.height === undefined ? [] : [`height ${int(Number(parameters.height))}`];
+  /** A module's answer: undefined when it is not served (`404`); any other failure is the test's. */
+  const module = async <T>(path: string, what: string, served: (status: number) => boolean = (status) => status === 200): Promise<T | null | undefined> => {
+    const status = await getStatus(`${root}/${path}`);
+    if (status.status === 404) return undefined;
+    if (!served(status.status)) throw new Error(`${what}: HTTP ${status.status}`);
+    return status.status === 200 ? json<T>(status.text, what) : null;
+  };
+  const shielded = await module<{ genesis?: string }>("mod-shielded/manifest", "mod-shielded");
+  if (shielded) parts.push(sameGenesis(shielded.genesis ?? "", genesis), "mod-shielded answers");
+  else parts.push("no mod-shielded (shielded tokens unavailable)");
+  const dust = await module("mod-dust/manifest", "mod-dust");
+  parts.push(dust === undefined ? "no mod-dust (Dust unavailable)" : "mod-dust answers");
+  // A request with no address: the module refuses it `400`, which says it is served.
+  const unshielded = await module("mod-unshielded/v1/outputs", "mod-unshielded", (status) => status === 400 || status === 200);
+  parts.push(unshielded === undefined ? "no mod-unshielded" : "mod-unshielded answers");
+  if (shielded === undefined && dust === undefined && unshielded === undefined) throw new Error(`${parts.join("; ")}: it serves none of the wallet's modules`);
+  // The WebSocket: a topic of a module it serves, or, with only mod-unshielded, the socket's opening (its topic takes
+  // the wallet's address, which this test does not have).
+  const topic = shielded !== undefined ? "mod-shielded.generations" : dust !== undefined ? "mod-dust.generations" : undefined;
   const url = new URL(root, location.href).href.replace(/^http/, "ws");
   try {
     await withSocket<void>(url, (socket, done, fail) => {
-      socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "subscribe", topics: ["mod-shielded.generations"] })));
+      socket.addEventListener("open", () => {
+        if (topic === undefined) done();
+        else socket.send(JSON.stringify({ type: "subscribe", topics: [topic] }));
+      });
       socket.addEventListener("message", (event) => {
         try {
           if ((JSON.parse(String(event.data)) as { type?: string }).type === "subscribed") done();
@@ -1310,7 +1473,7 @@ async function testServer(base: string, genesis: string): Promise<string> {
   } catch (error) {
     throw new Error(`${parts.join("; ")}; but the topics' WebSocket at ${url}: ${(error as Error).message}`);
   }
-  parts.push("the topics' WebSocket subscribes");
+  parts.push(topic === undefined ? "the topics' WebSocket opens" : "the topics' WebSocket subscribes");
   return parts.join("; ");
 }
 
@@ -1562,6 +1725,19 @@ function shieldedAddressProblem(text: string, network: string): string | undefin
   }
 }
 
+/** Whether `text` is an unshielded address of `network`: bech32m, the network's prefix, 32 bytes. */
+function unshieldedAddressProblem(text: string, network: string): string | undefined {
+  const prefix = network === "mainnet" ? "mn_addr" : `mn_addr_${network}`;
+  try {
+    const decoded = bech32m.decode(text.trim() as `${string}1${string}`, false);
+    if (decoded.prefix !== prefix) return `The address is not an unshielded address of ${NETWORKS[network]?.label ?? network} (it starts with ${decoded.prefix}).`;
+    if (bech32m.fromWords(decoded.words).length !== 32) return "The address does not hold an unshielded address's 32 bytes.";
+    return undefined;
+  } catch {
+    return "The address is not a Midnight address.";
+  }
+}
+
 function receiveSheet(s: State): string {
   const a = s.view.addresses;
   const block = (name: string, what: string, address: string | null): string =>
@@ -1576,7 +1752,11 @@ function receiveSheet(s: State): string {
   return `<h2>Receive</h2>
     <p class="small dim">Each kind of asset has an address of its own. Give the sender the one for what is sent.</p>
     ${block("Shielded", "Shielded tokens. What arrives shows here after the next sync.", a.shielded)}
-    ${block("Unshielded", "Night and other unshielded tokens. This wallet does not read them yet: what arrives here is not shown.", a.unshielded)}
+    ${block(
+      "Unshielded",
+      s.view.unshielded?.served === false ? "Night and other unshielded tokens. This server does not serve them: what arrives here is not shown." : "Night and other unshielded tokens. What arrives shows on the Wallet screen as its block is committed.",
+      a.unshielded,
+    )}
     ${block("Dust", "The address Night is registered to, for the Dust it generates. Dust itself is not sent from wallet to wallet.", a.dust)}`;
 }
 
@@ -1661,7 +1841,25 @@ function spendableCoins(s: State, type: string): CoinView[] {
   return s.view.shielded.coins.filter((c) => c.type === type && !c.spent && c.sentIn === undefined && c.pathHeight !== undefined && c.pathHeight === height);
 }
 
-const sum = (coins: readonly CoinView[]): bigint => coins.reduce((n, c) => n + BigInt(c.value), 0n);
+const sum = (coins: readonly { readonly value: string }[]): bigint => coins.reduce((n, c) => n + BigInt(c.value), 0n);
+
+/** The outputs of `type` an unshielded transfer can spend now: unspent, and not in a transfer already sent. */
+function spendableOutputs(s: State, type: string): OutputView[] {
+  return (s.view.unshielded?.outputs ?? []).filter((o) => o.type === type && !o.spent && o.sentIn === undefined);
+}
+
+/** What the wallet can send now of a token choice of the Send form, in base units. */
+function availableOf(s: State, choice: string): bigint {
+  const { kind, type } = choiceOf(choice);
+  return kind === "unshielded" ? sum(spendableOutputs(s, type)) : sum(spendableCoins(s, type));
+}
+
+/** The Send form's token choices: the shielded tokens with an unspent coin, then the unshielded ones with an unspent output. */
+function sendChoices(s: State): string[] {
+  const shielded = [...new Set(s.view.shielded.coins.filter((c) => !c.spent).map((c) => c.type))];
+  const unshielded = [...new Set((s.view.unshielded?.outputs ?? []).filter((o) => !o.spent).map((o) => `${UNSHIELDED_CHOICE}${o.type}`))];
+  return [...shielded, ...unshielded];
+}
 const shortAddress = (address: string): string => (address.length > 40 ? `${address.slice(0, 26)}…${address.slice(-8)}` : address);
 const STEP_TONE: Readonly<Record<TransferStep["state"], string>> = { waiting: "", running: "accent", done: "success", failed: "warning", cancelled: "" };
 /** A transfer's steps as an open list: one row a step, its time once it ended, its state and its note. */
@@ -1754,19 +1952,34 @@ function sendSheet(s: State): string {
 
   if (send.phase === "review" && send.plan !== undefined) {
     const plan = send.plan;
-    const t = tokenOf(plan.type);
+    const t = transferToken(plan);
     const p = v.send.proving;
     const noNode = v.send.node === null;
+    const plain = plan.kind === "unshielded";
     return `<h2>Review</h2>
       <div class="send-figure"><span class="value">${units(plan.amount, t.decimals)}</span><span class="unit">${esc(t.symbol)}</span></div>
-      ${pairs([
-        ["To", `<span class="mono break">${esc(shortAddress(plan.to))}</span>`],
-        ["Coins spent", `${plural(plan.inputs.length, "coin")} of ${units(plan.inputs.reduce((n, i) => n + BigInt(i.value), 0n).toString(), t.decimals)}`],
-        ["Change back to this wallet", plan.change === null ? "none" : units(plan.change, t.decimals)],
-        ["Root stated", plan.rootHeight === null ? "known after a sync" : `of height ${int(plan.rootHeight)}`],
-      ])}
-      <h3>The coins it would spend</h3>
-      ${pairs(plan.inputs.map((i): [string, string] => [`Coin at position ${int(i.position)}`, `${units(i.value, t.decimals)} ${esc(t.symbol)}`]))}
+      ${pairs(
+        plain
+          ? [
+              ["To", `<span class="mono break">${esc(shortAddress(plan.to))}</span>`],
+              ["Outputs spent", `${plural(plan.outputs.length, "output")} of ${units(sum(plan.outputs).toString(), t.decimals)}`],
+              ["Change back to this wallet", plan.change === null ? "none" : units(plan.change, t.decimals)],
+              ["Outputs synced to", plan.rootHeight === null ? "known after a sync" : `height ${int(plan.rootHeight)}`],
+              ["Signed with", "this wallet's unshielded key"],
+            ]
+          : [
+              ["To", `<span class="mono break">${esc(shortAddress(plan.to))}</span>`],
+              ["Coins spent", `${plural(plan.inputs.length, "coin")} of ${units(sum(plan.inputs).toString(), t.decimals)}`],
+              ["Change back to this wallet", plan.change === null ? "none" : units(plan.change, t.decimals)],
+              ["Root stated", plan.rootHeight === null ? "known after a sync" : `of height ${int(plan.rootHeight)}`],
+            ],
+      )}
+      <h3>The ${plain ? "outputs" : "coins"} it would spend</h3>
+      ${pairs(
+        plain
+          ? plan.outputs.map((o): [string, string] => [`Output ${int(o.outputNo)} of <span class="mono">${esc(o.intentHash.slice(0, 12))}…</span>`, `${units(o.value, t.decimals)} ${esc(t.symbol)}`])
+          : plan.inputs.map((i): [string, string] => [`Coin at position ${int(i.position)}`, `${units(i.value, t.decimals)} ${esc(t.symbol)}`]),
+      )}
       <h3>${p.kind === "server" ? "At the proof server" : "In this page"}</h3>
       <div id="send-proving">${provingNote(p, plan.proofs)}</div>
       ${noNode ? `<p class="bad small">No node is set: a transfer is submitted to the node set in Config.</p>` : ""}
@@ -1779,7 +1992,7 @@ function sendSheet(s: State): string {
 
   if (send.phase === "sending" && send.request !== undefined) {
     const r = send.review;
-    const t = tokenOf(send.request.type);
+    const t = transferToken(send.request);
     // Until the node is handed the transaction (the step Submit) the transfer can still be stopped.
     const submitting = send.steps.some((step) => step.step === "Submit");
     return `<h2>Sending</h2>
@@ -1804,7 +2017,7 @@ function sendSheet(s: State): string {
 
   if (send.phase === "done" && send.result !== undefined) {
     const r = send.result;
-    const t = tokenOf(r.type);
+    const t = transferToken(r);
     const ok = r.status === "finalized" || r.status === "in block";
     const title = r.status === "finalized" ? "Sent" : r.status === "in block" ? "In a block" : r.status === "refused" ? "Not sent" : "Not confirmed";
     return `<h2>${title}</h2>
@@ -1836,16 +2049,19 @@ function sendSheet(s: State): string {
   }
 
   if (send.book) return addressBookList(s);
-  const types = [...new Set(v.shielded.coins.filter((c) => !c.spent).map((c) => c.type))];
-  if (types.length === 0) return `<h2>Send</h2><div id="send-sync">${sendSyncNote()}</div><p class="dim">This wallet holds no shielded token to send.</p>`;
+  const types = sendChoices(s);
+  if (types.length === 0) return `<h2>Send</h2><div id="send-sync">${sendSyncNote()}</div><p class="dim">This wallet holds no shielded or unshielded token to send.</p>`;
   const chosen = types.includes(send.type) ? send.type : types[0]!;
-  const book = addressBookEntries(v.addresses.shielded, v.network);
+  // The address book holds shielded addresses: it is offered for a shielded token only.
+  const plain = choiceOf(chosen).kind === "unshielded";
+  const book = plain ? [] : addressBookEntries(v.addresses.shielded, v.network);
+  const prefix = `${plain ? "mn_addr" : "mn_shield-addr"}${v.network === "mainnet" ? "" : `_${v.network}`}`;
   return `<h2>Send</h2>
     <div id="send-sync">${sendSyncNote()}</div>
     <label for="send-token">Token</label>
     <select id="send-token">${tokenOptions(s, types, chosen)}</select>
-    <label for="send-address">To (a shielded address)</label>
-    <div class="address-row"><textarea id="send-address" class="mono" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mn_shield-addr_${esc(v.network)}1…">${esc(send.address)}</textarea>${
+    <label for="send-address" id="send-address-label">To (${plain ? "an unshielded" : "a shielded"} address)</label>
+    <div class="address-row"><textarea id="send-address" class="mono" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(prefix)}1…">${esc(send.address)}</textarea>${
       book.length === 0 ? "" : `<button class="small" type="button" data-action="address-book" aria-label="Address book" title="Address book">${BOOK}</button>`
     }</div>
     <label for="send-amount">Amount</label>
@@ -1859,8 +2075,8 @@ function sendSheet(s: State): string {
 function tokenOptions(s: State, types: readonly string[], chosen: string): string {
   return types
     .map((type) => {
-      const t = tokenOf(type);
-      return `<option value="${esc(type)}" ${type === chosen ? "selected" : ""}>${esc(t.symbol)}: ${units(sum(spendableCoins(s, type)).toString(), t.decimals)} available</option>`;
+      const t = choiceToken(type);
+      return `<option value="${esc(type)}" ${type === chosen ? "selected" : ""}>${esc(t.symbol)}${choiceOf(type).kind === "unshielded" ? " (unshielded)" : ""}: ${units(availableOf(s, type).toString(), t.decimals)} available</option>`;
     })
     .join("");
 }
@@ -1883,7 +2099,7 @@ function drawSendSync(): void {
   const body = document.querySelector<HTMLElement>("#sheet .panel-body");
   if (body === null || ui.sheet !== "send" || s === undefined || ui.send.phase !== "form" || ui.send.book) return;
   const token = body.querySelector<HTMLSelectElement>("#send-token");
-  const types = [...new Set(s.view.shielded.coins.filter((c) => !c.spent).map((c) => c.type))];
+  const types = sendChoices(s);
   // The form came or went with the sync's coins: nothing is typed in the one drawn, so it is drawn whole.
   if ((token === null) !== (types.length === 0)) {
     drawSend();
@@ -1924,22 +2140,28 @@ function openSend(): void {
 }
 
 /** Reads the Send form and says what is wrong with it, or returns the transfer it asks for (the amount in base units). */
-function readSendForm(s: State): { type: string; amount: string; to: string } | string {
+function readSendForm(s: State): SendRequest | string {
   const v = s.view;
   const send = ui.send;
   send.type = (document.getElementById("send-token") as HTMLSelectElement).value;
   send.address = (document.getElementById("send-address") as HTMLTextAreaElement).value;
   send.amount = (document.getElementById("send-amount") as HTMLInputElement).value;
-  const t = tokenOf(send.type);
-  const addressProblem = send.address.trim() === "" ? "Give the address to send to." : shieldedAddressProblem(send.address, v.network);
+  const { kind, type } = choiceOf(send.type);
+  const plain = kind === "unshielded";
+  const t = choiceToken(send.type);
+  const addressProblem = send.address.trim() === "" ? "Give the address to send to." : plain ? unshieldedAddressProblem(send.address, v.network) : shieldedAddressProblem(send.address, v.network);
   if (addressProblem !== undefined) return addressProblem;
-  if (send.address.trim() === v.addresses.shielded) return "That is this wallet's own address.";
+  if (send.address.trim() === (plain ? v.addresses.unshielded : v.addresses.shielded)) return "That is this wallet's own address.";
   const amount = parseUnits(send.amount, t.decimals);
   if (amount === undefined || amount <= 0n) return `Give an amount of ${t.symbol}${t.decimals > 0 ? `, with at most ${t.decimals} decimals` : ", a whole number of base units"}.`;
-  const available = sum(spendableCoins(s, send.type));
-  if (amount > available) return `The wallet can send ${units(available.toString(), t.decimals)} ${t.symbol} now${available < BigInt(v.shielded.balances.find((b) => b.type === send.type)?.value ?? "0") ? " (the rest waits for a sync)" : ""}.`;
+  const available = availableOf(s, send.type);
+  const balance = BigInt((plain ? v.unshielded?.balances : v.shielded.balances)?.find((b) => b.type === type)?.value ?? "0");
+  if (amount > available) return `The wallet can send ${units(available.toString(), t.decimals)} ${t.symbol} now${available < balance ? (plain ? " (the rest is in a transfer sent and not seen yet)" : " (the rest waits for a sync)") : ""}.`;
   if (v.dust === null) return "This wallet has no Dust key: it cannot pay a fee.";
-  return { type: send.type, amount: amount.toString(), to: send.address.trim() };
+  if (v.served.dust === false) return "Dust is unavailable on this server (it does not serve mod-dust): the fee cannot be paid.";
+  if (!plain && v.served.shielded === false) return "Shielded tokens are unavailable on this server (it does not serve mod-shielded).";
+  if (plain && v.unshielded?.served === false) return "This server does not serve unshielded tokens: the wallet cannot tell which outputs are unspent.";
+  return { ...(plain ? { kind: "unshielded" as const } : {}), type, amount: amount.toString(), to: send.address.trim() };
 }
 
 /** Draws the Send sheet's content again, where it is open. */
@@ -2025,7 +2247,7 @@ async function confirmSend(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 2000 : 6000));
     if (ui.busy !== "") continue;
     await run("Syncing…", { method: "sync" });
-    if (!ui.state?.view.shielded.coins.some((c) => c.sentIn === hash)) break;
+    if (!ui.state?.view.shielded.coins.some((c) => c.sentIn === hash) && !ui.state?.view.unshielded?.outputs.some((o) => o.sentIn === hash)) break;
   }
 }
 
@@ -2255,8 +2477,8 @@ async function act(action: string, target: HTMLElement): Promise<void> {
       return;
     case "send-max": {
       const type = (document.getElementById("send-token") as HTMLSelectElement).value;
-      const available = ui.state === undefined ? 0n : sum(spendableCoins(ui.state, type));
-      (document.getElementById("send-amount") as HTMLInputElement).value = exactUnits(available.toString(), tokenOf(type).decimals);
+      const available = ui.state === undefined ? 0n : availableOf(ui.state, type);
+      (document.getElementById("send-amount") as HTMLInputElement).value = exactUnits(available.toString(), choiceToken(type).decimals);
       return;
     }
     case "send":
@@ -2480,6 +2702,8 @@ document.addEventListener("change", (event) => {
     const genesis = document.getElementById("c-genesis") as HTMLInputElement | null;
     if (genesis !== null) genesis.value = NETWORKS[el.value]?.genesis ?? "";
   }
+  // A token of the other kind picked in Send takes an address of that kind: the form is drawn again, with what is typed.
+  if (el instanceof HTMLSelectElement && el.id === "send-token" && ui.send.phase === "form") drawSend();
   // The prover picked in Config shows its own fields: the proof server's address, or the material's source and the threads.
   if (el instanceof HTMLSelectElement && el.dataset.config === "proving") {
     for (const field of document.querySelectorAll<HTMLElement>("#config-form [data-proving]")) field.hidden = field.dataset.proving !== el.value;
