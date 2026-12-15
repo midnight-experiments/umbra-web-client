@@ -4,15 +4,16 @@
  * here.
  */
 
+import type { MaterialCall } from "../prove/circuits.js";
 import type { BalanceReview } from "../send/balance.js";
 import { deleteStoredWallet } from "../storage/indexeddb.js";
-import { type Config, walletOptions } from "../ui/config.js";
+import { circuitSettings, type Config, walletOptions } from "../ui/config.js";
 import { type WalletWorker, WorkerError } from "../ui/worker-client.js";
 import type { WalletView } from "../wallet.js";
 import type { State } from "../worker.js";
 import { ConnectorError } from "./bridge.js";
 import { isErrorCode } from "./protocol.js";
-import type { ConnectorWallet, TransferOrder } from "./service.js";
+import type { CircuitCall, ConnectorWallet, TransferOrder } from "./service.js";
 
 /** Asks the user for the wallet's words; undefined when the user closes the screen. `problem` says why it asks again. */
 export type AskWords = (problem: string) => Promise<string | undefined>;
@@ -82,7 +83,10 @@ export class WorkerWallet implements ConnectorWallet {
       if (session !== this.#session) throw new ConnectorError("Disconnected", "the wallet was logged out");
       const c = this.#options.config();
       try {
-        const answer = await this.#worker.ask({ method: "open", server: c.server.trim(), secret, persist: c.persist, scanner: c.scanner, options: walletOptions(c) });
+        // The frame's storage is the dApp page's partition, which may hold none of the proving material: the prover
+        // fetches each file from Config's source when it first needs it.
+        const options = { ...walletOptions(c), ...(c.material.trim() === "" ? {} : { material: c.material.trim() }) };
+        const answer = await this.#worker.ask({ method: "open", server: c.server.trim(), secret, persist: c.persist, scanner: c.scanner, options });
         if (session !== this.#session) throw new ConnectorError("Disconnected", "the wallet was logged out");
         this.#state = answer.state;
         break;
@@ -113,9 +117,9 @@ export class WorkerWallet implements ConnectorWallet {
     })();
   }
 
-  async #ask(request: Parameters<WalletWorker["ask"]>[0]): Promise<Awaited<ReturnType<WalletWorker["ask"]>>> {
+  async #ask(request: Parameters<WalletWorker["ask"]>[0], transfer: Transferable[] = []): Promise<Awaited<ReturnType<WalletWorker["ask"]>>> {
     if (!this.isOpen) throw new ConnectorError("Disconnected", "the wallet is not open");
-    return this.#worker.ask(request);
+    return this.#worker.ask(request, transfer);
   }
 
   async view(): Promise<WalletView> {
@@ -194,6 +198,40 @@ export class WorkerWallet implements ConnectorWallet {
 
   async releaseHolds(): Promise<void> {
     await this.#ask({ method: "release-holds" });
+  }
+
+  /** The bytes cross to the worker transferred: nothing of them stays in this page. */
+  async giveCircuitMaterial(key: string, location: string, call: MaterialCall, bytes: Uint8Array): Promise<void> {
+    const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
+    try {
+      await this.#ask({ method: "circuit-material", key, location, call, bytes: own }, [own.buffer]);
+    } catch (error) {
+      throw connectorError(error);
+    }
+  }
+
+  async checkCircuit(request: CircuitCall): Promise<(bigint | undefined)[]> {
+    try {
+      const answer = await this.#ask({ method: "circuit-check", ...request, settings: circuitSettings(this.#options.config()) }, [request.preimage.buffer]);
+      if (answer.checked === undefined) throw new Error("the wallet gave no check");
+      return [...answer.checked];
+    } catch (error) {
+      throw connectorError(error);
+    }
+  }
+
+  async proveCircuit(request: CircuitCall & { readonly overwriteBindingInput: bigint | undefined }): Promise<Uint8Array> {
+    try {
+      const answer = await this.#ask({ method: "circuit-prove", ...request, settings: circuitSettings(this.#options.config()) }, [request.preimage.buffer]);
+      if (answer.proof === undefined) throw new Error("the wallet gave no proof");
+      return answer.proof;
+    } catch (error) {
+      throw connectorError(error);
+    }
+  }
+
+  async forgetCircuits(): Promise<void> {
+    if (this.isOpen) await this.#ask({ method: "circuit-forget" });
   }
 
   /**

@@ -6,14 +6,17 @@
 import { type MethodTable, notImplemented } from "./bridge.js";
 import {
   balanceUnsealedTransaction,
+  check,
   type ConnectorService,
   getConfiguration,
   getDustAddress,
   getDustBalance,
   getShieldedAddresses,
   getShieldedBalances,
+  getProvingProvider,
   getUnshieldedAddress,
   makeTransfer,
+  prove,
   submitTransaction,
 } from "./service.js";
 
@@ -39,9 +42,8 @@ export const connectorMethods = (service: ConnectorService): MethodTable => ({
   balanceSealedTransaction: notImplemented("balanceSealedTransaction"),
   makeIntent: notImplemented("makeIntent"),
 
-  // Proving a dApp's circuits through its key material: each refused as not implemented until its handler is
-  // registered here, as `service.connected(<handler>)`.
-  getProvingProvider: notImplemented("getProvingProvider"),
-  check: notImplemented("check"),
-  prove: notImplemented("prove"),
+  // A dApp's circuits, proved with its key material; `check` and `prove` take the proving provider's handle first.
+  getProvingProvider: service.connected(getProvingProvider),
+  check: service.connected(check),
+  prove: service.connected(prove),
 });

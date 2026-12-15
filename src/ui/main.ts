@@ -27,7 +27,7 @@ import type { Padding } from "../pir/reader.js";
 import { addressBookEntries } from "../send/address-book.js";
 import { amountTyped, parseUnits } from "../send/amount.js";
 import { keptText, outcomeText } from "../send/outcome.js";
-import { MATERIAL_FILES, materialUrl } from "../prove/material.js";
+import { MATERIAL_FILES, MAX_ROWS, materialUrl } from "../prove/material.js";
 import type { TransferReview, TransferStep } from "../send/transfer.js";
 import { type ChainView, type CoinView, estimateProofs, type LastProof, type ProvingView, type SendPlan, type SentTransfer, type SyncReport } from "../wallet.js";
 import type { Request, State } from "../worker.js";
@@ -1293,14 +1293,16 @@ function configTab(): string {
           lastProof === undefined || lastProof === null ? "A transfer takes about a minute to prove on a laptop." : `The last proofs made here: ${lastProofText(lastProof)}.`
         }</p>
         <p class="hint" data-proving="server" ${c.proving === "server" ? "" : "hidden"}>A transfer's proofs are made at the proof server below, which is given the coins' secret keys: it must be your own. It proves in a few seconds.</p></div>
-      <div class="field wide" data-proving="server" ${c.proving === "server" ? "" : "hidden"}><label for="c-prover">Proof server (base URL)</label>
+      <div class="field wide"><label for="c-prover">Proof server (base URL)</label>
         <div class="with-button"><input id="c-prover" data-config="prover" value="${esc(c.prover)}" spellcheck="false" />${testButton("prover")}</div>${tested("prover")}
-        <p class="hint"><span class="mono break">${esc(PROXY.prover)}</span> is this page's own path, which the dev server forwards to the proof server it was started with.</p></div>
+        <p class="hint"><span class="mono break">${esc(PROXY.prover)}</span> is this page's own path, which the dev server forwards to the proof server it was started with. With the prover in this page, a dApp's circuit the page cannot prove (no isolation, above the limit below, a failure) is proved here instead; empty: none.</p></div>
       <div class="field wide" data-proving="page" ${c.proving === "page" ? "" : "hidden"}><label for="c-material">Proving material (base URL)</label>
         <div class="with-button"><input id="c-material" data-config="material" value="${esc(c.material)}" spellcheck="false" />${testButton("material")}</div>${tested("material")}
         <p class="hint">Where the page's prover downloads its proving material from, once: ${MATERIAL_FILES.length} public files (29.95 MB), each checked against the hash the ledger expects. The public source, <span class="mono break">https://srs.midnight.network/</span>, answers no page on another origin: <span class="mono break">${esc(PROXY.material)}</span> is this page's own path, which the dev server forwards to it.</p></div>
       <div class="field" data-proving="page" ${c.proving === "page" ? "" : "hidden"}><label for="c-threads">Threads of the page's prover</label><input id="c-threads" type="number" min="1" max="${MAX_PROVER_THREADS}" data-config="threads" value="${c.threads > 0 ? Math.min(c.threads, MAX_PROVER_THREADS) : MAX_PROVER_THREADS}" />
         <p class="hint">By default ${MAX_PROVER_THREADS}, the most this page takes. Proving gains little past 2.</p></div>
+      <div class="field" data-proving="page" ${c.proving === "page" ? "" : "hidden"}><label for="c-page-rows">Largest dApp circuit in this page (2^n rows)</label><input id="c-page-rows" type="number" min="0" max="${MAX_ROWS}" data-config="pageRows" value="${c.pageRows}" />
+        <p class="hint">A dApp's circuit with more rows is proved at the proof server above. ${MAX_ROWS}: every size the wallet holds parameters for.</p></div>
       <div class="field wide"><label for="c-node">Midnight Node RPC</label>
         <div class="with-button"><input id="c-node" data-config="node" value="${esc(c.node)}" spellcheck="false" />${testButton("node")}</div>${tested("node")}
         <p class="hint">Where a transfer is submitted, after the node's verdict and a second reading of the root it states. Empty: no node, and nothing can be sent. By default the public Preprod node, <span class="mono break">${esc(PUBLIC_NODE)}</span>. <span class="mono break">${esc(PROXY.node)}</span> is this page's own path, which the dev server forwards to the node it was started with, or to the public one.</p></div>
@@ -2055,6 +2057,7 @@ function readConfigForm(): void {
     const key = el.dataset.config as keyof Config;
     if (el instanceof HTMLInputElement && el.type === "checkbox") (ui.config[key] as boolean) = el.checked;
     else if (key === "delay") ui.config.delay = Math.max(0, Math.round(Number(el.value)) || 0);
+    else if (key === "pageRows") ui.config.pageRows = Math.max(0, Math.min(MAX_ROWS, Math.round(Number(el.value)) || 0));
     else if (key === "threads") {
       // The most the page takes is kept as "the default", so it follows the machine the page runs on.
       const threads = Math.round(Number(el.value)) || 0;
