@@ -5,6 +5,7 @@
 
 import { type MethodTable, notImplemented } from "./bridge.js";
 import {
+  balanceUnsealedTransaction,
   type ConnectorService,
   getConfiguration,
   getDustAddress,
@@ -29,6 +30,7 @@ export const connectorMethods = (service: ConnectorService): MethodTable => ({
   getDustBalance: service.connected(getDustBalance),
   submitTransaction: service.connected(submitTransaction),
   makeTransfer: service.connected(makeTransfer),
+  balanceUnsealedTransaction: service.connected(balanceUnsealedTransaction),
 
   // Unshielded balances need the wallet to sync unshielded tokens, which it does not.
   getUnshieldedBalances: notImplemented("getUnshieldedBalances"),
@@ -37,9 +39,8 @@ export const connectorMethods = (service: ConnectorService): MethodTable => ({
   balanceSealedTransaction: notImplemented("balanceSealedTransaction"),
   makeIntent: notImplemented("makeIntent"),
 
-  // Balancing a dApp's transaction, and proving its circuits through its key material: each refused as not
-  // implemented until its handler is registered here, as `service.connected(<handler>)`.
-  balanceUnsealedTransaction: notImplemented("balanceUnsealedTransaction"),
+  // Proving a dApp's circuits through its key material: each refused as not implemented until its handler is
+  // registered here, as `service.connected(<handler>)`.
   getProvingProvider: notImplemented("getProvingProvider"),
   check: notImplemented("check"),
   prove: notImplemented("prove"),

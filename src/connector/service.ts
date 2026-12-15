@@ -17,6 +17,7 @@ import { bech32m } from "@scure/base";
 
 import { prefixFor } from "../keys.js";
 import { fromHex, toHex } from "../lib/bytes.js";
+import { type BalanceReview, dustText } from "../send/balance.js";
 import { decodeShieldedAddress } from "../send/shielded.js";
 import type { WalletView } from "../wallet.js";
 import type { Approvals } from "./approvals.js";
@@ -63,6 +64,18 @@ export interface ConnectorWallet {
    * when finality does not come in time). `refused` is the node's own refusal, in its words.
    */
   submit(transaction: Uint8Array): Promise<{ readonly refused?: string }>;
+  /**
+   * A dApp's proven, unbound transaction read, checked and its Dust fee priced, once the sync under way has ended;
+   * nothing is proved. The Dust it pays with is held until `finishBalance` or `dropBalance` takes the review's id.
+   * Fails `InvalidRequest` for a transaction it cannot balance, `InsufficientFunds` without Dust to pay.
+   */
+  draftBalance(transaction: Uint8Array): Promise<BalanceReview>;
+  /** The drafted balance proved, merged with the dApp's transaction, bound and checked: returned, not submitted. */
+  finishBalance(id: string): Promise<Uint8Array>;
+  /** A drafted balance dropped: its Dust is free again. */
+  dropBalance(id: string): Promise<void>;
+  /** Frees every coin that the transactions handed out hold: their connection ended. */
+  releaseHolds(): Promise<void>;
 }
 
 /** The transactions a connection's own calls returned, which it submits without an approval. */
@@ -133,6 +146,8 @@ export class ConnectorService {
    */
   disconnect(reason: string): void {
     this.#connection = undefined;
+    // What this connection's returned transactions hold is free for the next one.
+    void this.#options.wallet.releaseHolds().catch(() => undefined);
     this.#options.approvals.clear("Disconnected", reason);
     const waiting = [...this.#waiting];
     this.#waiting.clear();
@@ -322,4 +337,30 @@ export const makeTransfer: ConnectedHandler = async ([outputs, options], { conte
   const tx = toHex(await wallet.makeTransfer(order));
   connection.returned.add(tx);
   return { tx };
+};
+
+/**
+ * A dApp's proven, unbound transaction with its Dust fee paid by an intent of its own, bound, returned unsubmitted as
+ * hex without `0x` after an approval that shows what it does and costs. A refusal of the approval frees the Dust.
+ */
+export const balanceUnsealedTransaction: ConnectedHandler = async ([tx, options], { context, connection, wallet, approve }) => {
+  if (typeof tx !== "string" || !/^(0x)?([0-9a-fA-F]{2})+$/.test(tx)) throw new ConnectorError("InvalidRequest", "balanceUnsealedTransaction takes a serialized transaction as hex");
+  if (typeof options === "object" && options !== null && (options as { payFees?: unknown }).payFees === false) {
+    throw new ConnectorError("InvalidRequest", notImplementedReason("balanceUnsealedTransaction with payFees: false"));
+  }
+  const review = await wallet.draftBalance(fromHex(normalHex(tx)));
+  try {
+    await approve("Balance a transaction", [
+      `${context.origin} asks this wallet to pay the fee of a transaction it built, and to hand it back unsubmitted.`,
+      ...review.deploys.map((address) => `Deploys the contract ${address}.`),
+      ...review.calls.map((call) => `Calls ${call.entryPoint} on the contract ${call.address}.`),
+      `The fee is ${dustText(BigInt(review.fee))} DUST, paid from this wallet. No other token leaves this wallet or comes back to it.`,
+    ]);
+  } catch (error) {
+    await wallet.dropBalance(review.id).catch(() => undefined);
+    throw error;
+  }
+  const balanced = toHex(await wallet.finishBalance(review.id));
+  connection.returned.add(balanced);
+  return { tx: balanced };
 };
