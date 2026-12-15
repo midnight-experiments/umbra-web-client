@@ -1,0 +1,325 @@
+/**
+ * The connector service: what the wallet answers a dApp's calls with, apart from the bridge that carries them
+ * (`./bridge.ts`) and the screens that draw the wallet's words field and approvals (`./page.ts`). It takes the wallet
+ * as a narrow interface (`ConnectorWallet`) and the approvals as an object (`Approvals`), so that it runs without a
+ * browser.
+ *
+ * - **A connection** begins with an approved `connect` and ends with the wallet's logout (`disconnect`). Every method
+ *   but `connect`, `getConnectionStatus` and `hintUsage` needs one: without it the call fails `Disconnected`. A logout
+ *   fails every call still waiting `Disconnected`, approvals included.
+ * - **Approvals** name the dApp's origin; the call goes on only after the user's choice, and a refusal is `Rejected`.
+ *   The wallet's frame is shown while a screen of the wallet waits for the user, and hidden after.
+ * - **Transactions returned** to the connection (`ReturnedTransactions`) are submitted without an approval; any other
+ *   transaction asks for one.
+ */
+
+import { bech32m } from "@scure/base";
+
+import { prefixFor } from "../keys.js";
+import { fromHex, toHex } from "../lib/bytes.js";
+import { decodeShieldedAddress } from "../send/shielded.js";
+import type { WalletView } from "../wallet.js";
+import type { Approvals } from "./approvals.js";
+import { type CallContext, ConnectorError, type MethodHandler } from "./bridge.js";
+import { type Configuration, type ConnectionStatus, notImplementedReason } from "./protocol.js";
+
+/** The settings the service answers from: Config's UmbraDB server, network and node, as absolute URLs. */
+export interface ConnectorConfig {
+  readonly server: string;
+  readonly network: string;
+  /** Empty when none is set. */
+  readonly node: string;
+}
+
+/** A shielded transfer of one output, in base units. */
+export interface TransferOrder {
+  readonly type: string;
+  readonly amount: bigint;
+  readonly to: string;
+}
+
+/** The wallet as the connector reaches it: its worker behind the connector page, or a stand-in. */
+export interface ConnectorWallet {
+  /** Whether a wallet is open. */
+  readonly isOpen: boolean;
+  /**
+   * Opens the wallet: asks the user for its words on the wallet's screen, opens it, and starts a sync without waiting
+   * for its end. An opening under way is joined. Rejects `Rejected` when the user closes the screen.
+   */
+  open(): Promise<void>;
+  /** The wallet now, without waiting for a sync: its addresses. */
+  view(): Promise<WalletView>;
+  /**
+   * The wallet as of its last sync, once the sync under way has ended; `InternalError` "the wallet has not synced yet"
+   * when none has passed and none runs.
+   */
+  synced(): Promise<WalletView>;
+  /** Whether the wallet's coins can pay `order` now; `InsufficientFunds` when they cannot. Nothing is built. */
+  checkTransfer(order: TransferOrder): Promise<void>;
+  /** The transfer built, proved, its fee paid and checked: the finished transaction, not submitted. */
+  makeTransfer(order: TransferOrder): Promise<Uint8Array>;
+  /**
+   * Submits a finished transaction to the node, resolving when the node client resolves (at finality, or in a block
+   * when finality does not come in time). `refused` is the node's own refusal, in its words.
+   */
+  submit(transaction: Uint8Array): Promise<{ readonly refused?: string }>;
+}
+
+/** The transactions a connection's own calls returned, which it submits without an approval. */
+export class ReturnedTransactions {
+  readonly #held = new Set<string>();
+
+  /** Records a transaction this connection returned, as hex (a `0x` and the case are ignored). */
+  add(transaction: string): void {
+    this.#held.add(normalHex(transaction));
+  }
+
+  has(transaction: string): boolean {
+    return this.#held.has(normalHex(transaction));
+  }
+}
+
+const normalHex = (hex: string): string => hex.replace(/^0x/i, "").toLowerCase();
+
+export interface Connection {
+  readonly networkId: string;
+  readonly returned: ReturnedTransactions;
+}
+
+/** What a handler of a connected method gets beside the call's arguments. */
+export interface ConnectedCall {
+  readonly context: CallContext;
+  readonly connection: Connection;
+  readonly wallet: ConnectorWallet;
+  readonly config: ConnectorConfig;
+  /** Shows an approval that names the dApp's origin; resolves once approved, fails `Rejected` once refused. */
+  approve(title: string, lines: readonly string[]): Promise<void>;
+}
+
+export type ConnectedHandler = (args: unknown[], call: ConnectedCall) => unknown;
+
+export interface ConnectorServiceOptions {
+  readonly wallet: ConnectorWallet;
+  readonly approvals: Approvals;
+  /** Read at each call: Config can change between calls. */
+  readonly config: () => ConnectorConfig;
+}
+
+/**
+ * The path of the official indexer's GraphQL API, over HTTP and WebSocket alike, which an UmbraDB server answers with a
+ * refusal naming itself: one GraphQL error to a query, a close with code 4400 to a socket.
+ */
+export const GRAPHQL_PATH = "/api/v4/graphql";
+
+export class ConnectorService {
+  readonly #options: ConnectorServiceOptions;
+  #connection: Connection | undefined;
+  /** Calls under way, each failed with the logout's error. */
+  readonly #waiting = new Set<(error: Error) => void>();
+  /** Screens of the wallet waiting for the user: the frame is shown while one does. */
+  #screens = 0;
+
+  constructor(options: ConnectorServiceOptions) {
+    this.#options = options;
+  }
+
+  get connection(): Connection | undefined {
+    return this.#connection;
+  }
+
+  /**
+   * Ends the connection: every call under way fails `Disconnected` with `reason`, every approval is refused, and
+   * every later call but `connect` fails `Disconnected` until a new connection.
+   */
+  disconnect(reason: string): void {
+    this.#connection = undefined;
+    this.#options.approvals.clear("Disconnected", reason);
+    const waiting = [...this.#waiting];
+    this.#waiting.clear();
+    for (const fail of waiting) fail(new ConnectorError("Disconnected", reason));
+  }
+
+  /** `work`'s result, or the logout's `Disconnected` once the wallet is logged out while it runs. */
+  #guard<T>(work: () => T | Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.#waiting.add(reject);
+      Promise.resolve()
+        .then(work)
+        .then(resolve, reject)
+        .finally(() => this.#waiting.delete(reject));
+    });
+  }
+
+  /** Runs `body` with the wallet's frame shown, and hides it after when no other screen waits. */
+  async #onScreen<T>(context: CallContext, body: () => Promise<T>): Promise<T> {
+    if (this.#screens++ === 0) context.show();
+    try {
+      return await body();
+    } finally {
+      if (--this.#screens === 0) context.hide();
+    }
+  }
+
+  #approve(context: CallContext, title: string, lines: readonly string[]): Promise<void> {
+    return this.#onScreen(context, async () => {
+      const approved = await this.#options.approvals.ask({ origin: context.origin, title, lines });
+      if (!approved) throw new ConnectorError("Rejected", `the user refused: ${title.toLowerCase()}`);
+    });
+  }
+
+  /** A method handler that needs a connection, fails `Disconnected` at a logout, and reaches the wallet. */
+  connected(handler: ConnectedHandler): MethodHandler {
+    return (args, context) => {
+      const connection = this.#connection;
+      if (connection === undefined) throw new ConnectorError("Disconnected", "the wallet is not connected to this page: call connect first");
+      const call: ConnectedCall = {
+        context,
+        connection,
+        wallet: this.#options.wallet,
+        config: this.#options.config(),
+        approve: (title, lines) => this.#approve(context, title, lines),
+      };
+      return this.#guard(() => handler(args, call));
+    };
+  }
+
+  /**
+   * Opens the wallet if none is open (the user types the words in the wallet's frame), then asks the user to approve
+   * the connection, naming the dApp's origin and the network. A network other than Config's is refused before
+   * anything is shown.
+   */
+  readonly connect: MethodHandler = ([networkId], context) => {
+    if (typeof networkId !== "string" || networkId === "") throw new ConnectorError("InvalidRequest", "connect takes a network id");
+    const { network } = this.#options.config();
+    if (networkId !== network) throw new ConnectorError("InvalidRequest", `the dApp asks for the network ${networkId}, and the wallet is set to ${network}`);
+    const wallet = this.#options.wallet;
+    return this.#guard(() =>
+      this.#onScreen(context, async () => {
+        if (!wallet.isOpen) await wallet.open();
+        await this.#approve(context, "Connect", [
+          `${context.origin} asks to connect to this wallet on ${network}.`,
+          "It will see the wallet's addresses and balances, and ask again before each transaction.",
+        ]);
+        // A connection made again keeps the transactions it was returned.
+        this.#connection ??= { networkId: network, returned: new ReturnedTransactions() };
+      }),
+    );
+  };
+
+  readonly getConnectionStatus: MethodHandler = (): ConnectionStatus =>
+    this.#connection === undefined ? { status: "disconnected" } : { status: "connected", networkId: this.#connection.networkId };
+
+  /** Approvals are asked per call, whatever the dApp hints. */
+  readonly hintUsage: MethodHandler = () => undefined;
+}
+
+// ── the connected methods ───────────────────────────────────────────────────────────────────────────────────────
+
+/** A URL of Config's, checked as midnight-js checks a wallet's; a refusal names the setting, never its value, which can hold a token. */
+const configUrl = (field: string, value: string, schemes: readonly string[]): URL => {
+  const url = value.trim() === value && URL.canParse(value) ? new URL(value) : undefined;
+  if (url === undefined || !schemes.includes(url.protocol) || url.hostname === "") {
+    throw new ConnectorError("InternalError", `the wallet's ${field} ${value === "" ? "is not set" : `is not a ${schemes.join(" or ")} URL with a host`}`);
+  }
+  return url;
+};
+
+/** The official indexer's GraphQL paths on Config's UmbraDB server, which refuses them plainly; Config's node and network. */
+export const getConfiguration: ConnectedHandler = (_args, { config }): Configuration => {
+  const server = configUrl("UmbraDB server", config.server, ["http:", "https:"]);
+  const base = `${server.host}${server.pathname.replace(/\/+$/, "")}`;
+  const secure = server.protocol === "https:";
+  configUrl("node", config.node, ["ws:", "wss:", "http:", "https:"]);
+  return {
+    indexerUri: `${secure ? "https" : "http"}://${base}${GRAPHQL_PATH}`,
+    indexerWsUri: `${secure ? "wss" : "ws"}://${base}${GRAPHQL_PATH}`,
+    substrateNodeUri: config.node,
+    networkId: config.network,
+  };
+};
+
+/** The shielded address, and its two keys as the wallet SDK writes them in Bech32m. */
+export const getShieldedAddresses: ConnectedHandler = async (_args, { wallet }) => {
+  const view = await wallet.view();
+  const bytes = bech32m.fromWords(bech32m.decode(view.addresses.shielded as `${string}1${string}`, false).words);
+  const encode = (type: string, data: Uint8Array): string => bech32m.encode(prefixFor(type, view.network), bech32m.toWords(data), false);
+  return {
+    shieldedAddress: view.addresses.shielded,
+    shieldedCoinPublicKey: encode("shield-cpk", bytes.subarray(0, 32)),
+    shieldedEncryptionPublicKey: encode("shield-epk", bytes.subarray(32, 64)),
+  };
+};
+
+export const getDustAddress: ConnectedHandler = async (_args, { wallet }) => {
+  const dust = (await wallet.view()).addresses.dust;
+  if (dust === null) throw new ConnectorError("InternalError", "the wallet was opened from a Zswap seed: it has no Dust key");
+  return { dustAddress: dust };
+};
+
+export const getUnshieldedAddress: ConnectedHandler = async (_args, { wallet }) => {
+  const unshielded = (await wallet.view()).addresses.unshielded;
+  if (unshielded === null) throw new ConnectorError("InternalError", "the wallet was opened from a Zswap seed: it has no unshielded key");
+  return { unshieldedAddress: unshielded };
+};
+
+export const getShieldedBalances: ConnectedHandler = async (_args, { wallet }): Promise<Record<string, bigint>> => {
+  const view = await wallet.synced();
+  return Object.fromEntries(view.shielded.balances.map((b) => [b.type, BigInt(b.value)]));
+};
+
+export const getDustBalance: ConnectedHandler = async (_args, { wallet }) => {
+  const dust = (await wallet.synced()).dust;
+  if (dust === null) throw new ConnectorError("InternalError", "the wallet was opened from a Zswap seed: it has no Dust key");
+  return { cap: BigInt(dust.cap), balance: BigInt(dust.balance) };
+};
+
+/**
+ * Submits to Config's node. A transaction this connection's calls returned goes at once; any other asks for an
+ * approval first. The node's refusal is `InvalidRequest` in the node's words.
+ */
+export const submitTransaction: ConnectedHandler = async ([tx], { context, connection, wallet, approve }) => {
+  if (typeof tx !== "string" || !/^(0x)?([0-9a-fA-F]{2})+$/.test(tx)) throw new ConnectorError("InvalidRequest", "submitTransaction takes a serialized transaction as hex");
+  const bytes = fromHex(normalHex(tx));
+  if (!connection.returned.has(tx)) {
+    await approve("Submit a transaction", [
+      `${context.origin} asks to submit a transaction of ${bytes.length.toLocaleString("en-US")} bytes that this wallet did not build for it.`,
+      "The wallet cannot show what it does; submit it only if you trust this page.",
+    ]);
+  }
+  const { refused } = await wallet.submit(bytes);
+  if (refused !== undefined) throw new ConnectorError("InvalidRequest", refused);
+};
+
+const outputText = (value: unknown): string => (typeof value === "bigint" ? value.toString() : String(value));
+
+/** One shielded output, built, proved and its fee paid, returned unsubmitted after an approval. */
+export const makeTransfer: ConnectedHandler = async ([outputs, options], { context, connection, config, wallet, approve }) => {
+  if (!Array.isArray(outputs)) throw new ConnectorError("InvalidRequest", "makeTransfer takes a list of outputs");
+  if (typeof options === "object" && options !== null && (options as { payFees?: unknown }).payFees === false) {
+    throw new ConnectorError("InvalidRequest", notImplementedReason("makeTransfer with payFees: false"));
+  }
+  if (outputs.length === 0) throw new ConnectorError("InvalidRequest", "makeTransfer needs one output");
+  if (outputs.length > 1) throw new ConnectorError("InvalidRequest", notImplementedReason(`makeTransfer with ${outputs.length} outputs`));
+  const output = outputs[0] as { kind?: unknown; type?: unknown; value?: unknown; recipient?: unknown } | null;
+  if (typeof output !== "object" || output === null) throw new ConnectorError("InvalidRequest", "an output of makeTransfer is an object");
+  if (output.kind === "unshielded") throw new ConnectorError("InvalidRequest", notImplementedReason("makeTransfer with an unshielded output"));
+  if (output.kind !== "shielded") throw new ConnectorError("InvalidRequest", `an output's kind is shielded or unshielded, not ${outputText(output.kind)}`);
+  if (typeof output.type !== "string" || !/^[0-9a-fA-F]{64}$/.test(output.type)) throw new ConnectorError("InvalidRequest", "an output's type is a token type of 64 hex digits");
+  if (typeof output.value !== "bigint" || output.value <= 0n) throw new ConnectorError("InvalidRequest", "an output's value is a positive bigint");
+  if (typeof output.recipient !== "string") throw new ConnectorError("InvalidRequest", "an output's recipient is a shielded address");
+  try {
+    decodeShieldedAddress(output.recipient, config.network);
+  } catch (error) {
+    throw new ConnectorError("InvalidRequest", `the recipient is not a shielded address of ${config.network}: ${(error as Error).message}`);
+  }
+  const order: TransferOrder = { type: output.type.toLowerCase(), amount: output.value, to: output.recipient.trim() };
+  await wallet.checkTransfer(order);
+  await approve("Transfer", [
+    `${context.origin} asks this wallet to build a transfer and hand it back unsubmitted.`,
+    `Pays ${order.amount.toString()} base units of the token ${order.type} to ${order.to}.`,
+    "The fee is paid in DUST from this wallet.",
+  ]);
+  const tx = toHex(await wallet.makeTransfer(order));
+  connection.returned.add(tx);
+  return { tx };
+};

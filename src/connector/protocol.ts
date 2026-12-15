@@ -10,7 +10,7 @@
  * wallet → shim   answer        { id, result } | { id, error: { code, reason, message } }
  * wallet → shim   ask           { ask, handle, call, location }      key material from a dApp's KeyMaterialProvider
  * shim → wallet   ask answer    { ask, result: Uint8Array } | { ask, error: { code, reason, message } }
- * wallet → shim   notice        { notice: "ready" | "show" | "hide" }
+ * wallet → shim   notice        { notice: "ready" | "show" | "hide" | "disconnected" }
  * ```
  *
  * Objects that hold functions cannot cross `postMessage`, so they cross as handles: `getProvingProvider` takes
@@ -172,8 +172,10 @@ export type AskAnswerMessage = AskResultMessage | AskErrorMessage;
 /**
  * `ready`: the connector page listens; it carries nothing and goes to any origin, since the wallet learns the page's
  * origin only from the page's first message. `show` / `hide`: the wallet has a screen for the user, or no longer.
+ * `disconnected`: the wallet ended every connection (it was logged out); calls still waiting fail `Disconnected`, and so
+ * does every later call of a connection made before. A shim that does not know it ignores it.
  */
-export type Notice = "ready" | "show" | "hide";
+export type Notice = "ready" | "show" | "hide" | "disconnected";
 export type NoticeMessage = Tag & { notice: Notice };
 
 /** The first argument of `getProvingProvider` as it crosses, and its answer. */

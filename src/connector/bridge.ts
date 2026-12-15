@@ -88,6 +88,8 @@ export interface BridgeOptions {
 export interface Bridge {
   /** The parent's origin, once its first message arrived. */
   readonly origin: string | undefined;
+  /** Tells the dApp's page of a change outside any call (`disconnected`); nothing is sent before its first message. */
+  notify(notice: Notice): void;
   /** Stops listening; every ask still waiting fails `Disconnected`. */
   close(): void;
 }
@@ -210,6 +212,7 @@ export function startBridge(options: BridgeOptions): Bridge {
     get origin() {
       return origin;
     },
+    notify: notice,
     close: () => {
       win.removeEventListener("message", onMessage);
       for (const waiting of asks.values()) waiting.reject(new ConnectorError("Disconnected", "the wallet's connector page closed"));

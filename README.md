@@ -154,8 +154,23 @@ const connected = await window.midnight[WALLET_KEY].connect("preprod");
 
 The connector page answers its parent window only, and only the origin of the parent's first message; the shim takes
 messages only from the frame's window and the wallet's origin. Byte arrays cross as copies, and a dApp's key material
-provider crosses as a handle the wallet asks through. No connector method is implemented yet: each is refused
-`InvalidRequest`, "`<method>` is not implemented by the Umbra web client yet".
+provider crosses as a handle the wallet asks through.
+
+| Method | What the wallet answers | Approval |
+|---|---|---|
+| `connect(networkId)` | Opens the wallet if none is open (the user types its words in the frame) and starts its sync; a network other than Config's is refused `InvalidRequest` naming both | Yes: the dApp's origin and the network |
+| `getConfiguration` | `indexerUri` and `indexerWsUri`: `/api/v4/graphql` on Config's UmbraDB server, as `http(s)` and `ws(s)`, which UmbraDB answers with a plain refusal; `substrateNodeUri`: Config's node; `networkId`: Config's network | No |
+| `getShieldedAddresses`, `getUnshieldedAddress`, `getDustAddress` | The wallet's Bech32m texts, the coin and encryption keys as the wallet SDK writes them | No |
+| `getShieldedBalances`, `getDustBalance` | The last sync's, after the sync under way; `InternalError` "the wallet has not synced yet" when none passed | No |
+| `submitTransaction(tx)` | Submitted to Config's node, resolved at finality or in a block; the node's refusal is `InvalidRequest` in its words | Only for a transaction this connection was not returned |
+| `makeTransfer([output])` | One shielded output, built, proved, its fee paid in Dust, returned unsubmitted; more outputs, `payFees: false` or an unshielded output are refused `InvalidRequest` | Yes |
+| `getConnectionStatus`, `hintUsage` | The connection and its network; `hintUsage` resolves at once | No |
+| `getUnshieldedBalances`, `getTxHistory`, `signData`, `balanceSealedTransaction`, `makeIntent`, `balanceUnsealedTransaction`, `getProvingProvider` | Refused `InvalidRequest`, "`<method>` is not implemented by the Umbra web client yet" | — |
+
+The UmbraDB server in Config must run `mod-chain`, which answers the GraphQL path. Approvals are queued and shown one
+at a time; in Chromium their buttons work only once the frame has been visible and uncovered for half a second. "Log
+out" on an approval logs the wallet out as the standalone page's Logout does, and fails every call waiting, and every
+later call of the connection, `Disconnected`.
 
 **The wallet's origin must send** `Cross-Origin-Embedder-Policy: require-corp` and `Cross-Origin-Resource-Policy:
 cross-origin` on every answer, so the frame is cross-origin isolated inside a dApp's page that is (that page sends
@@ -266,9 +281,9 @@ Every figure, with its date and what it ran against: [docs/measured.md](docs/mea
 
 ## Tests
 
-`npm test` runs 113 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
+`npm test` runs 131 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
 of new heights and a transfer's pieces against a stand-in module and socket; the proving material's checks and the
-prover's handling of its worker; the connector page and the dApp's shim joined by two stand-in windows. `npm run typecheck` checks the
+prover's handling of its worker; the connector page, its methods and approvals, and the dApp's shim joined by two stand-in windows. `npm run typecheck` checks the
 types. Scripts sync a wallet from a real server in Node and in headless Chrome, compare its reading with a reference
 wallet's, and prove a transfer in the page for the node's verdict without submitting it. No test types a test
 wallet's words: a script reads them from an
