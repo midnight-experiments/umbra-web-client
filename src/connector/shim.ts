@@ -65,7 +65,7 @@ export interface ShimOptions {
   readonly walletUrl: string;
   /** The page's window; by default the global one. */
   readonly window?: ShimWindow;
-  /** Adds the wallet's frame to the page; by default a hidden iframe over the whole viewport, in `document.body`. */
+  /** Adds the wallet's frame to the page; by default a hidden iframe in the top right corner of the window, in `document.body`. */
   readonly createFrame?: (url: string) => WalletFrame;
 }
 
@@ -77,13 +77,27 @@ export interface Shim {
   close(): void;
 }
 
-/** A hidden iframe over the whole viewport. `allow` is set before the frame navigates, when its policy is taken. */
+/**
+ * A hidden iframe placed as a wallet's popup: a panel in the top right corner of the window, over the page, which
+ * stays readable and usable beside it. `allow` is set before the frame navigates, when its policy is taken.
+ */
 function iframe(url: string): WalletFrame {
   const frame = document.createElement("iframe");
   frame.setAttribute("allow", "cross-origin-isolated");
   frame.title = WALLET_NAME;
   frame.hidden = true;
-  Object.assign(frame.style, { position: "fixed", inset: "0", width: "100%", height: "100%", border: "0", zIndex: "2147483647", colorScheme: "normal" });
+  Object.assign(frame.style, {
+    position: "fixed",
+    top: "12px",
+    right: "12px",
+    width: "min(400px, calc(100vw - 24px))",
+    height: "min(620px, calc(100dvh - 24px))",
+    border: "0",
+    borderRadius: "18px",
+    boxShadow: "0 18px 48px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(128, 128, 128, 0.35)",
+    zIndex: "2147483647",
+    colorScheme: "normal",
+  });
   frame.src = url;
   document.body.append(frame);
   return frame;
