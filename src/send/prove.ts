@@ -60,13 +60,17 @@ export async function proveAndBind(ledger: Ledger, provider: ProvingProvider, tr
   return proven.bind();
 }
 
-/** The wallet SDK's own check of a finished transaction; throws the ledger's refusal. */
-export function checkWellFormed(ledger: Ledger, transaction: FinalizedTransaction, network: string, parameters: LedgerParameters, now: Date): void {
+/**
+ * The wallet SDK's own check of a finished transaction; throws the ledger's refusal. `contractProofs: false` leaves
+ * contract proofs unverified: their verifier keys are in the contracts' states, which a blank state does not hold.
+ */
+export function checkWellFormed(ledger: Ledger, transaction: FinalizedTransaction, network: string, parameters: LedgerParameters, now: Date, options: { readonly contractProofs?: boolean } = {}): void {
   const state = ledger.LedgerState.blank(network);
   state.parameters = parameters;
   const strictness = new ledger.WellFormedStrictness();
   strictness.enforceBalancing = true;
   strictness.verifySignatures = true;
   strictness.enforceLimits = true;
+  strictness.verifyContractProofs = options.contractProofs ?? true;
   transaction.wellFormed(state, strictness, now);
 }

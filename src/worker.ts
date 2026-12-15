@@ -7,6 +7,7 @@
 import type { PhaseCost } from "./net/meter.js";
 import { browserPlatform } from "./platform/browser.js";
 import type { Platform } from "./platform/types.js";
+import { BalanceRefusal, type BalanceReview } from "./send/balance.js";
 import { NodeRefusal, type Submission } from "./send/node.js";
 import type { TransferReview, TransferStep } from "./send/transfer.js";
 import { type OnSendStep, type ProvingView, type ScanMeasurement, type SendPlan, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
@@ -53,6 +54,18 @@ export type Request =
    * answer's `refused` in the node's words, not an error.
    */
   | { readonly method: "submit-transaction"; readonly transaction: Uint8Array }
+  /**
+   * A dApp's proven, unbound transaction read, checked and its Dust fee priced, nothing proved: the answer's `balance`
+   * says what it does and costs. Its Dust chain is held until `balance-finish` or `balance-drop` takes its id. A
+   * refusal's answer carries its DApp Connector error `code`.
+   */
+  | { readonly method: "balance-draft"; readonly transaction: Uint8Array }
+  /** The drafted balance proved, merged, bound and checked: the answer's `transaction`, unsubmitted. */
+  | { readonly method: "balance-finish"; readonly id: string }
+  /** The drafted balance dropped: its Dust chain is free again. */
+  | { readonly method: "balance-drop"; readonly id: string }
+  /** Every coin that transactions handed out hold is free again, and every balance waiting is dropped. */
+  | { readonly method: "release-holds" }
   /** Stops the transfer being sent before its next step, and the proof under way in the page. A submission that started goes on. */
   | { readonly method: "cancel-send" }
   /** Downloads what is missing of the proving material from `source` (a base URL); `proving` follows it. */
@@ -88,6 +101,9 @@ export type Reply =
       readonly id: number;
       readonly state?: State;
       readonly error?: string;
+      /** The DApp Connector error code of a refusal, with its `error`. */
+      readonly code?: string;
+      readonly balance?: BalanceReview;
       readonly plan?: SendPlan;
       readonly proved?: Readonly<Record<string, Uint8Array>>;
       readonly transaction?: Uint8Array;
@@ -142,6 +158,7 @@ type Answer =
       readonly transaction?: Uint8Array;
       readonly submission?: Submission;
       readonly refused?: string;
+      readonly balance?: BalanceReview;
     }
   | undefined;
 
@@ -227,6 +244,16 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
         if (error instanceof NodeRefusal || /reports the transaction as (invalid|dropped|usurped)/.test(text)) return { refused: text };
         throw error;
       }
+    case "balance-draft":
+      return { balance: await wallet!.draftBalance(request.transaction) };
+    case "balance-finish":
+      return { transaction: await wallet!.finishBalance(request.id) };
+    case "balance-drop":
+      wallet?.dropBalance(request.id);
+      return undefined;
+    case "release-holds":
+      wallet?.releaseHolds();
+      return undefined;
     case "cancel-send":
       wallet!.cancelSend();
       return state();
@@ -262,7 +289,7 @@ self.onmessage = (event: MessageEvent<{ id: number; request: Request }>) => {
   const { id, request } = event.data;
   handle(request).then(
     (result) => post({ id, ...(result ?? {}) }),
-    (error: unknown) => post({ id, error: error instanceof Error ? error.message : String(error) }),
+    (error: unknown) => post({ id, error: error instanceof Error ? error.message : String(error), ...(error instanceof BalanceRefusal ? { code: error.code } : {}) }),
   );
 };
 
