@@ -100,6 +100,8 @@ export function installShim(options: ShimOptions): Shim {
   // Each "ready" notice starts a new generation: 0 until the first. A connection belongs to the generation it was made
   // in, and fails `Disconnected` once the wallet's page has loaded again.
   let generation = 0;
+  /** How each generation ended, by its number: a later call of one of its connections fails with that reason. */
+  const ended = new Map<number, string>();
   let markReady: () => void = () => {};
   const ready = new Promise<void>((resolve) => (markReady = resolve));
   let refusal: APIError | undefined;
@@ -125,7 +127,7 @@ export function installShim(options: ShimOptions): Shim {
     await ready;
     if (closed) throw disconnected("the shim was closed");
     if (refusal !== undefined) throw refusal;
-    if (owner !== undefined && owner !== generation) throw disconnected("the wallet's page loaded again since this connection was made: connect again");
+    if (owner !== undefined && owner !== generation) throw disconnected(ended.get(owner) ?? "the wallet's page loaded again since this connection was made: connect again");
     const id = nextId++;
     const { value, transfer } = withCopiedBytes(args);
     return new Promise((resolve, reject) => {
@@ -208,6 +210,7 @@ export function installShim(options: ShimOptions): Shim {
         refusal = undefined;
         if (generation > 0) failAll(disconnected("the wallet's page loaded again while the call waited: connect again"));
       }
+      ended.set(generation, "the wallet's page loaded again since this connection was made: connect again");
       keyMaterials.clear();
       generation += 1;
       markReady();
@@ -217,6 +220,7 @@ export function installShim(options: ShimOptions): Shim {
     if (data.notice === "disconnected") {
       // A new generation, as after a reload: the connections made before are over; a new `connect` starts one.
       failAll(disconnected("the wallet ended the connection (it was logged out): connect again"));
+      ended.set(generation, "the wallet ended the connection (it was logged out) since this connection was made: connect again");
       keyMaterials.clear();
       generation += 1;
       frame.hidden = true;
