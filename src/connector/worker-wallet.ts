@@ -9,7 +9,7 @@ import type { BalanceReview } from "../send/balance.js";
 import { deleteStoredWallet } from "../storage/indexeddb.js";
 import { circuitSettings, type Config, walletOptions } from "../ui/config.js";
 import { type WalletWorker, WorkerError } from "../ui/worker-client.js";
-import type { WalletView } from "../wallet.js";
+import type { SyncReport, WalletView } from "../wallet.js";
 import type { State } from "../worker.js";
 import { ConnectorError } from "./bridge.js";
 import { isErrorCode } from "./protocol.js";
@@ -63,6 +63,26 @@ export class WorkerWallet implements ConnectorWallet {
 
   get syncing(): boolean {
     return this.#syncing !== undefined;
+  }
+
+  /** Why the last sync failed; empty when it passed or none ran. */
+  get syncFailure(): string {
+    return this.#syncFailure;
+  }
+
+  /** The last first or incremental sync that ended, as the worker reported it. */
+  get lastSync(): SyncReport | undefined {
+    return this.#state?.reports.findLast((r) => r.kind === "first" || r.kind === "incremental");
+  }
+
+  /** Whether the open wallet has a Dust key; false while none is open. */
+  get hasDust(): boolean {
+    return this.#state !== undefined && this.#state.view.dust !== null;
+  }
+
+  /** The Dust chains the open wallet holds as of its last state; null while none is open or without a Dust key. */
+  get dustChains(): number | null {
+    return this.#state?.view.dust?.chains.length ?? null;
   }
 
   open(): Promise<void> {

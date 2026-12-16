@@ -10,11 +10,13 @@ import "@fontsource/outfit/latin-500.css";
 import "@fontsource/outfit/latin-600.css";
 
 import { loadConfig } from "../ui/config.js";
+import type { PhaseCost } from "../net/meter.js";
 import { startWalletWorker } from "../ui/worker-client.js";
 import { ApprovalQueue, browserVisibility, type Shown } from "./approvals.js";
 import { startBridge } from "./bridge.js";
 import { connectorMethods } from "./methods.js";
 import { type ConnectorConfig, ConnectorService } from "./service.js";
+import { walletStatus } from "./status.js";
 import { WorkerWallet } from "./worker-wallet.js";
 
 const esc = (text: unknown): string => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -52,6 +54,8 @@ function start(): void {
   let shown: Shown | undefined;
   /** What `screen` holds now, so that a redraw keeps the words typed. */
   let drawn = "";
+  /** The phases of the sync under way, as the worker reports them; emptied when no sync runs. */
+  let phases: readonly PhaseCost[] = [];
 
   const draw = (): void => {
     if (shown !== undefined) {
@@ -92,22 +96,30 @@ function start(): void {
       document.getElementById("secret")?.focus();
       return;
     }
-    const busy = wallet.opening ? "Opening the wallet…" : "";
+    const busy = walletStatus({ opening: wallet.opening, syncing: wallet.syncing, phases, dust: wallet.hasDust, failure: wallet.syncFailure, last: wallet.lastSync, dustChains: wallet.dustChains });
     if (drawn === `busy:${busy}`) return;
     drawn = `busy:${busy}`;
     screen.hidden = busy === "";
-    screen.innerHTML = busy === "" ? "" : `<p class="small">${esc(busy)}</p>`;
+    screen.innerHTML = busy === "" ? "" : `<p class="small" id="wallet-status">${esc(busy)}</p>`;
   };
 
   const wallet = new WorkerWallet({
-    start: () => startWalletWorker(() => undefined),
+    start: () =>
+      startWalletWorker((event) => {
+        if (event.event !== "phases") return;
+        phases = event.phases;
+        draw();
+      }),
     config: () => config,
     askWords: (problem) =>
       new Promise((resolve) => {
         words = { problem, resolve };
         draw();
       }),
-    onChange: draw,
+    onChange: () => {
+      if (!wallet.syncing) phases = [];
+      draw();
+    },
   });
 
   const approvals = new ApprovalQueue({
