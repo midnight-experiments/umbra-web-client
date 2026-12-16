@@ -13,13 +13,22 @@
 
 import type { ProvingProvider } from "@midnightntwrk/ledger-v9";
 
-import type { MaterialStore } from "./material.js";
 import type { ProofCall } from "../send/prove.js";
-import type { FromProver, ToProver } from "./prover-worker.js";
+import type { CircuitMaterial } from "./circuit-runtime.js";
+import type { MaterialStore } from "./material.js";
+import type { FromProver, ToProver } from "./prover-loop.js";
 
 /** How long the prover's worker has to start, and one proof to end. */
 const START_MS = 60_000;
 const PROOF_MS = 15 * 60_000;
+/** A dApp's circuit may have 2^17 rows, proved on one thread when it is ZKIR v3. */
+const CIRCUIT_PROOF_MS = 60 * 60_000;
+
+/**
+ * The prover's memory above which its worker is ended once no proof waits: a WebAssembly memory never shrinks, and a
+ * large circuit's proof would otherwise keep its peak held in the page.
+ */
+export const RELEASE_BYTES = 1024 * 1024 * 1024;
 
 /** Thrown by a proof that was stopped (`stop`): nothing was kept of it. */
 export class ProofStopped extends Error {
@@ -68,6 +77,14 @@ export interface PageProver {
   stop(reason?: string): void;
   /** The two synthetic transactions of made-up keys the Prover section proves. */
   testTransactions(): Promise<readonly TestTransaction[]>;
+  /** A circuit's rows as a power of two, read from its ZKIR. */
+  rows(ir: Uint8Array): Promise<number>;
+  /**
+   * One check or one proof of any key location: the wallet's own from its material, any other from the dApp's
+   * `circuit`. A proof's answer carries the prover's memory after it.
+   */
+  checkCircuit(preimage: Uint8Array, keyLocation: string, circuit?: CircuitMaterial): Promise<(bigint | undefined)[]>;
+  proveCircuit(preimage: Uint8Array, keyLocation: string, overwriteBindingInput: bigint | undefined, circuit?: CircuitMaterial): Promise<{ readonly proof: Uint8Array; readonly memoryBytes: number }>;
   /**
    * The test transactions' last run, kept here so it outlives the wallet that asked for it: each one's result, whether
    * a run is under way, and the transactions as proved and bound, by name, for a verifier outside the page.
@@ -96,6 +113,8 @@ export interface ThreadedProverOptions {
   readonly maxThreads: number;
   readonly unavailable?: string | undefined;
   readonly testTransactions: () => Promise<readonly TestTransaction[]>;
+  /** The memory above which the worker is ended after a proof (`RELEASE_BYTES` by default). */
+  readonly releaseBytes?: number;
 }
 
 export class ThreadedProver implements PageProver {
@@ -110,6 +129,7 @@ export class ThreadedProver implements PageProver {
   readonly testTransactions: () => Promise<readonly TestTransaction[]>;
   readonly #make: () => ProverWorker;
   readonly #now: () => number;
+  readonly #releaseBytes: number;
   #worker: ProverWorker | undefined;
   #started: Promise<void> | undefined;
   #startedThreads = 0;
@@ -126,6 +146,7 @@ export class ThreadedProver implements PageProver {
     this.testTransactions = options.testTransactions;
     this.#make = options.makeWorker;
     this.#now = options.now;
+    this.#releaseBytes = options.releaseBytes ?? RELEASE_BYTES;
   }
 
   /** Ends the worker: every proof that waited fails with `error`. */
@@ -190,6 +211,8 @@ export class ThreadedProver implements PageProver {
               clearTimeout(waiting.timer);
               waiting.resolve(data.result);
             }
+            // Ended once idle: the next request starts a worker whose memory begins small again.
+            if (data.memoryBytes > this.#releaseBytes && this.#waiting.size === 0) this.#end(new ProofStopped("the prover's memory was released"));
             return;
           }
           case "failed": {
@@ -213,8 +236,27 @@ export class ThreadedProver implements PageProver {
     return this.#started;
   }
 
-  /** One request to the worker, after those before it have ended. */
-  #ask<T>(message: (id: number) => ToProver, forget: boolean): Promise<T> {
+  rows(ir: Uint8Array): Promise<number> {
+    return this.#ask<number>((id) => ({ type: "rows", id, ir }), false);
+  }
+
+  checkCircuit(preimage: Uint8Array, keyLocation: string, circuit?: CircuitMaterial): Promise<(bigint | undefined)[]> {
+    return this.#ask<(bigint | undefined)[]>((id) => ({ type: "check", id, preimage, keyLocation, ...(circuit === undefined ? {} : { circuit }) }), false);
+  }
+
+  async proveCircuit(preimage: Uint8Array, keyLocation: string, overwriteBindingInput: bigint | undefined, circuit?: CircuitMaterial): Promise<{ readonly proof: Uint8Array; readonly memoryBytes: number }> {
+    let memoryBytes = 0;
+    const proof = await this.#ask<Uint8Array>(
+      (id) => ({ type: "prove", id, preimage, keyLocation, overwriteBindingInput, ...(circuit === undefined ? {} : { circuit }) }),
+      false,
+      (bytes) => (memoryBytes = bytes),
+      circuit === undefined ? PROOF_MS : CIRCUIT_PROOF_MS,
+    );
+    return { proof, memoryBytes };
+  }
+
+  /** One request to the worker, after those before it have ended; `onMemory` is told the prover's memory after it. */
+  #ask<T>(message: (id: number) => ToProver, forget: boolean, onMemory?: (bytes: number) => void, limitMs = PROOF_MS): Promise<T> {
     const turn = this.#queue.then(async () => {
       await this.#start();
       const worker = this.#worker;
@@ -222,8 +264,15 @@ export class ThreadedProver implements PageProver {
       if (forget) worker.postMessage({ type: "forget" });
       const id = this.#next++;
       return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => this.#end(new Error(`a proof did not end within ${PROOF_MS / 60_000} minutes: the prover was ended`)), PROOF_MS);
-        this.#waiting.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
+        const timer = setTimeout(() => this.#end(new Error(`a proof did not end within ${limitMs / 60_000} minutes: the prover was ended`)), limitMs);
+        this.#waiting.set(id, {
+          resolve: (value) => {
+            onMemory?.(this.memoryBytes);
+            resolve(value as T);
+          },
+          reject,
+          timer,
+        });
         worker.postMessage(message(id));
       });
     });

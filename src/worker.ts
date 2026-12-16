@@ -4,9 +4,14 @@
  * for syncs and views. The mnemonic and the keys never leave this worker, and nothing of them is stored.
  */
 
+import { isErrorCode } from "./connector/protocol.js";
 import type { PhaseCost } from "./net/meter.js";
 import { browserPlatform } from "./platform/browser.js";
 import type { Platform } from "./platform/types.js";
+import { CircuitProver, type CircuitSettings, type MaterialCall } from "./prove/circuits.js";
+import type { BalanceReview } from "./send/balance.js";
+import { NodeRefusal, type Submission } from "./send/node.js";
+import { serverProver } from "./send/prove.js";
 import type { TransferReview, TransferStep } from "./send/transfer.js";
 import { type OnSendStep, type ProvingView, type ScanMeasurement, type SendPlan, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
 
@@ -42,6 +47,39 @@ export type Request =
    * in `send-checked`, the state holding the review.
    */
   | { readonly method: "prepare-send"; readonly kind?: "unshielded"; readonly type: string; readonly amount: string; readonly to: string }
+  /**
+   * A transfer built, proved and checked as `prepare-send` does it, its checks run to their end, and handed back
+   * unsubmitted in the answer's `transaction`: for a dApp that submits it itself. The wallet keeps nothing of it.
+   */
+  | { readonly method: "make-transfer"; readonly type: string; readonly amount: string; readonly to: string }
+  /**
+   * A finished transaction, serialized, submitted to the node and followed as a transfer's submission is. The answer's
+   * `submission` says how far it got; a refusal of the node, or its report that it dropped the transaction, is the
+   * answer's `refused` in the node's words, not an error.
+   */
+  | { readonly method: "submit-transaction"; readonly transaction: Uint8Array }
+  /**
+   * A dApp's proven, unbound transaction read, checked and its Dust fee priced, nothing proved: the answer's `balance`
+   * says what it does and costs. Its Dust chain is held until `balance-finish` or `balance-drop` takes its id. A
+   * refusal's answer carries its DApp Connector error `code`.
+   */
+  | { readonly method: "balance-draft"; readonly transaction: Uint8Array }
+  /** The drafted balance proved, merged, bound and checked: the answer's `transaction`, unsubmitted. */
+  | { readonly method: "balance-finish"; readonly id: string }
+  /** The drafted balance dropped: its Dust chain is free again. */
+  | { readonly method: "balance-drop"; readonly id: string }
+  /** Every coin that transactions handed out hold is free again, and every balance waiting is dropped. */
+  | { readonly method: "release-holds" }
+  /**
+   * A piece of a dApp's key material for one key location, kept under its proving provider's `key` until
+   * `circuit-forget`; the bytes are transferred.
+   */
+  | { readonly method: "circuit-material"; readonly key: string; readonly location: string; readonly call: MaterialCall; readonly bytes: Uint8Array }
+  /** A check of any key location (the answer's `checked`), or a proof (`proof`), made where `settings` and the page allow. */
+  | { readonly method: "circuit-check"; readonly key: string; readonly location: string; readonly preimage: Uint8Array; readonly settings: CircuitSettings }
+  | { readonly method: "circuit-prove"; readonly key: string; readonly location: string; readonly preimage: Uint8Array; readonly overwriteBindingInput?: bigint | undefined; readonly settings: CircuitSettings }
+  /** Every dApp's key material dropped: the connection ended. */
+  | { readonly method: "circuit-forget" }
   /** Stops the transfer being sent before its next step, and the proof under way in the page. A submission that started goes on. */
   | { readonly method: "cancel-send" }
   /** Downloads what is missing of the proving material from `source` (a base URL); `proving` follows it. */
@@ -73,7 +111,21 @@ export interface State {
 }
 
 export type Reply =
-  | { readonly id: number; readonly state?: State; readonly error?: string; readonly plan?: SendPlan; readonly proved?: Readonly<Record<string, Uint8Array>> }
+  | {
+      readonly id: number;
+      readonly state?: State;
+      readonly error?: string;
+      /** The DApp Connector error code of a refusal, with its `error`. */
+      readonly code?: string;
+      readonly balance?: BalanceReview;
+      readonly plan?: SendPlan;
+      readonly proved?: Readonly<Record<string, Uint8Array>>;
+      readonly transaction?: Uint8Array;
+      readonly submission?: Submission;
+      readonly refused?: string;
+      readonly checked?: readonly (bigint | undefined)[];
+      readonly proof?: Uint8Array;
+    }
   /** The page's prover changed: a download's progress, a test transaction's state. */
   | { readonly event: "proving"; readonly proving: ProvingView }
   /** Sent once, when the worker's modules are loaded and it takes requests. */
@@ -95,7 +147,24 @@ let persisted = false;
 let scannerChoice = "auto";
 let scanPorts: readonly MessagePort[] = [];
 let wallet: Wallet | undefined;
-const post = (reply: Reply): void => (self as unknown as Worker).postMessage(reply);
+const post = (reply: Reply, transfer: Transferable[] = []): void => (self as unknown as Worker).postMessage(reply, transfer);
+
+/** A dApp's checks and proofs, with the key material it gave; it outlives a change of platform, not a logout. */
+const circuits = new CircuitProver({
+  page: () => platform?.prover,
+  server: {
+    check: (...args) => serverProver(ready().ledger, ready().fetch, ready().now).check(...args),
+    prove: (...args) => serverProver(ready().ledger, ready().fetch, ready().now).prove(...args),
+  },
+  now: () => performance.now(),
+  // One line per proof, for whoever reads the frame's console: an automated run reads its time and memory there.
+  log: (record) => console.info(`[umbra-proof] ${JSON.stringify(record)}`),
+});
+
+function ready(): Platform {
+  if (platform === undefined) throw new Error("the wallet is not open");
+  return platform;
+}
 
 const state = (): State => {
   if (wallet === undefined) throw new Error("no wallet is open");
@@ -122,7 +191,19 @@ const transferOf = (request: { readonly kind?: "unshielded"; readonly type: stri
 });
 
 /** A request's answer: the state, and for some requests a value of their own. */
-type Answer = { readonly state?: State; readonly plan?: SendPlan; readonly proved?: Readonly<Record<string, Uint8Array>> } | undefined;
+type Answer =
+  | {
+      readonly state?: State;
+      readonly plan?: SendPlan;
+      readonly proved?: Readonly<Record<string, Uint8Array>>;
+      readonly transaction?: Uint8Array;
+      readonly submission?: Submission;
+      readonly refused?: string;
+      readonly balance?: BalanceReview;
+      readonly checked?: readonly (bigint | undefined)[];
+      readonly proof?: Uint8Array;
+    }
+  | undefined;
 
 /** The platform for these settings: the one in use, or a new one when what it is built from changed. */
 async function platformFor(persist: boolean, scanner: "auto" | "cpu" | "webgpu"): Promise<Platform> {
@@ -194,6 +275,40 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
     case "send":
       await wallet!.send(transferOf(request), (status) => post({ event: "send-status", status }), sendProgress(wallet!));
       return state();
+    case "make-transfer": {
+      const prepared = await wallet!.prepareTransaction({ type: request.type, amount: BigInt(request.amount), to: request.to });
+      return { transaction: prepared.bytes };
+    }
+    case "submit-transaction":
+      try {
+        return { submission: await wallet!.submitTransaction(request.transaction) };
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (error instanceof NodeRefusal || /reports the transaction as (invalid|dropped|usurped)/.test(text)) return { refused: text };
+        throw error;
+      }
+    case "balance-draft":
+      return { balance: await wallet!.draftBalance(request.transaction) };
+    case "balance-finish":
+      return { transaction: await wallet!.finishBalance(request.id) };
+    case "balance-drop":
+      wallet?.dropBalance(request.id);
+      return undefined;
+    case "release-holds":
+      wallet?.releaseHolds();
+      return undefined;
+    case "circuit-material":
+      circuits.give(request.key, request.location, request.call, request.bytes);
+      return undefined;
+    case "circuit-check":
+      ready();
+      return { checked: await circuits.check(request, request.settings) };
+    case "circuit-prove":
+      ready();
+      return { proof: (await circuits.prove(request, request.settings)).proof };
+    case "circuit-forget":
+      circuits.forget();
+      return undefined;
     case "cancel-send":
       wallet!.cancelSend();
       return state();
@@ -228,8 +343,12 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
 self.onmessage = (event: MessageEvent<{ id: number; request: Request }>) => {
   const { id, request } = event.data;
   handle(request).then(
-    (result) => post({ id, ...(result ?? {}) }),
-    (error: unknown) => post({ id, error: error instanceof Error ? error.message : String(error) }),
+    (result) => post({ id, ...(result ?? {}) }, result?.proof === undefined ? [] : [result.proof.buffer]),
+    (error: unknown) => {
+      // A refusal that names its DApp Connector error code keeps it.
+      const code = (error as { code?: unknown } | null)?.code;
+      post({ id, error: error instanceof Error ? error.message : String(error), ...(isErrorCode(code) ? { code } : {}) });
+    },
   );
 };
 

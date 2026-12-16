@@ -167,6 +167,52 @@ given. Logout, in Config under "This wallet", asks first, stops what runs with n
 wallet's key from the page and everything synced for it from the browser; the settings stay. It waits while a transfer
 is being submitted.
 
+## The connector page
+
+The wallet can also be a dApp's wallet, through the DApp Connector API 4.1.0. The dApp's page frames the wallet's
+connector page, `connector.html` on the wallet's origin (for example `http://127.0.0.1:10610/connector.html`), and a
+shim the dApp bundles (`src/connector/shim.ts` with `src/connector/protocol.ts`, copied verbatim; they import nothing
+else) puts the wallet under its fixed key of `window.midnight`. Each call crosses `postMessage` to the frame and back;
+the keys stay on the wallet's origin. The frame is hidden until the wallet has a screen for the user.
+
+```ts
+import { installShim } from "./shim.js";
+import { WALLET_KEY } from "./protocol.js";
+
+installShim({ walletUrl: "http://127.0.0.1:10610/connector.html" });
+const connected = await window.midnight[WALLET_KEY].connect("preprod");
+```
+
+The connector page answers its parent window only, and only the origin of the parent's first message; the shim takes
+messages only from the frame's window and the wallet's origin. Byte arrays cross as copies, and a dApp's key material
+provider crosses as a handle the wallet asks through.
+
+| Method | What the wallet answers | Approval |
+|---|---|---|
+| `connect(networkId)` | Opens the wallet if none is open (the user types its words in the frame) and starts its sync; a network other than Config's is refused `InvalidRequest` naming both | Yes: the dApp's origin and the network |
+| `getConfiguration` | `indexerUri` and `indexerWsUri`: `/api/v4/graphql` on Config's UmbraDB server, as `http(s)` and `ws(s)`, which UmbraDB answers with a plain refusal; `substrateNodeUri`: Config's node; `networkId`: Config's network | No |
+| `getShieldedAddresses`, `getUnshieldedAddress`, `getDustAddress` | The wallet's Bech32m texts, the coin and encryption keys as the wallet SDK writes them | No |
+| `getShieldedBalances`, `getDustBalance` | The last sync's, after the sync under way; `InternalError` "the wallet has not synced yet" when none passed | No |
+| `submitTransaction(tx)` | Submitted to Config's node, resolved at finality or in a block; the node's refusal is `InvalidRequest` in its words | Only for a transaction this connection was not returned |
+| `makeTransfer([output])` | One shielded output, built, proved, its fee paid in Dust, returned unsubmitted; more outputs, `payFees: false` or an unshielded output are refused `InvalidRequest` | Yes |
+| `getConnectionStatus`, `hintUsage` | The connection and its network; `hintUsage` resolves at once | No |
+| `getUnshieldedBalances`, `getTxHistory`, `signData`, `balanceSealedTransaction`, `makeIntent`, `balanceUnsealedTransaction`, `getProvingProvider` | Refused `InvalidRequest`, "`<method>` is not implemented by the Umbra web client yet" | — |
+
+The UmbraDB server in Config must run `mod-chain`, which answers the GraphQL path. Approvals are queued and shown one
+at a time; in Chromium their buttons work only once the frame has been visible and uncovered for half a second. "Log
+out" on an approval logs the wallet out as the standalone page's Logout does, and fails every call waiting, and every
+later call of the connection, `Disconnected`.
+
+**The wallet's origin must send** `Cross-Origin-Embedder-Policy: require-corp` and `Cross-Origin-Resource-Policy:
+cross-origin` on every answer, so the frame is cross-origin isolated inside a dApp's page that is (that page sends
+`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and frames the wallet with
+`allow="cross-origin-isolated"`). The dev server and `vite preview` send both, with `Cross-Origin-Opener-Policy:
+same-origin` for the standalone page. Another port than 10572 is given to the two port scripts:
+
+```sh
+npm run dev:port -- 10610         # or: npm run build && npm run preview:port -- 10610
+```
+
 ## How it is built
 
 TypeScript, served by Vite; the page has no framework. The wallet runs in a Web Worker and the page draws what the
@@ -189,6 +235,7 @@ worker reports.
 | Path | What |
 |---|---|
 | `index.html`, `src/ui/` | The page |
+| `connector.html`, `src/connector/` | The connector page a dApp frames: the bridge, its protocol and the dApp's shim |
 | `src/worker.ts`, `src/wallet.ts` | The wallet in a Web Worker |
 | `src/sync/` | Each module's sync and update, the files read as of a height and checked against their `ETag` |
 | `src/pir/`, `src/net/`, `src/lib/` | The masks file and a PIR call; the requests (the modules' files, the unshielded outputs by address), their refusals and their meter; the file `etag` |
@@ -272,10 +319,11 @@ Every figure, with its date and what it ran against: [docs/measured.md](docs/mea
 
 ## Tests
 
-`npm test` runs 121 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
+`npm test` runs 149 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
 of new heights and a transfer's pieces against a stand-in module and socket; the unshielded outputs, their topic and
 an unshielded transfer's offer and signatures against a mock of `mod-unshielded`; the proving material's checks and
-the prover's handling of its worker. `npm run typecheck` checks the
+the prover's handling of its worker; the connector page, its methods and approvals, and the dApp's shim joined by two
+stand-in windows. `npm run typecheck` checks the
 types. Scripts sync a wallet from a real server in Node and in headless Chrome, compare its reading with a reference
 wallet's, and prove a transfer in the page for the node's verdict without submitting it. No test types a test
 wallet's words: a script reads them from an

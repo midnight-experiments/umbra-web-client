@@ -56,10 +56,13 @@ export function coinPath(kernel: Kernel, wallet: ShieldedWallet, coin: ShieldedC
   return merklePath(kernelTreeHash(kernel), roots, coin.position, held.record, { expectedRoot: fromHex(m.names.paths.root!, 32), memo: wallet.memo, tree: wallet.tree });
 }
 
-/** The coins a transfer may spend: unspent, not in a transfer already sent, with a path to the last sync's root. */
-export function spendable(wallet: ShieldedWallet, type: string): ShieldedCoin[] {
+/**
+ * The coins a transfer may spend: unspent, not in a transfer already sent, not held by a transaction handed out
+ * (`held`, by position), with a path to the last sync's root.
+ */
+export function spendable(wallet: ShieldedWallet, type: string, held: ReadonlySet<number> = new Set()): ShieldedCoin[] {
   const height = wallet.state.manifest?.height;
-  return wallet.state.coins.filter((c) => c.type === type && !isSpent(c) && c.sentIn === undefined && c.pathHeight !== undefined && c.pathHeight === height);
+  return wallet.state.coins.filter((c) => c.type === type && !isSpent(c) && c.sentIn === undefined && !held.has(c.position) && c.pathHeight !== undefined && c.pathHeight === height);
 }
 
 /**
