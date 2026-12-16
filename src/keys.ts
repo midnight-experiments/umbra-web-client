@@ -119,7 +119,8 @@ export function scaleCompact(value: bigint): Uint8Array {
   return out;
 }
 
-const prefixFor = (type: string, network: string): string => (network === "mainnet" ? `mn_${type}` : `mn_${type}_${network}`);
+/** The Bech32m prefix of a key or address of `type` (`shield-addr`, `shield-cpk`, `addr`, `dust`, …) on `network`. */
+export const prefixFor = (type: string, network: string): string => (network === "mainnet" ? `mn_${type}` : `mn_${type}_${network}`);
 const encode = (prefix: string, data: Uint8Array): string => bech32m.encode(prefix, bech32m.toWords(data), false);
 
 /** The wallet's addresses on `network` (`preprod`, `preview`, `mainnet`, `undeployed`), as the wallet SDK writes them. */

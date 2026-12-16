@@ -11,7 +11,7 @@ its screens in [screens.md](screens.md).
 | PIR and requests | `src/pir/`, `src/net/`, `src/lib/` | The masks file and its setup identifier, a call to a name and the decoding of its rows; the requests to a module (a file read by its tail, `Content-Range` on every answer), their refusals, the meter of bytes, calls and time; the vendored library's entry, the file `etag` (WebCrypto), `public.ts` (the public Preprod addresses and how a default is chosen) |
 | The scan | `src/scan/` | A pool of workers over the CPU kernel, and the check a GPU passes before the WebGPU scan is used |
 | A transfer | `src/send/` | The path as collapsed updates, the shielded inputs and outputs, the Dust fee, the node, a proof server's client, the amount as typed, the address book, the texts of an outcome |
-| The prover | `src/prove/`, `vendor/zkir-mt/` | The ledger's prover built for WebAssembly with threads, the worker it runs in, the proving material's download and checks, two test transactions of made-up keys |
+| The prover | `src/prove/`, `vendor/zkir-mt/`, `@midnightntwrk/zkir-v3` | The ledger's prover built for WebAssembly with threads, the ZKIR v3 prover for a dApp's circuits, the worker they run in, the proving material's download and checks, where a dApp's circuit is proved (`circuits.ts`), two test transactions of made-up keys |
 | Browser and Node | `src/platform/`, `src/storage/` | What differs between a browser (IndexedDB, WebGPU) and Node (memory, worker threads): the scripts and the tests run the same wallet in Node |
 | Copied in | `vendor/` | UmbraDB's client library and vectors, the Rust repository's builds, the design system's tokens ("What is copied in", below) |
 
@@ -137,8 +137,9 @@ a host that serves files and forwards nothing.
   host itself. They are read from `PROVING_MATERIAL`, each checked against the ledger's size and SHA-256 by the code
   the page downloads them with (`collectMaterial`, `src/prove/material-collect.ts`); one that fails ends the build.
   Checked files are kept in `.material/` (not in the repository) and reused, each checked again.
-- **`dist/_headers`**: the two headers above for every path, as Cloudflare Pages and Netlify read them. Another host
-  sets them its own way.
+- **`dist/_headers`**: the two headers above for every path, and `Cross-Origin-Resource-Policy: cross-origin`, which
+  lets a dApp's page on another origin frame the connector page, as Cloudflare Pages and Netlify read them. Another
+  host sets them its own way.
 - **What a browser downloads**: the page's 23 files as before. The material is read only by the Download of Send's
   review or of Details' Prover section, once, and never by a wallet set to a proof server.
 - **What it does not change**: the UmbraDB server's `apiCorsOrigins` must still allow the host's origin, and a proof
@@ -343,6 +344,19 @@ WebAssembly with a pool of threads (`vendor/zkir-mt/`, whose `README.md` says ho
   Send's review say so, and a proof server can be set in Config instead. Node has no prover of its own here.
 - **The test transactions** (`src/prove/transactions/`) are two unproved transactions of made-up keys, a Zswap
   transfer of 3 proofs and a Dust spend of 1. Nothing of a wallet is in them, and they cannot be submitted anywhere.
+
+### A dApp's circuits: the ZKIR v3 prover
+
+Compact 0.36 and later compile a contract's circuits to ZKIR v3 (`midnight:ir-source[v3-generic]`), which
+`vendor/zkir-mt/` cannot read: it is built from midnight-ledger's `zkir-wasm`, which knows ZKIR v2 only. A dApp's v3
+circuit is proved by the npm package `@midnightntwrk/zkir-v3` 3.2.1 (registry integrity
+`sha512-/u2xxjMG2Fs/j9E8lAPS2YLpDEguQuCmAdB5G/luX6oa9fHeIJjcOUteVRZ8s5sxY3TOHQUTxnVHv54NyiAwWg==`), the module the
+wallet SDK's own prover loads for such circuits and the `midnight-zkir` release the proof server 9.0 proves them with.
+It runs on one thread and needs no shared memory, so a large circuit takes longer here than in the threaded prover.
+The prover's worker loads it when such a circuit is first proved; `src/prove/zkir-v3.ts` instantiates its module and
+bindings itself, reached through the `@zkir-v3/` alias of `vite.config.ts` past the package's own entries, so that the
+page and the tests run the same code and the module's memory can be measured. The package states no licence, so it is
+installed from npm, never copied into this repository.
 
 ## What is copied in
 

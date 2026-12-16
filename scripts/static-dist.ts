@@ -8,9 +8,10 @@
  *   `/srs` path). Read from PROVING_MATERIAL, by default the ledger's own source, each file checked against the size
  *   and SHA-256 the ledger expects (`src/prove/material.ts`); the page checks them again when it downloads them.
  *   Checked files are kept in `.material/` and reused by the next build, each checked again.
- * - `dist/_headers`: the two headers that make the page cross-origin isolated, which the prover's threads need, in
- *   the form Cloudflare Pages and Netlify read. Another host needs the same two headers on every answer, set its
- *   own way.
+ * - `dist/_headers`: the two headers that make the page cross-origin isolated, which the prover's threads need, and
+ *   the one that lets a dApp's isolated page on another origin frame the connector page (`connector.html`), in the
+ *   form Cloudflare Pages and Netlify read. Another host needs the same three headers on every answer, set its own
+ *   way: they are the ones the dev server sends (`vite.config.ts`).
  *
  * `--dist DIR` and `--cache DIR` name other directories; `--no-cache` reads every file from the source.
  */
@@ -22,10 +23,14 @@ import { parseArgs } from "node:util";
 import { collectMaterial, fileOfProblem } from "../src/prove/material-collect.js";
 import { MATERIAL_BYTES, MATERIAL_FILES, materialUrl } from "../src/prove/material.js";
 
-/** What makes a page cross-origin isolated: on every path, as Cloudflare Pages and Netlify read a `_headers` file. */
+/**
+ * What makes a page cross-origin isolated, and what lets a dApp's isolated page frame the connector page: on every
+ * path, as Cloudflare Pages and Netlify read a `_headers` file.
+ */
 const ISOLATION_HEADERS = `/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: cross-origin
 `;
 
 const { values } = parseArgs({
@@ -86,4 +91,4 @@ writeFileSync(join(dist, "_headers"), ISOLATION_HEADERS);
 const kept = MATERIAL_FILES.filter((f) => fromCache.has(f.path)).length;
 out.write(`${join(values.dist, "srs")}: ${material.size} files, ${MATERIAL_BYTES.toLocaleString("en-US")} bytes, each checked`);
 out.write(` (${material.size - kept} from ${source}${kept === 0 ? "" : `, ${kept} kept in ${values.cache}`})\n`);
-out.write(`${join(values.dist, "_headers")}: the two headers of a cross-origin isolated page, for Cloudflare Pages or Netlify\n`);
+out.write(`${join(values.dist, "_headers")}: the headers of a cross-origin isolated page that a dApp can frame, for Cloudflare Pages or Netlify\n`);

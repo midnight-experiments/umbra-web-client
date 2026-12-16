@@ -22,18 +22,19 @@ import { generateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 import type { PhaseCost } from "../net/meter.js";
-import { defaultAddress, PUBLIC_NODE, PUBLIC_SERVER } from "../net/public.js";
+import { PUBLIC_NODE, PUBLIC_SERVER } from "../net/public.js";
 import type { Padding } from "../pir/reader.js";
 import { addressBookEntries } from "../send/address-book.js";
 import { amountTyped, parseUnits } from "../send/amount.js";
 import { keptText, outcomeText } from "../send/outcome.js";
-import { MATERIAL_FILES, materialUrl } from "../prove/material.js";
+import { MATERIAL_FILES, MAX_ROWS, materialUrl } from "../prove/material.js";
 import type { TransferReview, TransferStep } from "../send/transfer.js";
-import { type ChainView, type CoinView, estimateProofs, type LastProof, type ProvingView, type SendPlan, type SentTransfer, type SyncReport, type WalletOptions } from "../wallet.js";
-import type { Reply, Request, State } from "../worker.js";
-import { IndexedDbStorage } from "../storage/indexeddb.js";
-import { deleteUnder } from "../storage/storage.js";
+import { type ChainView, type CoinView, estimateProofs, type LastProof, type ProvingView, type SendPlan, type SentTransfer, type SyncReport } from "../wallet.js";
+import type { Request, State } from "../worker.js";
+import { deleteStoredWallet } from "../storage/indexeddb.js";
+import { type Config, defaultConfig, loadConfig, NETWORKS, PROXY, type ScannerChoice, storeConfig, walletOptions } from "./config.js";
 import { syncProgress } from "./progress.js";
+import { type Answer, startWalletWorker, type WalletWorker, type WorkerEvent } from "./worker-client.js";
 
 /** The shielded test tokens of Preprod the page names; any other token type is shown by its first bytes, in base units. */
 const TOKENS: Record<string, { symbol: string; decimals: number }> = {
@@ -42,106 +43,17 @@ const TOKENS: Record<string, { symbol: string; decimals: number }> = {
   ccfdc19774aea0e419bc53a6e65e0d13792e858dde64c7383ca4586aebb96975: { symbol: "pssUSD", decimals: 6 },
 };
 
-/** The networks the page knows: the address prefix, and the genesis a manifest must name (empty: the server's is taken). */
-const NETWORKS: Record<string, { label: string; genesis: string }> = {
-  preprod: { label: "Preprod", genesis: "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b" },
-  preview: { label: "Preview", genesis: "" },
-  mainnet: { label: "Mainnet", genesis: "" },
-  undeployed: { label: "Undeployed (local)", genesis: "" },
-};
-
-type ScannerChoice = "auto" | "cpu" | "webgpu";
-
-/** What the Config tab holds. Nothing of it is secret; it is kept in the browser's local storage. */
-interface Config {
-  server: string;
-  network: string;
-  genesis: string;
-  startDate: string;
-  padding: Padding;
-  scanner: ScannerChoice;
-  persist: boolean;
-  follow: boolean;
-  /** Blocks to wait before reading what the scan found (the manifest, the masks, the calls); 0: at once. */
-  delay: number;
-  /**
-   * Where a transfer is proved: `page`, the prover inside this page (the default), or `server`, the proof server at
-   * `prover`. `material` is where the page's prover downloads its proving material from, and `threads` its pool's
-   * size (0: as many as the page allows).
-   */
-  proving: "page" | "server";
-  prover: string;
-  material: string;
-  threads: number;
-  /** The node a transfer is submitted to. */
-  node: string;
-}
-
-// The addresses the dev server was started with (`vite.config.ts`), empty when it was given none.
-declare const __UMBRA_SERVER__: string;
-declare const __PROOF_SERVER__: string;
-declare const __MIDNIGHT_NODE__: string;
-/** This page's own paths to the three, which the dev server forwards: for a server that does not answer a page on another origin. */
-const PROXY = {
-  server: `${location.origin}/umbra`,
-  prover: `${location.origin}/prover`,
-  material: `${location.origin}/srs`,
-  node: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/midnight-node`,
-};
-
-const CONFIG_KEY = "umbra-wallet-config";
-const defaultConfig = (): Config => ({
-  server: defaultAddress(__UMBRA_SERVER__, PROXY.server, PUBLIC_SERVER),
-  network: "preprod",
-  genesis: NETWORKS.preprod!.genesis,
-  startDate: "",
-  padding: "pow2",
-  scanner: "auto",
-  persist: true,
-  follow: true,
-  // 0: what the scan finds is read at once.
-  delay: 0,
-  // A transfer is proved in this page. A proof server is a second choice: there is no public one, so its default is
-  // the page's own path to the user's.
-  proving: "page",
-  prover: defaultAddress(__PROOF_SERVER__, PROXY.prover),
-  // The public source of the proving material answers no page on another origin: this page's own path to it.
-  material: PROXY.material,
-  threads: 0,
-  node: defaultAddress(__MIDNIGHT_NODE__, PROXY.node, PUBLIC_NODE),
-});
-
-function loadConfig(): Config {
-  try {
-    const stored = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? "{}") as Partial<Config>;
-    return { ...defaultConfig(), ...stored };
-  } catch {
-    return defaultConfig();
-  }
-}
-
 function saveConfig(): void {
-  try {
-    localStorage.setItem(CONFIG_KEY, JSON.stringify(ui.config));
-  } catch {
-    // A browser that refuses local storage keeps the configuration for this session only.
-  }
+  storeConfig(ui.config);
 }
 
 /**
  * The wallet's worker and the scan's threads: started when the page loads, and again after a Logout, which ends them
  * (their requests, their socket to the topics, their scan and any further write to storage stop at once).
  */
-let worker: Worker;
-let scanners: Worker[] = [];
-/** Settled once the worker's modules are loaded and it takes requests. */
-let ready: Promise<void>;
+let workers: WalletWorker;
 /** Rises at each Logout: a request of an earlier session changes nothing on the screens when it ends. */
 let session = 0;
-let nextId = 1;
-/** A request's answer: the wallet's state, and for some requests a value of their own. */
-type Answer = Omit<Extract<Reply, { id: number }>, "id" | "error">;
-const waiting = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>();
 /** When the last sync ended, for the sync made on coming back to the page. */
 let lastSync = 0;
 
@@ -245,91 +157,51 @@ const ui = {
   send: newSend(),
 };
 
-/** What the worker says on its own, and its answers to the page's requests. */
-function onReply(reply: Reply): void {
-  if ("event" in reply) {
-    if (reply.event === "ready") return;
-    if (reply.event === "send-steps") {
-      ui.send.steps = reply.steps;
-      ui.send.notes = reply.notes;
-      // The transfer's figures once it is built: its fee, and its hash once it is proved.
-      if (reply.review !== null) ui.send.review = reply.review;
-      if (reply.state !== undefined) ui.state = reply.state;
-      drawSend();
-      return;
-    }
-    if (reply.event === "proving") {
-      if (ui.state !== undefined) ui.state = { ...ui.state, view: { ...ui.state.view, send: { ...ui.state.view.send, proving: reply.proving } } };
-      drawProving();
-      return;
-    }
-    if (reply.event === "send-status") {
-      ui.send.statuses.push(reply.status);
-      drawSend();
-      return;
-    }
-    if (reply.event === "send-checked") {
-      ui.state = reply.state;
-      drawSend();
-      return;
-    }
-    if (reply.event === "phases") ui.phases = reply.phases;
-    else ui.state = reply.state;
-    render();
+/** What the worker says on its own. */
+function onReply(reply: WorkerEvent): void {
+  if (reply.event === "ready") return;
+  if (reply.event === "send-steps") {
+    ui.send.steps = reply.steps;
+    ui.send.notes = reply.notes;
+    // The transfer's figures once it is built: its fee, and its hash once it is proved.
+    if (reply.review !== null) ui.send.review = reply.review;
+    if (reply.state !== undefined) ui.state = reply.state;
+    drawSend();
     return;
   }
-  const entry = waiting.get(reply.id);
-  waiting.delete(reply.id);
-  if (reply.error !== undefined) entry?.reject(new Error(reply.error));
-  else entry?.resolve(reply);
+  if (reply.event === "proving") {
+    if (ui.state !== undefined) ui.state = { ...ui.state, view: { ...ui.state.view, send: { ...ui.state.view.send, proving: reply.proving } } };
+    drawProving();
+    return;
+  }
+  if (reply.event === "send-status") {
+    ui.send.statuses.push(reply.status);
+    drawSend();
+    return;
+  }
+  if (reply.event === "send-checked") {
+    ui.state = reply.state;
+    drawSend();
+    return;
+  }
+  if (reply.event === "phases") ui.phases = reply.phases;
+  else ui.state = reply.state;
+  render();
 }
 
-/**
- * Starts the wallet's worker and the scan's threads: workers made by the page, each reached by the wallet's worker
- * over a port of its own.
- */
+/** Starts the wallet's worker and the scan's threads. */
 function startWorkers(): void {
-  const started = new Worker(new URL("../worker.ts", import.meta.url), { type: "module" });
-  worker = started;
-  ready = new Promise<void>((resolve) => {
-    started.onmessage = (event: MessageEvent<Reply>) => {
-      // A worker a Logout ended says nothing more.
-      if (started !== worker) return;
-      if ("event" in event.data && event.data.event === "ready") resolve();
-      onReply(event.data);
-    };
-  });
-  const threads = Math.max(1, Math.min(8, (navigator.hardwareConcurrency ?? 2) - 1));
-  const ports: MessagePort[] = [];
-  scanners = [];
-  for (let i = 0; i < threads; i++) {
-    const channel = new MessageChannel();
-    const scanner = new Worker(new URL("../scan/scan-worker.ts", import.meta.url), { type: "module" });
-    scanner.postMessage({ port: channel.port2 }, [channel.port2]);
-    scanners.push(scanner);
-    ports.push(channel.port1);
-  }
-  void call({ method: "scan-ports", ports }, ports).catch(() => undefined);
+  workers = startWalletWorker(onReply);
 }
 
 /** Ends the workers at once, and every request that waited for an answer with them. */
 function stopWorkers(): void {
-  worker.terminate();
-  for (const scanner of scanners) scanner.terminate();
-  for (const entry of waiting.values()) entry.reject(new Error("the wallet was logged out"));
-  waiting.clear();
+  workers.stop("the wallet was logged out");
 }
 
 /** A request to the wallet's worker, and its whole answer. */
-async function ask(request: Request, transfer: Transferable[] = []): Promise<Answer> {
-  const asked = worker;
-  await ready;
-  if (asked !== worker) throw new Error("the wallet was logged out");
-  const id = nextId++;
-  return new Promise((resolve, reject) => {
-    waiting.set(id, { resolve, reject });
-    asked.postMessage({ id, request }, transfer);
-  });
+function ask(request: Request, transfer: Transferable[] = []): Promise<Answer> {
+  return workers.ask(request, transfer);
 }
 
 /** A request whose answer is the wallet's state. */
@@ -372,21 +244,6 @@ async function run(what: string, request: Request): Promise<boolean> {
     }
   }
   return ui.error === "";
-}
-
-/** The wallet's options as the Config tab holds them. */
-function walletOptions(config: Config): WalletOptions {
-  return {
-    network: config.network,
-    ...(config.genesis.trim() === "" ? {} : { expectedGenesis: config.genesis.trim() }),
-    ...(config.startDate === "" ? {} : { startDate: Math.floor(Date.parse(`${config.startDate}T00:00:00Z`) / 1000) }),
-    padding: config.padding,
-    maxCalls: 4,
-    delayBlocks: config.delay,
-    ...(config.proving !== "server" || config.prover.trim() === "" ? {} : { prover: config.prover.trim() }),
-    ...(config.threads > 0 ? { threads: config.threads } : {}),
-    ...(config.node.trim() === "" ? {} : { node: config.node.trim() }),
-  };
 }
 
 async function openWallet(secret: string): Promise<void> {
@@ -1436,14 +1293,16 @@ function configTab(): string {
           lastProof === undefined || lastProof === null ? "A transfer takes about a minute to prove on a laptop." : `The last proofs made here: ${lastProofText(lastProof)}.`
         }</p>
         <p class="hint" data-proving="server" ${c.proving === "server" ? "" : "hidden"}>A transfer's proofs are made at the proof server below, which is given the coins' secret keys: it must be your own. It proves in a few seconds.</p></div>
-      <div class="field wide" data-proving="server" ${c.proving === "server" ? "" : "hidden"}><label for="c-prover">Proof server (base URL)</label>
+      <div class="field wide"><label for="c-prover">Proof server (base URL)</label>
         <div class="with-button"><input id="c-prover" data-config="prover" value="${esc(c.prover)}" spellcheck="false" />${testButton("prover")}</div>${tested("prover")}
-        <p class="hint"><span class="mono break">${esc(PROXY.prover)}</span> is this page's own path, which the dev server forwards to the proof server it was started with.</p></div>
+        <p class="hint"><span class="mono break">${esc(PROXY.prover)}</span> is this page's own path, which the dev server forwards to the proof server it was started with. With the prover in this page, a dApp's circuit the page cannot prove (no isolation, above the limit below, a failure) is proved here instead; empty: none.</p></div>
       <div class="field wide" data-proving="page" ${c.proving === "page" ? "" : "hidden"}><label for="c-material">Proving material (base URL)</label>
         <div class="with-button"><input id="c-material" data-config="material" value="${esc(c.material)}" spellcheck="false" />${testButton("material")}</div>${tested("material")}
         <p class="hint">Where the page's prover downloads its proving material from, once: ${MATERIAL_FILES.length} public files (29.95 MB), each checked against the hash the ledger expects. The public source, <span class="mono break">https://srs.midnight.network/</span>, answers no page on another origin, so the default is this page's own path, <span class="mono break">${esc(PROXY.material)}</span>: the dev server forwards it to that source, and a static build holds the files there.</p></div>
       <div class="field" data-proving="page" ${c.proving === "page" ? "" : "hidden"}><label for="c-threads">Threads of the page's prover</label><input id="c-threads" type="number" min="1" max="${MAX_PROVER_THREADS}" data-config="threads" value="${c.threads > 0 ? Math.min(c.threads, MAX_PROVER_THREADS) : MAX_PROVER_THREADS}" />
         <p class="hint">By default ${MAX_PROVER_THREADS}, the most this page takes. Proving gains little past 2.</p></div>
+      <div class="field" data-proving="page" ${c.proving === "page" ? "" : "hidden"}><label for="c-page-rows">Largest dApp circuit in this page (2^n rows)</label><input id="c-page-rows" type="number" min="0" max="${MAX_ROWS}" data-config="pageRows" value="${c.pageRows}" />
+        <p class="hint">A dApp's circuit with more rows is proved at the proof server above. ${MAX_ROWS}: every size the wallet holds parameters for.</p></div>
       <div class="field wide"><label for="c-node">Midnight Node RPC</label>
         <div class="with-button"><input id="c-node" data-config="node" value="${esc(c.node)}" spellcheck="false" />${testButton("node")}</div>${tested("node")}
         <p class="hint">Where a transfer is submitted, after the node's verdict and a second reading of the root it states. Empty: no node, and nothing can be sent. By default the public Preprod node, <span class="mono break">${esc(PUBLIC_NODE)}</span>. <span class="mono break">${esc(PROXY.node)}</span> is this page's own path, which the dev server forwards to the node it was started with, or to the public one.</p></div>
@@ -1498,18 +1357,6 @@ function confirmLogout(): void {
       <button type="button" data-action="logout-cancel" autofocus>Cancel</button>
     </div>`;
   if (!dialog.open) dialog.showModal();
-}
-
-/** Deletes everything stored for a wallet in this browser, from every server it was synced from. */
-async function deleteStoredWallet(walletId: string): Promise<void> {
-  // A browser with no IndexedDB stored nothing of it.
-  if (typeof indexedDB === "undefined") return;
-  const storage = await IndexedDbStorage.open();
-  try {
-    await deleteUnder(storage, `wallet/${walletId}/`);
-  } finally {
-    storage.close();
-  }
 }
 
 /**
@@ -2210,6 +2057,7 @@ function readConfigForm(): void {
     const key = el.dataset.config as keyof Config;
     if (el instanceof HTMLInputElement && el.type === "checkbox") (ui.config[key] as boolean) = el.checked;
     else if (key === "delay") ui.config.delay = Math.max(0, Math.round(Number(el.value)) || 0);
+    else if (key === "pageRows") ui.config.pageRows = Math.max(0, Math.min(MAX_ROWS, Math.round(Number(el.value)) || 0));
     else if (key === "threads") {
       // The most the page takes is kept as "the default", so it follows the machine the page runs on.
       const threads = Math.round(Number(el.value)) || 0;

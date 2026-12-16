@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { collectMaterial, fileOfProblem } from "../src/prove/material-collect.js";
-import { MATERIAL_BYTES, MATERIAL_FILES, type MaterialFile, MaterialStore, materialUrl } from "../src/prove/material.js";
+import { MATERIAL_BYTES, MATERIAL_FILES, MAX_ROWS, type MaterialFile, MaterialStore, materialUrl, PARAMETERS } from "../src/prove/material.js";
 import { ProofStopped, type ProverWorker, ThreadedProver } from "../src/prove/page-prover.js";
 import type { FromProver, ToProver } from "../src/prove/prover-worker.js";
 import type { ProofCall } from "../src/send/prove.js";
@@ -50,6 +50,36 @@ describe("the proving material", () => {
     for (const file of MATERIAL_FILES) expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(materialUrl("http://127.0.0.1:10572/srs/", "zswap/10/spend.prover")).toBe("http://127.0.0.1:10572/srs/zswap/10/spend.prover");
     expect(materialUrl(" https://srs.midnight.network ", "bls_midnight_2p13")).toBe("https://srs.midnight.network/bls_midnight_2p13");
+  });
+
+  it("lists the parameters for 2^0 to 2^17 rows with the ledger's hashes, the transfer's three among them", () => {
+    expect(MAX_ROWS).toBe(17);
+    expect(PARAMETERS.map((f) => f.path)).toEqual(Array.from({ length: 18 }, (_, k) => `bls_midnight_2p${k}`));
+    for (const [k, file] of PARAMETERS.entries()) expect(file.bytes, file.path).toBe(192 * 2 ** k + 388);
+    for (const k of [13, 14, 15]) expect(MATERIAL_FILES).toContainEqual(PARAMETERS[k]);
+    expect(PARAMETERS[17]).toEqual({ path: "bls_midnight_2p17", bytes: 25_166_212, sha256: "4a9ef6c7c0619aab74eede44b13e753e3ba54508a02dd3b7106a949aabb73b74" });
+  });
+
+  it("fetches a file a prover asks for and the store lacks from its source, once, checked and kept; without a source it fails", async () => {
+    const extra = filled(900, 5);
+    const onDemand: MaterialFile[] = [{ path: "bls_9", bytes: 900, sha256: sha256(extra) }];
+    const { fetch: fetcher, asked } = source((path) => (path === "bls_9" ? extra : CONTENT[path]));
+    const storage = new MemoryStorage();
+    const store = new MaterialStore(storage, fetcher, FILES, onDemand);
+    await expect(store.read("bls_9")).rejects.toThrow(/not held/);
+    store.source = SOURCE;
+    const [one, two] = await Promise.all([store.read("bls_9"), store.read("bls_9")]);
+    expect(one).toEqual(extra);
+    expect(two).toEqual(extra);
+    expect(asked).toEqual(["http://source.test/material/bls_9"]);
+    expect(await store.read("bls_9")).toEqual(extra);
+    expect(asked).toHaveLength(1);
+    // On-demand files are not the transfer's material: the status counts the transfer's files only.
+    expect((await store.refresh()).files).toBe(0);
+    // A file of another hash is refused and not kept.
+    const bad = new MaterialStore(new MemoryStorage(), source(() => filled(900, 6)).fetch, FILES, onDemand);
+    bad.source = SOURCE;
+    await expect(bad.read("bls_9")).rejects.toThrow(/hashes to/);
   });
 
   it("downloads every file, checks it, keeps it with its source, and tells of its progress", async () => {

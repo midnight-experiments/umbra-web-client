@@ -38,7 +38,7 @@ import { checkWellFormed, type ProofCall, proofServer, proveAndBind } from "./pr
 import { chooseCoins, decodeShieldedAddress, shieldedTransfer, spendable } from "./shielded.js";
 
 /** How long the transfer's intent stays valid. */
-const INTENT_TTL_MS = 30 * 60 * 1000;
+export const INTENT_TTL_MS = 30 * 60 * 1000;
 
 export interface TransferRequest {
   /** The token type, 64 hex digits. */
@@ -55,6 +55,8 @@ export interface TransferSettings {
   readonly prover?: string;
   /** The node's WebSocket URL; without one the transfer can be prepared and checked, not submitted. */
   readonly node?: string;
+  /** Coins (by position) and Dust chains (by generation index) that transactions handed out hold: left out. */
+  readonly held?: { readonly positions: ReadonlySet<number>; readonly chains: ReadonlySet<number> };
 }
 
 /**
@@ -219,7 +221,7 @@ export async function draftTransfer(
     "Coins and paths",
     () => {
       const recipient = decodeShieldedAddress(request.to, settings.network);
-      const coins = chooseCoins(spendable(shielded, request.type), request.amount);
+      const coins = chooseCoins(spendable(shielded, request.type, settings.held?.positions), request.amount);
       return shieldedTransfer(ledger, kernel, keys, shielded, { coins, recipient, amount: request.amount });
     },
     (t) => `${t.inputs.length} coin${t.inputs.length === 1 ? "" : "s"} spent against the root of height ${height(t.rootHeight)}; ${t.change === null ? "no change" : "change back to this wallet"}`,
@@ -230,7 +232,7 @@ export async function draftTransfer(
   const paid = await step(
     "Fee in Dust",
     () => {
-      const from = feeChains(ledger, keys, dust)[0];
+      const from = feeChains(ledger, keys, dust, settings.held?.chains)[0];
       if (from === undefined) throw new Error("no Dust coin of this wallet can pay a fee now: each is waiting for a sync to read its paths, or pays a transfer already sent");
       const grace = Number(dustManifest.parameters!.dustGracePeriodSeconds) * 1000;
       const goodUntil = from.ctime.getTime() + grace;
