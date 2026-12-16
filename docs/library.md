@@ -135,7 +135,9 @@ with CORS headers and a WebSocket are both allowed.
 a host that serves files and forwards nothing.
 
 - **`dist/srs/`**: the proving material's 12 files, so the page's default source, its own `/srs`, is answered by the
-  host itself. They are read from `PROVING_MATERIAL`, each checked against the ledger's size and SHA-256 by the code
+  host itself, and the 15 other public parameters (one size a file, 2^0 to 2^17 rows; 39.33 MB): a dApp's circuit
+  asks for the parameters of its own size, and the host has nowhere to forward that request. 27 files, 69.27 MB
+  (`STATIC_FILES`). They are read from `PROVING_MATERIAL`, each checked against the ledger's size and SHA-256 by the code
   the page downloads them with (`collectMaterial`, `src/prove/material-collect.ts`); one that fails ends the build.
   Checked files are kept in `.material/` (not in the repository) and reused, each checked again.
 - **`dist/_headers`**: the two headers above for every path, and `Cross-Origin-Resource-Policy: cross-origin`, which

@@ -83,8 +83,9 @@ how to run a server.
 **The page must be cross-origin isolated** for its prover's threads: the dev server and `vite preview` send the two
 headers that make it so. Anything else that serves a build must send them too.
 
-**A build for a host that only serves files**: `npm run build:static` makes `dist/` (41 files, 52 MB) with the
-proving material in `dist/srs/`, each file checked, and the page's three headers in `dist/_headers`, the form Cloudflare Pages
+**A build for a host that only serves files**: `npm run build:static` makes `dist/` (56 files, 92 MB) with the
+proving material in `dist/srs/` (the wallet's 12 files and the 15 other public parameters a dApp's circuits may ask for),
+each file checked, and the page's three headers in `dist/_headers`, the form Cloudflare Pages
 and Netlify read. The page's prover then works there with nothing forwarded. A browser reads the material only when
 its user asks for it, in Send's review or in Details. The public server answers a page from that host only once its
 `apiCorsOrigins` allows the host's origin.
@@ -325,7 +326,7 @@ Every figure, with its date and what it ran against: [docs/measured.md](docs/mea
 
 ## Tests
 
-`npm test` runs 151 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
+`npm test` runs 152 unit tests in Node: UmbraDB's vectors against this client; the syncs, the updates, the following
 of new heights and a transfer's pieces against a stand-in module and socket; the unshielded outputs, their topic and
 an unshielded transfer's offer and signatures against a mock of `mod-unshielded`; the proving material's checks and
 the prover's handling of its worker; the connector page, its methods and approvals, and the dApp's shim joined by two
