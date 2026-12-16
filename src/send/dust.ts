@@ -45,17 +45,18 @@ const qualified = (chain: DustChain, owner: bigint) => ({
 });
 
 /**
- * The chains that can pay a fee, the most valuable first: checked, not paying a transfer already sent, both paths
- * read at the height of the wallet's last Dust sync, the coin made before that height's block.
+ * The chains that can pay a fee, the most valuable first: checked, not paying a transfer already sent, not held by a
+ * transaction handed out (`held`, by generation index), both paths read at the height of the wallet's last Dust sync,
+ * the coin made before that height's block.
  */
-export function feeChains(ledger: Ledger, keys: WalletKeys, wallet: DustWallet): FeeChain[] {
+export function feeChains(ledger: Ledger, keys: WalletKeys, wallet: DustWallet, held: ReadonlySet<number> = new Set()): FeeChain[] {
   const m = wallet.state.manifest;
   if (m === null || keys.dustPublicKey === undefined) return [];
   const ctime = new Date(m.blockTime);
   const parameters = dustParameters(ledger, m);
   const out: FeeChain[] = [];
   for (const chain of wallet.state.chains) {
-    if (chain.status !== "checked" || chain.sentIn !== undefined) continue;
+    if (chain.status !== "checked" || chain.sentIn !== undefined || held.has(chain.index)) continue;
     if (chain.commitmentPath === undefined || chain.generationPath === undefined) continue;
     if (chain.commitmentPathHeight !== m.height || chain.generationPathHeight !== m.height) continue;
     if (chain.last.ctime > ctime.getTime()) continue;
@@ -103,7 +104,57 @@ export interface PaidTransaction {
   readonly rounds: number;
 }
 
-/** `base` with its fee paid by the chain's last coin: an intent of its own whose Dust actions, dated `ctime`, spend it. */
+/** Thrown when the chain's coin holds less than the fee: no Dust coin of the wallet can pay it. */
+export class DustTooLow extends Error {
+  override readonly name = "DustTooLow";
+}
+
+export interface FeeIntent {
+  /** The transaction of the one intent that pays: unproven, unbound. */
+  readonly balancing: UnprovenTransaction;
+  /** Specks. */
+  readonly fee: bigint;
+  readonly rounds: number;
+}
+
+/**
+ * The intent that pays a fee with the chain's last coin, at `segment`: its Dust actions, dated `ctime`, spend the coin
+ * with a fee raised until it covers what `price` asks for the whole the intent joins. The fee's own size changes the
+ * price, so it is priced again until it settles.
+ */
+export function dustFeeIntent(
+  ledger: Ledger,
+  keys: WalletKeys,
+  args: {
+    readonly network: string;
+    readonly local: DustLocalState;
+    readonly from: FeeChain;
+    readonly ttl: Date;
+    readonly segment: number;
+    /** The fee, in specks, of the whole the intent joins, priced with the intent in it. */
+    readonly price: (balancing: UnprovenTransaction) => bigint;
+  },
+): FeeIntent {
+  if (keys.dust === undefined || keys.dustPublicKey === undefined) throw new Error("the wallet holds no Dust key");
+  const coin = qualified(args.from.chain, keys.dustPublicKey);
+  let vFee = 0n;
+  for (let round = 1; round <= 6; round++) {
+    if (vFee > args.from.value) throw new DustTooLow(`the fee, ${vFee} specks, is more than the Dust coin holds at the declared time (${args.from.value})`);
+    const [, spend] = args.local.spend(keys.dust, coin, vFee, args.from.ctime);
+    const intent = ledger.Intent.new(args.ttl);
+    intent.dustActions = new ledger.DustActions("signature", "pre-proof", args.from.ctime, [spend], []);
+    const balancing = ledger.Transaction.fromParts(args.network).addIntent({ tag: "specific", value: args.segment }, intent);
+    const fee = args.price(balancing);
+    if (vFee >= fee) return { balancing, fee: vFee, rounds: round };
+    vFee = fee;
+  }
+  throw new Error("the Dust fee did not settle in six rounds");
+}
+
+/**
+ * `base` with its fee paid by the chain's last coin: an intent of its own, at `segment` (1 unless given), whose Dust
+ * actions, dated `ctime`, spend it. Priced on the proof-erased merge, as the wallet SDK prices an unproven transaction.
+ */
 export function payFeeWithDust(
   ledger: Ledger,
   keys: WalletKeys,
@@ -114,21 +165,14 @@ export function payFeeWithDust(
     readonly from: FeeChain;
     readonly ttl: Date;
     readonly parameters: LedgerParameters;
+    readonly segment?: number;
   },
 ): PaidTransaction {
-  if (keys.dust === undefined || keys.dustPublicKey === undefined) throw new Error("the wallet holds no Dust key");
-  const coin = qualified(args.from.chain, keys.dustPublicKey);
   const erasedBase = args.base.eraseProofs();
-  let vFee = 0n;
-  for (let round = 1; round <= 6; round++) {
-    if (vFee > args.from.value) throw new Error(`the fee, ${vFee} specks, is more than the Dust coin holds at the declared time (${args.from.value})`);
-    const [, spend] = args.local.spend(keys.dust, coin, vFee, args.from.ctime);
-    const intent = ledger.Intent.new(args.ttl);
-    intent.dustActions = new ledger.DustActions("signature", "pre-proof", args.from.ctime, [spend], []);
-    const balancing = ledger.Transaction.fromParts(args.network).addIntent({ tag: "specific", value: 1 }, intent);
-    const fee = erasedBase.merge(balancing.eraseProofs()).feesWithMargin(args.parameters, FEE_BLOCKS_MARGIN);
-    if (vFee >= fee) return { transaction: args.base.merge(balancing), fee: vFee, rounds: round };
-    vFee = fee;
-  }
-  throw new Error("the Dust fee did not settle in six rounds");
+  const paid = dustFeeIntent(ledger, keys, {
+    ...args,
+    segment: args.segment ?? 1,
+    price: (balancing) => erasedBase.merge(balancing.eraseProofs()).feesWithMargin(args.parameters, FEE_BLOCKS_MARGIN),
+  });
+  return { transaction: args.base.merge(paid.balancing), fee: paid.fee, rounds: paid.rounds };
 }

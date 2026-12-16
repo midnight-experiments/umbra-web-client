@@ -13,10 +13,16 @@ import { type Configuration, notImplementedReason, tag } from "../src/connector/
 import { type ConnectorConfig, ConnectorService } from "../src/connector/service.js";
 import { type AskWords, WorkerWallet } from "../src/connector/worker-wallet.js";
 import type { Config } from "../src/ui/config.js";
-import type { Answer, WalletWorker } from "../src/ui/worker-client.js";
+import { type Answer, type WalletWorker, WorkerError } from "../src/ui/worker-client.js";
 import type { WalletView } from "../src/wallet.js";
 import type { Request, State } from "../src/worker.js";
+import * as L from "@midnightntwrk/ledger-v9";
+
+import { fromHex, toHex } from "../src/lib/bytes.js";
+import { BalanceRefusal, Balances, dustText } from "../src/send/balance.js";
+import { Holds } from "../src/send/holds.js";
 import { answerTo, DAPP, deferred, pages, rejection, settle, WALLET } from "./connector-harness.js";
+import { LedgerWorld, mockProver, NETWORK, prove } from "./ledger-world.js";
 
 // ── the wallet's stand-ins ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -330,10 +336,9 @@ describe("the connected methods", () => {
     }
   });
 
-  it("keeps balanceUnsealedTransaction, getProvingProvider, check and prove refused as not implemented", async () => {
+  it("keeps getProvingProvider, check and prove refused as not implemented", async () => {
     const { api, dapp, walletSeenByDapp } = connector();
     const connected = await api.connect("preprod");
-    expect((await reasonOf(connected.balanceUnsealedTransaction("00"))).reason).toBe(notImplementedReason("balanceUnsealedTransaction"));
     const material = { getZKIR: async () => new Uint8Array(), getProverKey: async () => new Uint8Array(), getVerifierKey: async () => new Uint8Array() };
     expect((await reasonOf(connected.getProvingProvider(material))).reason).toBe(notImplementedReason("getProvingProvider"));
     let id = 950;
@@ -568,5 +573,184 @@ describe("logout", () => {
     expect(await reasonOf(submission)).toEqual({ type: "DAppConnectorAPIError", code: "Disconnected", reason: "the wallet was logged out" });
     expect((await reasonOf(connected.getShieldedAddresses())).code).toBe("Disconnected");
     expect(await connected.getConnectionStatus()).toEqual({ status: "disconnected" });
+  });
+});
+
+// ── balancing ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The worker's balance requests answered as the wallet's worker answers them, by the wallet's balancing over a ledger
+ * state with the wallet's Dust in it: drafts and holds, seals with mock proofs, refusals with their code.
+ */
+function balancingWorker(worker: StandInWorker, world: LedgerWorld): Balances {
+  const balances = new Balances(new Holds());
+  const coded = (work: () => Answer | Promise<Answer>) => async (): Promise<Answer> => {
+    try {
+      return await work();
+    } catch (error) {
+      throw error instanceof BalanceRefusal ? new WorkerError(error.message, error.code) : error;
+    }
+  };
+  const source = { ledger: L, keys: world.keys, network: NETWORK, chains: (held: ReadonlySet<number>) => world.feeChains(held), localFor: () => world.dust, parameters: world.parameters, graceSeconds: world.parameters.dust.dustGracePeriodSeconds };
+  worker.answers["balance-draft"] = (request) =>
+    coded(() => {
+      // As the wallet does before it selects: holds whose transaction the chain took end.
+      balances.holds.settle([], world.chains(), world.time.getTime());
+      return { balance: balances.draft(source, (request as { transaction: Uint8Array }).transaction, world.time) };
+    })();
+  worker.answers["balance-finish"] = (request) => coded(async () => ({ transaction: (await balances.finish(L, (request as { id: string }).id, mockProver)).serialize() }))();
+  worker.answers["balance-drop"] = (request) => (balances.drop((request as { id: string }).id), {});
+  worker.answers["release-holds"] = () => (balances.releaseAll(), {});
+  worker.answers["submit-transaction"] = () => ({ submission: { inBlock: null, finalized: null, toInBlockMs: null, toFinalizedMs: null } });
+  return balances;
+}
+
+describe("balanceUnsealedTransaction", () => {
+  it("shows the deploy's address and the fee in DUST, returns the bound transaction as hex without 0x, and submits it without asking again", async () => {
+    const { api, worker, approvals } = connector();
+    const scripted = approvals as ScriptedApprovals;
+    const world = LedgerWorld.withDust([5_000_000_000n]);
+    balancingWorker(worker(), world);
+    const connected = await api.connect("preprod");
+    const { tx, address } = world.deploy();
+    const unsealed = toHex((await prove(tx)).serialize());
+
+    const { tx: balanced } = await connected.balanceUnsealedTransaction(unsealed);
+    expect(balanced).toMatch(/^([0-9a-f]{2})+$/);
+    const sealed = L.Transaction.deserialize("signature", "proof", "binding", fromHex(balanced));
+    expect([...sealed.intents!.keys()]).toEqual([1, 2]);
+    const fee = sealed.intents!.get(2)!.dustActions!.spends[0]!.vFee;
+    expect(scripted.asked.at(-1)).toEqual({
+      origin: DAPP,
+      title: "Balance a transaction",
+      lines: [
+        `${DAPP} asks this wallet to pay the fee of a transaction it built, and to hand it back unsubmitted.`,
+        `Deploys the contract ${address}.`,
+        `The fee is ${dustText(fee)} DUST, paid from this wallet. No other token leaves this wallet or comes back to it.`,
+      ],
+    });
+    expect(world.apply(sealed).type).toBe("success");
+
+    const before = scripted.asked.length;
+    await connected.submitTransaction(balanced);
+    expect(scripted.asked.length).toBe(before);
+    const submitted = worker().requests.find((r) => r.method === "submit-transaction") as { transaction: Uint8Array };
+    expect(toHex(submitted.transaction)).toBe(balanced);
+
+    // A call: its entry point and contract, its fee's intent at segment 1.
+    const call = toHex((await prove(world.call(address))).serialize());
+    const { tx: balancedCall } = await connected.balanceUnsealedTransaction(`0x${call}`);
+    expect(scripted.asked.at(-1)?.lines[1]).toBe(`Calls increment on the contract ${address}.`);
+    const sealedCall = L.Transaction.deserialize("signature", "proof", "binding", fromHex(balancedCall));
+    expect(sealedCall.intents!.get(1)!.dustActions!.spends).toHaveLength(1);
+    expect(world.apply(sealedCall).type).toBe("success");
+  });
+
+  it("fails Rejected when the approval is refused, proves nothing and frees the Dust for the next balance", async () => {
+    const { api, worker, approvals } = connector();
+    const scripted = approvals as ScriptedApprovals;
+    const world = LedgerWorld.withDust([5_000_000_000n]);
+    const balances = balancingWorker(worker(), world);
+    const connected = await api.connect("preprod");
+    const unsealed = toHex((await prove(world.deploy().tx)).serialize());
+
+    scripted.answer = false;
+    expect(await reasonOf(connected.balanceUnsealedTransaction(unsealed))).toEqual({ type: "DAppConnectorAPIError", code: "Rejected", reason: "the user refused: balance a transaction" });
+    expect(worker().methods()).toContain("balance-drop");
+    expect(worker().methods()).not.toContain("balance-finish");
+    expect(balances.holds.size).toBe(0);
+
+    scripted.answer = true;
+    expect((await connected.balanceUnsealedTransaction(unsealed)).tx).toMatch(/^[0-9a-f]+$/);
+  });
+
+  it("balances two at once with two Dust chains, one approval at a time, and fails a third InsufficientFunds", async () => {
+    const approvals = new ScriptedApprovals();
+    approvals.answer = "hold";
+    const { api, worker } = connector({ approvals });
+    const world = LedgerWorld.withDust([5_000_000_000n, 3_000_000_000n]);
+    balancingWorker(worker(), world);
+    approvals.answer = true;
+    const connected = await api.connect("preprod");
+    approvals.answer = "hold";
+    const unsealed = async () => toHex((await prove(world.deploy().tx)).serialize());
+
+    const first = connected.balanceUnsealedTransaction(await unsealed());
+    const second = connected.balanceUnsealedTransaction(await unsealed());
+    await vi.waitFor(() => expect(approvals.held.length).toBe(2));
+    expect(await reasonOf(connected.balanceUnsealedTransaction(await unsealed()))).toMatchObject({ code: "InsufficientFunds" });
+
+    for (const entry of approvals.held.splice(0)) entry.resolve(true);
+    const [a, b] = await Promise.all([first, second]);
+    for (const { tx } of [a, b]) expect(world.apply(L.Transaction.deserialize("signature", "proof", "binding", fromHex(tx))).type).toBe("success");
+  });
+
+  it("refuses what it cannot balance with the wallet's reason and code, before any approval", async () => {
+    const { api, worker, approvals } = connector();
+    const scripted = approvals as ScriptedApprovals;
+    const world = LedgerWorld.withDust([5_000_000_000n]);
+    balancingWorker(worker(), world);
+    const connected = await api.connect("preprod");
+    const asked = scripted.asked.length;
+
+    const elsewhere = toHex((await prove(L.Transaction.fromParts("preview", undefined, undefined, world.deploy().tx.intents!.get(1)!))).serialize());
+    expect(await reasonOf(connected.balanceUnsealedTransaction(elsewhere))).toEqual({
+      type: "DAppConnectorAPIError",
+      code: "InvalidRequest",
+      reason: "the transaction is for the network preview, and the wallet is set to preprod",
+    });
+    expect((await reasonOf(connected.balanceUnsealedTransaction("00ff"))).code).toBe("InvalidRequest");
+    expect(await reasonOf(connected.balanceUnsealedTransaction("not hex"))).toMatchObject({ code: "InvalidRequest", reason: "balanceUnsealedTransaction takes a serialized transaction as hex" });
+    expect((await reasonOf(connected.balanceUnsealedTransaction(elsewhere, { payFees: false }))).reason).toBe(notImplementedReason("balanceUnsealedTransaction with payFees: false"));
+
+    worker().answers["balance-draft"] = () => {
+      throw new WorkerError("the Dust paths are of 2026-12-15T00:00:00.000Z, too old for the chain to take a spend dated then: sync again", "InternalError");
+    };
+    expect(await reasonOf(connected.balanceUnsealedTransaction(elsewhere))).toMatchObject({ code: "InternalError", reason: expect.stringContaining("sync again") });
+    expect(scripted.asked.length).toBe(asked);
+  });
+
+  it("waits for the sync under way, and fails InternalError when none has passed", async () => {
+    const { api, worker } = connector();
+    const sync = deferred<Answer>();
+    worker().answers.sync = () => sync.promise;
+    worker().answers["balance-draft"] = () => ({ balance: { id: "balance 1", fee: "1000000000000000", segment: 2, deploys: [], calls: [] } });
+    worker().answers["balance-finish"] = () => ({ transaction: Uint8Array.of(0xab) });
+    const connected = await api.connect("preprod");
+    const balancing = connected.balanceUnsealedTransaction("00");
+    await settle();
+    expect(worker().methods()).not.toContain("balance-draft");
+    worker().current = state(true);
+    sync.resolve({ state: worker().current });
+    expect(await balancing).toEqual({ tx: "ab" });
+
+    const fresh = connector();
+    fresh.worker().answers.sync = () => ({ state: state(false, view(), "the server at http://127.0.0.1:10620 did not answer") });
+    const unsynced = await fresh.api.connect("preprod");
+    expect(await reasonOf(unsynced.balanceUnsealedTransaction("00"))).toMatchObject({ code: "InternalError", reason: "the wallet has not synced yet: the server at http://127.0.0.1:10620 did not answer" });
+    expect(fresh.worker().methods()).not.toContain("balance-draft");
+  });
+
+  it("fails a transfer InsufficientFunds when the coins left after those held fall short, in the coin choice's words", async () => {
+    const { api, worker } = connector();
+    const connected = await api.connect("preprod");
+    worker().answers["plan-send"] = () => {
+      throw new Error("the coins that can be spent now hold 10, less than 15");
+    };
+    const output = { kind: "shielded" as const, type: TOKEN, value: 15n, recipient: RECIPIENT };
+    expect(await reasonOf(connected.makeTransfer([output]))).toMatchObject({ code: "InsufficientFunds" });
+  });
+
+  it("lets go of what the connection's transactions hold when it ends", async () => {
+    const { api, worker, logout } = connector();
+    const world = LedgerWorld.withDust([5_000_000_000n]);
+    const balances = balancingWorker(worker(), world);
+    const connected = await api.connect("preprod");
+    await connected.balanceUnsealedTransaction(toHex((await prove(world.deploy().tx)).serialize()));
+    expect(balances.holds.size).toBe(1);
+    const first = worker();
+    await logout();
+    expect(first.methods()).toContain("release-holds");
+    expect(balances.holds.size).toBe(0);
   });
 });

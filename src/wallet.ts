@@ -37,8 +37,10 @@ import { notTheFile } from "./sync/files.js";
 import { isSpent, markFound as markFoundShielded, readSpendPlaces, type ShieldedSummary, ShieldedWallet, updateShielded } from "./sync/shielded.js";
 import { MATERIAL_BYTES, MATERIAL_FILES, type MaterialStatus } from "./prove/material.js";
 import { ProofStopped, type TestProof } from "./prove/page-prover.js";
-import { feeChains } from "./send/dust.js";
-import type { ProofCall } from "./send/prove.js";
+import { BalanceRefusal, type BalanceReview, Balances, earliestTtl } from "./send/balance.js";
+import { dustLocalState, feeChains } from "./send/dust.js";
+import { Holds } from "./send/holds.js";
+import { checkWellFormed, type ProofCall, proofServer } from "./send/prove.js";
 import { chooseCoins, decodeShieldedAddress, spendable } from "./send/shielded.js";
 import { expiredReason, NodeRefusal, type Submission, submitTransaction, withNode, WouldRefuse } from "./send/node.js";
 import {
@@ -466,6 +468,12 @@ export class Wallet {
   height: number | undefined;
   /** The last socket's record, kept after a stop. */
   #stoppedSocket: SocketView | undefined;
+  /** What the transactions handed out unsubmitted hold: left out of later selections. */
+  readonly holds = new Holds();
+  /** Balances drafted and waiting for their approval; each holds its Dust chain. */
+  readonly #balances = new Balances(this.holds);
+  /** The work that selects coins and hands out transactions, one at a time: transfers and balances. */
+  #coinWork: Promise<unknown> = Promise.resolve();
 
   private constructor(
     readonly platform: Platform,
@@ -906,7 +914,7 @@ export class Wallet {
    */
   planSend(request: TransferRequest): SendPlan {
     decodeShieldedAddress(request.to, this.network);
-    const coins = chooseCoins(spendable(this.shielded, request.type), request.amount);
+    const coins = chooseCoins(spendable(this.shielded, request.type, this.#heldCoins().positions), request.amount);
     const spent = coins.reduce((n, c) => n + c.value, 0n);
     if (spent < request.amount) throw new Error("the wallet's coins that can be spent now do not hold that amount");
     const change = spent - request.amount;
@@ -948,7 +956,7 @@ export class Wallet {
         if (report.error !== undefined) throw new Error(report.error);
       }
       if (typeof this.parameters?.parameters !== "string") throw new Error("the server gave no ledger parameters: the fee cannot be priced");
-      return { lead, draft: await draftTransfer(this.platform, this.keys, this.shielded, this.dust, settings, request, this.parameters.parameters, tell) };
+      return { lead, draft: await draftTransfer(this.platform, this.keys, this.shielded, this.dust, { ...settings, held: this.#heldCoins() }, request, this.parameters.parameters, tell) };
     } catch (e) {
       // The draft's own steps are lost with it: the sync's says whether it was the one that failed.
       throw new TransferFailure(failureText(lead, e));
@@ -1046,15 +1054,107 @@ export class Wallet {
   }
 
   /**
-   * A transfer built, proved and checked as `prepareSend` does it, and handed out unsubmitted: the wallet keeps nothing
-   * of it, and marks none of its coins.
+   * A transfer built, proved and checked as `prepareSend` does it, and handed out unsubmitted. Its coins and its Dust
+   * chain are held (`holds`) until a sync sees it on chain, the chain can no longer take it, or the holds are released.
    */
-  async prepareTransaction(request: TransferRequest, onStep?: OnSendStep): Promise<PreparedTransfer> {
-    await this.prepareSend(request, onStep);
-    const prepared = this.prepared;
-    this.cancelSend();
-    if (prepared === undefined) throw new Error("the transfer was cancelled before it was prepared");
-    return prepared;
+  prepareTransaction(request: TransferRequest, onStep?: OnSendStep): Promise<PreparedTransfer> {
+    return this.#oneAtATime(async () => {
+      await this.prepareSend(request, onStep);
+      const prepared = this.prepared;
+      this.cancelSend();
+      if (prepared === undefined) throw new Error("the transfer was cancelled before it was prepared");
+      const chain = this.dust?.state.chains.find((c) => c.index === prepared.chainIndex);
+      const sealed = this.platform.ledger.Transaction.deserialize("signature", "proof", "binding", prepared.bytes);
+      this.holds.add(`transfer ${prepared.hash}`, {
+        ...(chain === undefined ? {} : { chain: { index: chain.index, nonce: chain.last.nonce } }),
+        positions: prepared.positions,
+        until: Math.min(Date.parse(prepared.review.goodUntil), earliestTtl(sealed)),
+      });
+      return prepared;
+    });
+  }
+
+  /** Runs `body` once the coin work before it ended: what one selects is held before the next selects. */
+  #oneAtATime<T>(body: () => Promise<T>): Promise<T> {
+    const run = this.#coinWork.then(body, body);
+    this.#coinWork = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The coins and Dust chains held now, after the holds that ended at `now` or with the last sync are let go. */
+  #heldCoins(now: number = Date.now()): { readonly positions: ReadonlySet<number>; readonly chains: ReadonlySet<number> } {
+    this.holds.settle(this.shielded.state.coins, this.dust?.state.chains ?? [], now);
+    return { positions: this.holds.positions(), chains: this.holds.chains() };
+  }
+
+  /**
+   * Reads a dApp's proven, unbound transaction, checks it and prices its Dust fee: what it does and costs, for the
+   * approval, under an id that `finishBalance` or `dropBalance` takes. The Dust chain that pays is held from now on.
+   * Syncs first when the last sync is older than a few minutes, as a transfer does. Throws a `BalanceRefusal`.
+   */
+  draftBalance(transaction: Uint8Array, now: Date = new Date()): Promise<BalanceReview> {
+    return this.#oneAtATime(async () => {
+      const stale = this.#syncedAt === undefined || now.getTime() - this.#syncedAt > SYNC_FRESH_MS || typeof this.parameters?.parameters !== "string";
+      if (stale) {
+        const report = await this.sync();
+        if (report.error !== undefined) throw new BalanceRefusal("InternalError", `the sync before balancing failed: ${report.error}`);
+      }
+      const dust = this.dust;
+      const manifest = dust?.state.manifest;
+      if (dust === undefined) throw new BalanceRefusal("InternalError", "the wallet has no Dust key: it cannot pay a fee");
+      if (manifest === null || manifest === undefined || this.shielded.state.manifest === null) throw new BalanceRefusal("InternalError", "the wallet has not synced yet");
+      if (typeof this.parameters?.parameters !== "string") throw new BalanceRefusal("InternalError", "the server gave no ledger parameters: the fee cannot be priced");
+      const { ledger } = this.platform;
+      this.#heldCoins(now.getTime());
+      return this.#balances.draft(
+        {
+          ledger,
+          keys: this.keys,
+          network: this.network,
+          chains: (held) => feeChains(ledger, this.keys, dust, held),
+          localFor: (from) => dustLocalState(ledger, this.keys, dust, from.chain),
+          parameters: ledger.LedgerParameters.deserialize(fromHex(this.parameters.parameters.replace(/^0x/, ""))),
+          graceSeconds: BigInt(manifest.parameters!.dustGracePeriodSeconds),
+        },
+        transaction,
+        now,
+      );
+    });
+  }
+
+  /**
+   * Proves the drafted balance's part with the wallet's prover (the page's, or the proof server set), merges it with
+   * the dApp's transaction, binds and checks it, and returns it serialized. It holds its Dust chain until a sync sees
+   * it on chain or the chain can no longer take it; a failure lets the chain go.
+   */
+  finishBalance(id: string): Promise<Uint8Array> {
+    return this.#oneAtATime(async () => {
+      this.#heldCoins();
+      let settings: TransferSettings;
+      try {
+        settings = this.#transferSettings();
+      } catch (error) {
+        this.#balances.drop(id);
+        throw error;
+      }
+      const { ledger } = this.platform;
+      const calls: ProofCall[] = [];
+      const provider = settings.prover !== undefined ? proofServer(ledger, this.platform.fetch, settings.prover, this.platform.now, calls) : this.platform.prover!.provider(calls);
+      // A blank state holds no contract: the dApp's contract proofs are the chain's to verify.
+      const sealed = await this.#balances.finish(ledger, id, provider, (tx, parameters) => checkWellFormed(ledger, tx, this.network, parameters, new Date(), { contractProofs: false }));
+      if (settings.prover === undefined) await this.#keepLastProof(calls);
+      return sealed.serialize();
+    });
+  }
+
+  /** Drops a drafted balance (its approval was refused): its Dust chain is free again. */
+  dropBalance(id: string): void {
+    this.#balances.drop(id);
+  }
+
+  /** Lets go of everything the transactions handed out hold, and of the balances waiting: their connection ended. */
+  releaseHolds(): void {
+    this.#balances.releaseAll();
   }
 
   /**
@@ -1319,7 +1419,7 @@ export class Wallet {
         node: this.node ?? null,
         prepared: this.reviewed,
         sent: this.transfers,
-        feeReady: this.dust !== undefined && feeChains(this.platform.ledger, this.keys, this.dust).length > 0,
+        feeReady: this.dust !== undefined && feeChains(this.platform.ledger, this.keys, this.dust, this.holds.chains()).length > 0,
       },
       tables: this.#tables(),
       held: this.#held(),

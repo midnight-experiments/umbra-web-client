@@ -7,7 +7,17 @@
 import type { Reply, Request } from "../worker.js";
 
 /** A request's answer: the wallet's state, and for some requests a value of their own. */
-export type Answer = Omit<Extract<Reply, { id: number }>, "id" | "error">;
+export type Answer = Omit<Extract<Reply, { id: number }>, "id" | "error" | "code">;
+
+/** A request's failure, with the DApp Connector error code the worker gave it, if any. */
+export class WorkerError extends Error {
+  constructor(
+    message: string,
+    readonly code: string | undefined,
+  ) {
+    super(message);
+  }
+}
 
 /** What the worker says on its own, not in answer to a request. */
 export type WorkerEvent = Exclude<Reply, { id: number }>;
@@ -38,7 +48,7 @@ export function startWalletWorker(onEvent: (event: WorkerEvent) => void): Wallet
     }
     const entry = waiting.get(reply.id);
     waiting.delete(reply.id);
-    if (reply.error !== undefined) entry?.reject(new Error(reply.error));
+    if (reply.error !== undefined) entry?.reject(new WorkerError(reply.error, reply.code));
     else entry?.resolve(reply);
   };
 

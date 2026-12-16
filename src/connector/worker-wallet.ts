@@ -4,12 +4,14 @@
  * here.
  */
 
+import type { BalanceReview } from "../send/balance.js";
 import { deleteStoredWallet } from "../storage/indexeddb.js";
 import { type Config, walletOptions } from "../ui/config.js";
-import type { WalletWorker } from "../ui/worker-client.js";
+import { type WalletWorker, WorkerError } from "../ui/worker-client.js";
 import type { WalletView } from "../wallet.js";
 import type { State } from "../worker.js";
 import { ConnectorError } from "./bridge.js";
+import { isErrorCode } from "./protocol.js";
 import type { ConnectorWallet, TransferOrder } from "./service.js";
 
 /** Asks the user for the wallet's words; undefined when the user closes the screen. `problem` says why it asks again. */
@@ -25,6 +27,13 @@ export interface WorkerWalletOptions {
 }
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** A worker's failure as the connector's error: with the code the worker gave it, else `InternalError`. */
+const connectorError = (error: unknown): ConnectorError => {
+  if (error instanceof ConnectorError) return error;
+  const code = error instanceof WorkerError ? error.code : undefined;
+  return new ConnectorError(code !== undefined && isErrorCode(code) ? code : "InternalError", message(error));
+};
 
 export class WorkerWallet implements ConnectorWallet {
   readonly #options: WorkerWalletOptions;
@@ -128,7 +137,8 @@ export class WorkerWallet implements ConnectorWallet {
     try {
       await this.#ask({ method: "plan-send", type: order.type, amount: order.amount.toString(), to: order.to });
     } catch (error) {
-      if (/do not hold that amount/.test(message(error))) {
+      // The plan's own words, or those of the coin choice under it.
+      if (/do not hold that amount|^the coins that can be spent now hold \d+, less than \d+$/.test(message(error))) {
         throw new ConnectorError("InsufficientFunds", `the wallet's coins that can be spent now do not hold ${order.amount} of the token ${order.type}`);
       }
       throw new ConnectorError("InternalError", message(error));
@@ -155,6 +165,35 @@ export class WorkerWallet implements ConnectorWallet {
       if (error instanceof ConnectorError) throw error;
       throw new ConnectorError("InternalError", message(error));
     }
+  }
+
+  async draftBalance(transaction: Uint8Array): Promise<BalanceReview> {
+    await this.synced();
+    try {
+      const answer = await this.#ask({ method: "balance-draft", transaction });
+      if (answer.balance === undefined) throw new Error("the wallet gave no balance");
+      return answer.balance;
+    } catch (error) {
+      throw connectorError(error);
+    }
+  }
+
+  async finishBalance(id: string): Promise<Uint8Array> {
+    try {
+      const answer = await this.#ask({ method: "balance-finish", id });
+      if (answer.transaction === undefined) throw new Error("the wallet gave no transaction");
+      return answer.transaction;
+    } catch (error) {
+      throw connectorError(error);
+    }
+  }
+
+  async dropBalance(id: string): Promise<void> {
+    await this.#ask({ method: "balance-drop", id });
+  }
+
+  async releaseHolds(): Promise<void> {
+    await this.#ask({ method: "release-holds" });
   }
 
   /**
