@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vite";
@@ -62,9 +64,14 @@ const define = {
 
 const page = (name: string): string => fileURLToPath(new URL(name, import.meta.url));
 
+// The ZKIR v3 prover's module and its bindings, inside the installed package `@midnightntwrk/zkir-v3`, whose `exports`
+// name only its two entries: `src/prove/zkir-v3.ts` instantiates the module itself, to measure its memory.
+export const zkirV3 = { find: /^@zkir-v3\//, replacement: `${dirname(createRequire(import.meta.url).resolve("@midnightntwrk/zkir-v3"))}/` };
+
 export default defineConfig({
   define,
   plugins: [wasm()],
+  resolve: { alias: [zkirV3] },
   worker: { format: "es", plugins: () => [wasm()] },
   // Two pages: the standalone wallet, and the connector page a dApp frames.
   build: { target: "esnext", rollupOptions: { input: { main: page("index.html"), connector: page("connector.html") } } },

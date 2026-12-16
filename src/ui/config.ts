@@ -5,6 +5,8 @@
 
 import { defaultAddress, PUBLIC_NODE, PUBLIC_SERVER } from "../net/public.js";
 import type { Padding } from "../pir/reader.js";
+import type { CircuitSettings } from "../prove/circuits.js";
+import { MAX_ROWS } from "../prove/material.js";
 import type { WalletOptions } from "../wallet.js";
 
 /** The networks the page knows: the address prefix, and the genesis a manifest must name (empty: the server's is taken). */
@@ -38,6 +40,11 @@ export interface Config {
   prover: string;
   material: string;
   threads: number;
+  /**
+   * The largest dApp circuit the page's prover takes, as a power of two of rows: a larger one goes to the proof server
+   * at `prover`, as does one the page cannot prove.
+   */
+  pageRows: number;
   /** The node a transfer is submitted to. */
   node: string;
 }
@@ -73,6 +80,7 @@ export const defaultConfig = (): Config => ({
   // The public source of the proving material answers no page on another origin: this page's own path to it.
   material: PROXY.material,
   threads: 0,
+  pageRows: MAX_ROWS,
   node: defaultAddress(__MIDNIGHT_NODE__, PROXY.node, PUBLIC_NODE),
 });
 
@@ -91,6 +99,12 @@ export function storeConfig(config: Config): void {
   } catch {
     // A browser that refuses local storage keeps the configuration for this session only.
   }
+}
+
+/** Where a dApp's circuits are proved, as Config says: the proof server is the page's fallback whatever the choice. */
+export function circuitSettings(config: Config): CircuitSettings {
+  const rows = Math.round(Number(config.pageRows));
+  return { choice: config.proving, server: config.prover.trim(), pageRows: Number.isFinite(rows) ? Math.max(0, Math.min(MAX_ROWS, rows)) : MAX_ROWS };
 }
 
 /** The wallet's options as the Config tab holds them. */

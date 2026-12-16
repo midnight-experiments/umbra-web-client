@@ -261,10 +261,30 @@ describe("the connector bridge", () => {
     start(connecting({ getConnectionStatus: () => ({ status: "connected", networkId: "preprod" }) }));
     const failed = await rejection(waiting);
     expect({ type: failed.type, code: failed.code }).toEqual({ type: "DAppConnectorAPIError", code: "Disconnected" });
-    expect((await rejection(before.getShieldedAddresses())).code).toBe("Disconnected");
+    const later = await rejection(before.getShieldedAddresses());
+    expect({ code: later.code, reason: later.reason }).toEqual({ code: "Disconnected", reason: "the wallet's page loaded again since this connection was made: connect again" });
     expect(await before.getConnectionStatus()).toEqual({ status: "disconnected" });
 
     const after = await api.connect("preprod");
     expect(await after.getConnectionStatus()).toEqual({ status: "connected", networkId: "preprod" });
+  });
+
+  it("fails later calls of a connection the wallet logged out with the logout's reason, not a reload's", async () => {
+    const { api, start } = pages();
+    const bridge = start(connecting({ getDustAddress: () => ({ dustAddress: "d" }) }));
+    const before = await api.connect("preprod");
+    expect(await before.getDustAddress()).toEqual({ dustAddress: "d" });
+    bridge.notify("disconnected");
+    await settle();
+    const later = await rejection(before.getDustAddress());
+    expect({ code: later.code, reason: later.reason }).toEqual({ code: "Disconnected", reason: "the wallet ended the connection (it was logged out) since this connection was made: connect again" });
+    // A connection made after the logout works, and a reload after it ends that one with the reload's reason.
+    const after = await api.connect("preprod");
+    expect(await after.getDustAddress()).toEqual({ dustAddress: "d" });
+    bridge.close();
+    start(connecting());
+    await settle();
+    expect((await rejection(after.getDustAddress())).reason).toBe("the wallet's page loaded again since this connection was made: connect again");
+    expect((await rejection(before.getDustAddress())).reason).toBe("the wallet ended the connection (it was logged out) since this connection was made: connect again");
   });
 });

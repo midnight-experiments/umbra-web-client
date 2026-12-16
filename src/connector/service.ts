@@ -11,12 +11,16 @@
  *   The wallet's frame is shown while a screen of the wallet waits for the user, and hidden after.
  * - **Transactions returned** to the connection (`ReturnedTransactions`) are submitted without an approval; any other
  *   transaction asks for one.
+ * - **Proving** a dApp's circuits needs no approval. The dApp's key material is asked of its page once per proving
+ *   provider, key location and piece (ZKIR for a check, the two keys too for a proof), handed to the wallet, and kept
+ *   there for the connection only; the wallet's own key locations never ask the page.
  */
 
 import { bech32m } from "@scure/base";
 
 import { prefixFor } from "../keys.js";
 import { fromHex, toHex } from "../lib/bytes.js";
+import { CircuitProver, type MaterialCall } from "../prove/circuits.js";
 import { type BalanceReview, dustText } from "../send/balance.js";
 import { decodeShieldedAddress } from "../send/shielded.js";
 import type { WalletView } from "../wallet.js";
@@ -76,6 +80,20 @@ export interface ConnectorWallet {
   dropBalance(id: string): Promise<void>;
   /** Frees every coin that the transactions handed out hold: their connection ended. */
   releaseHolds(): Promise<void>;
+  /** Keeps a piece of a dApp's key material for a key location under its proving provider's `key`. */
+  giveCircuitMaterial(key: string, location: string, call: MaterialCall, bytes: Uint8Array): Promise<void>;
+  /** A check, or a proof, of any key location, made where Config and the page allow. */
+  checkCircuit(request: CircuitCall): Promise<(bigint | undefined)[]>;
+  proveCircuit(request: CircuitCall & { readonly overwriteBindingInput: bigint | undefined }): Promise<Uint8Array>;
+  /** Drops every dApp's key material: the connection ended. */
+  forgetCircuits(): Promise<void>;
+}
+
+/** A check or a proof a dApp asks for: its proving provider's key, the key location and the proof's input. */
+export interface CircuitCall {
+  readonly key: string;
+  readonly location: string;
+  readonly preimage: Uint8Array;
 }
 
 /** The transactions a connection's own calls returned, which it submits without an approval. */
@@ -95,8 +113,12 @@ export class ReturnedTransactions {
 const normalHex = (hex: string): string => hex.replace(/^0x/i, "").toLowerCase();
 
 export interface Connection {
+  /** Tells this connection's key material apart from an earlier one's. */
+  readonly id: number;
   readonly networkId: string;
   readonly returned: ReturnedTransactions;
+  /** The dApp's key material handed to the wallet, by proving provider, key location and piece. */
+  readonly material: Map<string, Promise<void>>;
 }
 
 /** What a handler of a connected method gets beside the call's arguments. */
@@ -131,6 +153,7 @@ export class ConnectorService {
   readonly #waiting = new Set<(error: Error) => void>();
   /** Screens of the wallet waiting for the user: the frame is shown while one does. */
   #screens = 0;
+  #connections = 0;
 
   constructor(options: ConnectorServiceOptions) {
     this.#options = options;
@@ -148,6 +171,8 @@ export class ConnectorService {
     this.#connection = undefined;
     // What this connection's returned transactions hold is free for the next one.
     void this.#options.wallet.releaseHolds().catch(() => undefined);
+    // And the key material it gave is dropped.
+    void this.#options.wallet.forgetCircuits().catch(() => undefined);
     this.#options.approvals.clear("Disconnected", reason);
     const waiting = [...this.#waiting];
     this.#waiting.clear();
@@ -216,7 +241,7 @@ export class ConnectorService {
           "It will see the wallet's addresses and balances, and ask again before each transaction.",
         ]);
         // A connection made again keeps the transactions it was returned.
-        this.#connection ??= { networkId: network, returned: new ReturnedTransactions() };
+        this.#connection ??= { id: ++this.#connections, networkId: network, returned: new ReturnedTransactions(), material: new Map() };
       }),
     );
   };
@@ -363,4 +388,74 @@ export const balanceUnsealedTransaction: ConnectedHandler = async ([tx, options]
   const balanced = toHex(await wallet.finishBalance(review.id));
   connection.returned.add(balanced);
   return { tx: balanced };
+};
+
+// ── proving ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const PIECES: Readonly<Record<MaterialCall, string>> = { getZKIR: "ZKIR", getProverKey: "prover key", getVerifierKey: "verifier key" };
+
+/** A proving provider standing for the dApp's key material provider: its handle. No approval: it reveals nothing. */
+export const getProvingProvider: ConnectedHandler = ([handles], { context }) => {
+  const keyMaterial = typeof handles === "object" && handles !== null ? (handles as { keyMaterial?: unknown }).keyMaterial : undefined;
+  return { provingProvider: context.createProvingProvider(keyMaterial) };
+};
+
+/** A check's or a proof's arguments, checked: the proving provider is one this page got. */
+function circuitCall(provingProvider: unknown, preimage: unknown, location: unknown, { context, connection }: ConnectedCall): CircuitCall & { readonly provingProvider: string } {
+  if (typeof provingProvider !== "string" || context.keyMaterialFor(provingProvider) === undefined) {
+    throw new ConnectorError("InvalidRequest", `${String(provingProvider)} is not a proving provider this page got from the wallet`);
+  }
+  if (!(preimage instanceof Uint8Array)) throw new ConnectorError("InvalidRequest", "a proof's input is a serialized preimage, a Uint8Array");
+  if (typeof location !== "string" || location === "") throw new ConnectorError("InvalidRequest", "a key location is a text");
+  return { provingProvider, key: `${connection.id}/${provingProvider}`, location, preimage };
+}
+
+/**
+ * Hands the wallet the pieces of a dApp's key material it does not hold yet for a key location, each asked of the
+ * dApp's page once per connection; nothing for the wallet's own key locations.
+ */
+async function provide(call: ConnectedCall, request: CircuitCall & { readonly provingProvider: string }, pieces: readonly MaterialCall[]): Promise<void> {
+  if (CircuitProver.own(request.location)) return;
+  const provider = call.context.keyMaterialFor(request.provingProvider)!;
+  const held = call.connection.material;
+  await Promise.all(
+    pieces.map((piece) => {
+      const id = `${request.provingProvider}\n${request.location}\n${piece}`;
+      let given = held.get(id);
+      if (given === undefined) {
+        given = (async () => {
+          let bytes: Uint8Array;
+          try {
+            bytes = await provider[piece](request.location);
+          } catch (error) {
+            const why = error instanceof ConnectorError ? error.reason : error instanceof Error ? error.message : String(error);
+            throw new ConnectorError("InvalidRequest", `the dApp's key material provider gave no ${PIECES[piece]} for ${request.location}: ${why}`);
+          }
+          await call.wallet.giveCircuitMaterial(request.key, request.location, piece, bytes);
+        })();
+        held.set(id, given);
+        // A piece that did not arrive is asked again at the next call.
+        const sent = given;
+        sent.catch(() => {
+          if (held.get(id) === sent) held.delete(id);
+        });
+      }
+      return given;
+    }),
+  );
+}
+
+/** The transcript checks of a proof's input: one entry per transcript operation, from the circuit's ZKIR. */
+export const check: ConnectedHandler = async ([provingProvider, preimage, location], call) => {
+  const request = circuitCall(provingProvider, preimage, location, call);
+  await provide(call, request, ["getZKIR"]);
+  return call.wallet.checkCircuit({ key: request.key, location: request.location, preimage: request.preimage });
+};
+
+/** A proof of any key location, as the ledger's tagged `proof`; `overwriteBindingInput` is a bigint or absent. */
+export const prove: ConnectedHandler = async ([provingProvider, preimage, location, overwriteBindingInput], call) => {
+  const request = circuitCall(provingProvider, preimage, location, call);
+  if (overwriteBindingInput !== undefined && typeof overwriteBindingInput !== "bigint") throw new ConnectorError("InvalidRequest", "overwriteBindingInput is a bigint or absent");
+  await provide(call, request, ["getZKIR", "getProverKey", "getVerifierKey"]);
+  return call.wallet.proveCircuit({ key: request.key, location: request.location, preimage: request.preimage, overwriteBindingInput });
 };

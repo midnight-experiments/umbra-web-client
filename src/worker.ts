@@ -4,11 +4,14 @@
  * for syncs and views. The mnemonic and the keys never leave this worker, and nothing of them is stored.
  */
 
+import { isErrorCode } from "./connector/protocol.js";
 import type { PhaseCost } from "./net/meter.js";
 import { browserPlatform } from "./platform/browser.js";
 import type { Platform } from "./platform/types.js";
-import { BalanceRefusal, type BalanceReview } from "./send/balance.js";
+import { CircuitProver, type CircuitSettings, type MaterialCall } from "./prove/circuits.js";
+import type { BalanceReview } from "./send/balance.js";
 import { NodeRefusal, type Submission } from "./send/node.js";
+import { serverProver } from "./send/prove.js";
 import type { TransferReview, TransferStep } from "./send/transfer.js";
 import { type OnSendStep, type ProvingView, type ScanMeasurement, type SendPlan, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
 
@@ -66,6 +69,16 @@ export type Request =
   | { readonly method: "balance-drop"; readonly id: string }
   /** Every coin that transactions handed out hold is free again, and every balance waiting is dropped. */
   | { readonly method: "release-holds" }
+  /**
+   * A piece of a dApp's key material for one key location, kept under its proving provider's `key` until
+   * `circuit-forget`; the bytes are transferred.
+   */
+  | { readonly method: "circuit-material"; readonly key: string; readonly location: string; readonly call: MaterialCall; readonly bytes: Uint8Array }
+  /** A check of any key location (the answer's `checked`), or a proof (`proof`), made where `settings` and the page allow. */
+  | { readonly method: "circuit-check"; readonly key: string; readonly location: string; readonly preimage: Uint8Array; readonly settings: CircuitSettings }
+  | { readonly method: "circuit-prove"; readonly key: string; readonly location: string; readonly preimage: Uint8Array; readonly overwriteBindingInput?: bigint | undefined; readonly settings: CircuitSettings }
+  /** Every dApp's key material dropped: the connection ended. */
+  | { readonly method: "circuit-forget" }
   /** Stops the transfer being sent before its next step, and the proof under way in the page. A submission that started goes on. */
   | { readonly method: "cancel-send" }
   /** Downloads what is missing of the proving material from `source` (a base URL); `proving` follows it. */
@@ -109,6 +122,8 @@ export type Reply =
       readonly transaction?: Uint8Array;
       readonly submission?: Submission;
       readonly refused?: string;
+      readonly checked?: readonly (bigint | undefined)[];
+      readonly proof?: Uint8Array;
     }
   /** The page's prover changed: a download's progress, a test transaction's state. */
   | { readonly event: "proving"; readonly proving: ProvingView }
@@ -131,7 +146,24 @@ let persisted = false;
 let scannerChoice = "auto";
 let scanPorts: readonly MessagePort[] = [];
 let wallet: Wallet | undefined;
-const post = (reply: Reply): void => (self as unknown as Worker).postMessage(reply);
+const post = (reply: Reply, transfer: Transferable[] = []): void => (self as unknown as Worker).postMessage(reply, transfer);
+
+/** A dApp's checks and proofs, with the key material it gave; it outlives a change of platform, not a logout. */
+const circuits = new CircuitProver({
+  page: () => platform?.prover,
+  server: {
+    check: (...args) => serverProver(ready().ledger, ready().fetch, ready().now).check(...args),
+    prove: (...args) => serverProver(ready().ledger, ready().fetch, ready().now).prove(...args),
+  },
+  now: () => performance.now(),
+  // One line per proof, for whoever reads the frame's console: an automated run reads its time and memory there.
+  log: (record) => console.info(`[umbra-proof] ${JSON.stringify(record)}`),
+});
+
+function ready(): Platform {
+  if (platform === undefined) throw new Error("the wallet is not open");
+  return platform;
+}
 
 const state = (): State => {
   if (wallet === undefined) throw new Error("no wallet is open");
@@ -159,6 +191,8 @@ type Answer =
       readonly submission?: Submission;
       readonly refused?: string;
       readonly balance?: BalanceReview;
+      readonly checked?: readonly (bigint | undefined)[];
+      readonly proof?: Uint8Array;
     }
   | undefined;
 
@@ -254,6 +288,18 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
     case "release-holds":
       wallet?.releaseHolds();
       return undefined;
+    case "circuit-material":
+      circuits.give(request.key, request.location, request.call, request.bytes);
+      return undefined;
+    case "circuit-check":
+      ready();
+      return { checked: await circuits.check(request, request.settings) };
+    case "circuit-prove":
+      ready();
+      return { proof: (await circuits.prove(request, request.settings)).proof };
+    case "circuit-forget":
+      circuits.forget();
+      return undefined;
     case "cancel-send":
       wallet!.cancelSend();
       return state();
@@ -288,8 +334,12 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
 self.onmessage = (event: MessageEvent<{ id: number; request: Request }>) => {
   const { id, request } = event.data;
   handle(request).then(
-    (result) => post({ id, ...(result ?? {}) }),
-    (error: unknown) => post({ id, error: error instanceof Error ? error.message : String(error), ...(error instanceof BalanceRefusal ? { code: error.code } : {}) }),
+    (result) => post({ id, ...(result ?? {}) }, result?.proof === undefined ? [] : [result.proof.buffer]),
+    (error: unknown) => {
+      // A refusal that names its DApp Connector error code keeps it.
+      const code = (error as { code?: unknown } | null)?.code;
+      post({ id, error: error instanceof Error ? error.message : String(error), ...(isErrorCode(code) ? { code } : {}) });
+    },
   );
 };
 

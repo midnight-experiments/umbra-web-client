@@ -73,6 +73,11 @@ export interface WalletOptions extends Partial<SyncOptions> {
   readonly prover?: string;
   /** The threads of the prover in the page; by default as many as it allows. */
   readonly threads?: number;
+  /**
+   * Where the page's prover fetches a file of its proving material it does not hold, when a proof first needs it (a
+   * base URL). Without one, the material is downloaded before the first transfer.
+   */
+  readonly material?: string;
   /** The node a transfer is submitted to, a WebSocket URL. */
   readonly node?: string;
   /**
@@ -487,10 +492,11 @@ export class Wallet {
     this.prover = options.prover;
     this.node = options.node;
     if (platform.prover !== undefined && options.threads !== undefined) platform.prover.threads = Math.max(1, Math.min(platform.prover.maxThreads, Math.round(options.threads)));
+    if (platform.prover !== undefined) platform.prover.material.source = options.material?.trim() || undefined;
     this.#prefix = prefix;
     this.options = {
       ...DEFAULT_OPTIONS,
-      ...Object.fromEntries(Object.entries(options).filter(([k, v]) => v !== undefined && !["network", "dust", "prover", "threads", "node", "delayBlocks"].includes(k))),
+      ...Object.fromEntries(Object.entries(options).filter(([k, v]) => v !== undefined && !["network", "dust", "prover", "threads", "material", "node", "delayBlocks"].includes(k))),
       // One step back for every file of both modules, drawn afresh for a first sync and never stored.
       stepBackDays: options.stepBackDays ?? (options.startDate === undefined ? 0 : drawStepBack()),
     };
@@ -806,7 +812,8 @@ export class Wallet {
       const inPage = this.platform.prover;
       if (inPage === undefined) throw new Error("no prover: this platform has none of its own, and no proof server is set");
       if (inPage.unavailable !== undefined) throw new Error(inPage.unavailable);
-      if (!inPage.material.complete) throw new Error(`the prover needs its proving material: ${inPage.material.status.files} of ${MATERIAL_FILES.length} files are held`);
+      // With a source set, a file not held is fetched when the prover asks for it.
+      if (!inPage.material.complete && inPage.material.source === undefined) throw new Error(`the prover needs its proving material: ${inPage.material.status.files} of ${MATERIAL_FILES.length} files are held`);
     }
     return { network: this.network, ...(this.prover === undefined ? {} : { prover: this.prover }), ...(this.node === undefined ? {} : { node: this.node }) };
   }

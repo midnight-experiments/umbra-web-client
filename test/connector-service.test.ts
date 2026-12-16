@@ -9,7 +9,7 @@ vi.hoisted(() => {
 import { ApprovalQueue, type ApprovalRequest, type Approvals, type Shown } from "../src/connector/approvals.js";
 import { ConnectorError } from "../src/connector/bridge.js";
 import { connectorMethods } from "../src/connector/methods.js";
-import { type Configuration, notImplementedReason, tag } from "../src/connector/protocol.js";
+import { type Configuration, type KeyMaterialProvider, notImplementedReason, tag } from "../src/connector/protocol.js";
 import { type ConnectorConfig, ConnectorService } from "../src/connector/service.js";
 import { type AskWords, WorkerWallet } from "../src/connector/worker-wallet.js";
 import type { Config } from "../src/ui/config.js";
@@ -21,6 +21,8 @@ import * as L from "@midnightntwrk/ledger-v9";
 import { fromHex, toHex } from "../src/lib/bytes.js";
 import { BalanceRefusal, Balances, dustText } from "../src/send/balance.js";
 import { Holds } from "../src/send/holds.js";
+import { CircuitProver, type ServerProver } from "../src/prove/circuits.js";
+import type { PageProver } from "../src/prove/page-prover.js";
 import { answerTo, DAPP, deferred, pages, rejection, settle, WALLET } from "./connector-harness.js";
 import { LedgerWorld, mockProver, NETWORK, prove } from "./ledger-world.js";
 
@@ -91,6 +93,7 @@ const SETTINGS: Config = {
   prover: "",
   material: "",
   threads: 0,
+  pageRows: 17,
   node: "ws://127.0.0.1:10619",
 };
 
@@ -336,19 +339,6 @@ describe("the connected methods", () => {
     }
   });
 
-  it("keeps getProvingProvider, check and prove refused as not implemented", async () => {
-    const { api, dapp, walletSeenByDapp } = connector();
-    const connected = await api.connect("preprod");
-    const material = { getZKIR: async () => new Uint8Array(), getProverKey: async () => new Uint8Array(), getVerifierKey: async () => new Uint8Array() };
-    expect((await reasonOf(connected.getProvingProvider(material))).reason).toBe(notImplementedReason("getProvingProvider"));
-    let id = 950;
-    for (const method of ["check", "prove"]) {
-      const answer = answerTo(dapp, id);
-      walletSeenByDapp.postMessage({ ...tag(), id, method, args: ["pp-1", new Uint8Array(1), "increment"] }, WALLET);
-      expect((await answer).error).toEqual({ code: "InvalidRequest", reason: notImplementedReason(method), message: notImplementedReason(method) });
-      id += 1;
-    }
-  });
 });
 
 describe("makeTransfer and submitTransaction", () => {
@@ -754,3 +744,169 @@ describe("balanceUnsealedTransaction", () => {
     expect(balances.holds.size).toBe(0);
   });
 });
+
+// ── proving ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const CONTRACT = "contract:0b22/increment?vk=e5e7";
+const OTHER_CONTRACT = "contract:0b22/decrement?vk=aa11";
+
+/** A page prover that answers at once, recording what each call was given. */
+function recordingPage() {
+  const seen: { call: string; location: string; overwrite?: unknown; circuit?: unknown }[] = [];
+  const page = {
+    unavailable: undefined,
+    rows: async () => 6,
+    checkCircuit: async (_preimage: Uint8Array, location: string, circuit?: unknown) => {
+      seen.push({ call: "check", location, circuit });
+      return [1n, undefined, 3n];
+    },
+    proveCircuit: async (preimage: Uint8Array, location: string, overwrite: bigint | undefined, circuit?: unknown) => {
+      seen.push({ call: "prove", location, overwrite, circuit });
+      return { proof: Uint8Array.of(9, ...preimage), memoryBytes: 1 };
+    },
+  } as unknown as PageProver;
+  return { page, seen };
+}
+
+/** The stand-in worker's answers to the circuit requests, from a real `CircuitProver` over `page`. */
+function proveWith(worker: StandInWorker, page: PageProver): CircuitProver {
+  const circuits = new CircuitProver({ page: () => page, server: {} as ServerProver, now: () => 0 });
+  worker.answers["circuit-material"] = (r) => {
+    const q = r as Extract<Request, { method: "circuit-material" }>;
+    circuits.give(q.key, q.location, q.call, q.bytes);
+    return {};
+  };
+  worker.answers["circuit-check"] = async (r) => ({ checked: await circuits.check(r as Extract<Request, { method: "circuit-check" }>, (r as Extract<Request, { method: "circuit-check" }>).settings) });
+  worker.answers["circuit-prove"] = async (r) => ({ proof: (await circuits.prove(r as Extract<Request, { method: "circuit-prove" }>, (r as Extract<Request, { method: "circuit-prove" }>).settings)).proof });
+  worker.answers["circuit-forget"] = () => {
+    circuits.forget();
+    return {};
+  };
+  return circuits;
+}
+
+/** A dApp's key material provider: a few bytes per piece and location, each call counted. */
+function keyMaterial(fail: Partial<Record<keyof KeyMaterialProvider, string>> = {}) {
+  const asked: string[] = [];
+  const answer = (piece: keyof KeyMaterialProvider, byte: number) => async (location: string) => {
+    asked.push(`${piece} ${location}`);
+    if (fail[piece] !== undefined) throw new Error(fail[piece]);
+    return Uint8Array.of(byte, location.length);
+  };
+  return { asked, provider: { getZKIR: answer("getZKIR", 1), getProverKey: answer("getProverKey", 2), getVerifierKey: answer("getVerifierKey", 3) } };
+}
+
+const count = (asked: readonly string[]) => asked.reduce<Record<string, number>>((n, a) => ({ ...n, [a]: (n[a] ?? 0) + 1 }), {});
+
+describe("getProvingProvider, check and prove", () => {
+  it("asks the dApp for each piece of a location's key material once per connection, and again after a reconnect", async () => {
+    const { api, worker, logout } = connector();
+    const { page, seen } = recordingPage();
+    proveWith(worker(), page);
+    const connected = await api.connect("preprod");
+    const { asked, provider } = keyMaterial();
+    const proving = await connected.getProvingProvider(provider);
+    expect(asked).toEqual([]);
+
+    await proving.check(Uint8Array.of(1), CONTRACT);
+    expect(asked).toEqual([`getZKIR ${CONTRACT}`]);
+    await proving.prove(Uint8Array.of(1), CONTRACT, 1n);
+    await Promise.all([proving.prove(Uint8Array.of(2), CONTRACT, 2n), proving.prove(Uint8Array.of(3), OTHER_CONTRACT, undefined)]);
+    await proving.check(Uint8Array.of(4), OTHER_CONTRACT);
+    expect(count(asked)).toEqual({
+      [`getZKIR ${CONTRACT}`]: 1,
+      [`getProverKey ${CONTRACT}`]: 1,
+      [`getVerifierKey ${CONTRACT}`]: 1,
+      [`getZKIR ${OTHER_CONTRACT}`]: 1,
+      [`getProverKey ${OTHER_CONTRACT}`]: 1,
+      [`getVerifierKey ${OTHER_CONTRACT}`]: 1,
+    });
+    // The prover was given the dApp's bytes for the location it proved.
+    expect(seen.find((s) => s.call === "prove" && s.location === OTHER_CONTRACT)?.circuit).toEqual({
+      ir: Uint8Array.of(1, OTHER_CONTRACT.length),
+      proverKey: Uint8Array.of(2, OTHER_CONTRACT.length),
+      verifierKey: Uint8Array.of(3, OTHER_CONTRACT.length),
+    });
+
+    // The connection ends: the wallet drops the material, and a new connection asks the page again.
+    const first = worker();
+    await logout();
+    expect(first.methods()).toContain("circuit-forget");
+    const again = await api.connect("preprod");
+    proveWith(worker(), page);
+    const proving2 = await again.getProvingProvider(provider);
+    asked.length = 0;
+    await proving2.prove(Uint8Array.of(5), CONTRACT, undefined);
+    expect(count(asked)).toEqual({ [`getZKIR ${CONTRACT}`]: 1, [`getProverKey ${CONTRACT}`]: 1, [`getVerifierKey ${CONTRACT}`]: 1 });
+  });
+
+  it("drops the dApp's material in the wallet when the connection ends", async () => {
+    const { api, worker, service } = connector();
+    const circuits = proveWith(worker(), recordingPage().page);
+    const proving = await (await api.connect("preprod")).getProvingProvider(keyMaterial().provider);
+    await proving.prove(Uint8Array.of(1), CONTRACT, undefined);
+    const key = (worker().requests.find((r) => r.method === "circuit-material") as Extract<Request, { method: "circuit-material" }>).key;
+    await expect(circuits.check({ key, location: CONTRACT, preimage: Uint8Array.of(1) }, { choice: "page", server: "", pageRows: 17 })).resolves.toBeDefined();
+    service.disconnect("the wallet was logged out");
+    await settle();
+    await expect(circuits.check({ key, location: CONTRACT, preimage: Uint8Array.of(1) }, { choice: "page", server: "", pageRows: 17 })).rejects.toThrow(`the wallet holds no ZKIR of ${CONTRACT}`);
+  });
+
+  it("proves the wallet's own key locations from its own material and never asks the page for them", async () => {
+    const { api, worker } = connector();
+    const { page, seen } = recordingPage();
+    proveWith(worker(), page);
+    const { asked, provider } = keyMaterial();
+    const proving = await (await api.connect("preprod")).getProvingProvider(provider);
+    for (const location of ["midnight/zswap/spend", "midnight/zswap/output", "midnight/dust/spend"]) {
+      await proving.check(Uint8Array.of(1), location);
+      await proving.prove(Uint8Array.of(1), location, 3n);
+    }
+    expect(asked).toEqual([]);
+    expect(worker().methods()).not.toContain("circuit-material");
+    expect(seen.map((s) => s.circuit)).toEqual(Array(6).fill(undefined));
+  });
+
+  it("answers a check with the prover's entries, and passes overwriteBindingInput to the prover as a bigint or undefined", async () => {
+    const { api, worker } = connector();
+    const { page, seen } = recordingPage();
+    proveWith(worker(), page);
+    const proving = await (await api.connect("preprod")).getProvingProvider(keyMaterial().provider);
+    expect(await proving.check(Uint8Array.of(7, 7), CONTRACT)).toEqual([1n, undefined, 3n]);
+    const binding = 2n ** 250n + 17n;
+    expect([...(await proving.prove(Uint8Array.of(4, 5), CONTRACT, binding))]).toEqual([9, 4, 5]);
+    await proving.prove(Uint8Array.of(6), CONTRACT, undefined);
+    const proofs = seen.filter((s) => s.call === "prove");
+    expect(proofs.map((s) => s.overwrite)).toEqual([binding, undefined]);
+    expect(typeof proofs[0]!.overwrite).toBe("bigint");
+  });
+
+  it("fails a missing key InvalidRequest naming the location, and asks again at the next call", async () => {
+    const { api, worker } = connector();
+    proveWith(worker(), recordingPage().page);
+    const { asked, provider } = keyMaterial({ getProverKey: `'${CONTRACT}' is not a contract key location` });
+    const proving = await (await api.connect("preprod")).getProvingProvider(provider);
+    expect(await reasonOf(proving.prove(Uint8Array.of(1), CONTRACT, undefined))).toEqual({
+      type: "DAppConnectorAPIError",
+      code: "InvalidRequest",
+      reason: `the dApp's key material provider gave no prover key for ${CONTRACT}: '${CONTRACT}' is not a contract key location`,
+    });
+    await rejection(proving.prove(Uint8Array.of(1), CONTRACT, undefined));
+    expect(count(asked)[`getProverKey ${CONTRACT}`]).toBe(2);
+  });
+
+  it("fails a prover's failure InternalError in the prover's words, and refuses a proving provider it did not give", async () => {
+    const { api, worker, dapp, walletSeenByDapp } = connector();
+    proveWith(worker(), { ...recordingPage().page, proveCircuit: async () => Promise.reject(new Error("RuntimeError: unreachable")) } as PageProver);
+    const proving = await (await api.connect("preprod")).getProvingProvider(keyMaterial().provider);
+    expect(await reasonOf(proving.prove(Uint8Array.of(1), CONTRACT, undefined))).toEqual({
+      type: "DAppConnectorAPIError",
+      code: "InternalError",
+      reason: `the page's prover cannot prove ${CONTRACT}: the page's prover failed: RuntimeError: unreachable; no proof server is set in Config to prove it instead`,
+    });
+    const answer = answerTo(dapp, 990);
+    walletSeenByDapp.postMessage({ ...tag(), id: 990, method: "prove", args: ["pp-77", new Uint8Array(1), CONTRACT, undefined] }, WALLET);
+    expect((await answer).error).toMatchObject({ code: "InvalidRequest", reason: "pp-77 is not a proving provider this page got from the wallet" });
+  });
+});
+
