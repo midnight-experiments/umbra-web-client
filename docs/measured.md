@@ -125,7 +125,9 @@ proofs, which the page reads; the browser's own peak was not measured here.
 | Dust spend, 1 proof | 5.3, 5.3, 5.4, 5.4 and 6.1 s | 6.0 s | the same memory, not grown |
 
 The 50.0 s and one of the 5.3 s are from a production build of the page (`vite build`, served by `vite preview`); the
-others from the dev server.
+others from the dev server. The static build (`npm run build:static`, 36 files, 46 MB) from a file server on the same
+machine, 2026-12-03: 49.8 s and 5.3 s, the material read from its own `/srs` in 0.2 s; the build itself 12 s with the
+material read from its source, 1.5 s with it kept from an earlier build.
 
 **A real transfer**, test wallet A, 1 base unit of pssUSD to an address of the address book, the public Preprod node:
 one coin spent, two new coins, a fee of 0.3855 DUST, 18,526 bytes. Built, proved and checked through the page's hook
