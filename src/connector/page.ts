@@ -9,7 +9,7 @@ import "@fontsource/outfit/latin-400.css";
 import "@fontsource/outfit/latin-500.css";
 import "@fontsource/outfit/latin-600.css";
 
-import { loadConfig } from "../ui/config.js";
+import { loadConfig, NETWORKS } from "../ui/config.js";
 import type { PhaseCost } from "../net/meter.js";
 import { startWalletWorker } from "../ui/worker-client.js";
 import { ApprovalQueue, browserVisibility, type Shown } from "./approvals.js";
@@ -38,6 +38,8 @@ if (window.parent === window) {
 
 function start(): void {
   const config = loadConfig();
+  const network = document.getElementById("connector-network");
+  if (network !== null) network.textContent = NETWORKS[config.network]?.label ?? config.network;
   // Config may hold a path of this page's own origin (the dev server's proxies): a dApp is given absolute URLs.
   const absolute = (text: string): string => (text === "" || URL.canParse(text) ? text : new URL(text, location.href).href);
   const connectorConfig = (): ConnectorConfig => ({ server: absolute(config.server.trim()), network: config.network, node: absolute(config.node.trim()) });
@@ -64,7 +66,7 @@ function start(): void {
       screen.hidden = false;
       screen.innerHTML = `<h2>${esc(request.title)}</h2>
         <p><span class="mono break">${esc(request.origin)}</span></p>
-        ${request.lines.map((line) => `<p class="small">${esc(line)}</p>`).join("")}
+        ${request.lines.map((line) => `<p class="small break">${esc(line)}</p>`).join("")}
         ${behind > 0 ? `<p class="dim small">${behind} more waiting after this one.</p>` : ""}
         <div class="actions">
           <button class="primary" type="button" data-action="approve" ${armed ? "" : "disabled"}>Approve</button>
