@@ -4,7 +4,15 @@
  */
 
 import { MemoryStorage } from "../storage/storage.js";
-import { MATERIAL_FILES, MaterialStore, type MaterialFile } from "./material.js";
+import { MATERIAL_FILES, MaterialStore, PARAMETERS, type MaterialFile } from "./material.js";
+
+/**
+ * What a static build keeps beside the page: the wallet's own files, then the public parameters that are not among
+ * them. A dApp's circuit asks for the parameters of its own size (2^0 to 2^17 rows), and a host that only serves
+ * files has no other source to forward that request to.
+ */
+export const STATIC_FILES: readonly MaterialFile[] = [...MATERIAL_FILES, ...PARAMETERS.filter((p) => !MATERIAL_FILES.some((f) => f.path === p.path))];
+export const STATIC_BYTES = STATIC_FILES.reduce((n, f) => n + f.bytes, 0);
 
 /**
  * Every file of `files` from `source`, by its path. Each is checked as the page checks it (status, size, SHA-256) and

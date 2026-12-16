@@ -4,8 +4,9 @@
  *
  *   npm run build:static
  *
- * - `dist/srs/`: the proving material, 12 public files (29.95 MB), where the page looks for it by default (its own
- *   `/srs` path). Read from PROVING_MATERIAL, by default the ledger's own source, each file checked against the size
+ * - `dist/srs/`: the proving material, where the page looks for it by default (its own `/srs` path): the wallet's 12
+ *   public files (29.95 MB) and the 15 other public parameters (39.33 MB) a dApp's circuits may ask for, one size a
+ *   file from 2^0 to 2^17 rows. Read from PROVING_MATERIAL, by default the ledger's own source, each file checked against the size
  *   and SHA-256 the ledger expects (`src/prove/material.ts`); the page checks them again when it downloads them.
  *   Checked files are kept in `.material/` and reused by the next build, each checked again.
  * - `dist/_headers`: the two headers that make the page cross-origin isolated, which the prover's threads need, and
@@ -20,8 +21,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { collectMaterial, fileOfProblem } from "../src/prove/material-collect.js";
-import { MATERIAL_BYTES, MATERIAL_FILES, materialUrl } from "../src/prove/material.js";
+import { collectMaterial, fileOfProblem, STATIC_BYTES, STATIC_FILES } from "../src/prove/material-collect.js";
+import { materialUrl } from "../src/prove/material.js";
 
 /**
  * What makes a page cross-origin isolated, and what lets a dApp's isolated page frame the connector page: on every
@@ -54,7 +55,7 @@ if (!existsSync(join(dist, "index.html"))) {
 const fromCache = new Set<string>();
 const fetcher: typeof fetch = async (input) => {
   const url = String(input);
-  const file = MATERIAL_FILES.find((f) => materialUrl(source, f.path) === url);
+  const file = STATIC_FILES.find((f) => materialUrl(source, f.path) === url);
   const kept = file === undefined || values["no-cache"] ? undefined : join(cache, file.path);
   if (file !== undefined && kept !== undefined && existsSync(kept)) {
     fromCache.add(file.path);
@@ -65,14 +66,14 @@ const fetcher: typeof fetch = async (input) => {
 
 let material: Map<string, Uint8Array>;
 try {
-  material = await collectMaterial(fetcher, source).catch(async (error: Error) => {
+  material = await collectMaterial(fetcher, source, STATIC_FILES).catch(async (error: Error) => {
     // A kept file that no longer passes its checks is deleted and read from the source, once.
-    const failed = fileOfProblem(error.message);
+    const failed = fileOfProblem(error.message, STATIC_FILES);
     if (failed === undefined || !fromCache.has(failed.path)) throw error;
     out.write(`${failed.path} kept in ${values.cache} failed its check: read from ${source} instead\n`);
     rmSync(join(cache, failed.path), { force: true });
     fromCache.clear();
-    return collectMaterial(fetcher, source);
+    return collectMaterial(fetcher, source, STATIC_FILES);
   });
 } catch (error) {
   process.stderr.write(`the proving material could not be collected: ${(error as Error).message}\n`);
@@ -88,7 +89,7 @@ for (const [path, bytes] of material) {
 }
 writeFileSync(join(dist, "_headers"), ISOLATION_HEADERS);
 
-const kept = MATERIAL_FILES.filter((f) => fromCache.has(f.path)).length;
-out.write(`${join(values.dist, "srs")}: ${material.size} files, ${MATERIAL_BYTES.toLocaleString("en-US")} bytes, each checked`);
+const kept = STATIC_FILES.filter((f) => fromCache.has(f.path)).length;
+out.write(`${join(values.dist, "srs")}: ${material.size} files, ${STATIC_BYTES.toLocaleString("en-US")} bytes, each checked`);
 out.write(` (${material.size - kept} from ${source}${kept === 0 ? "" : `, ${kept} kept in ${values.cache}`})\n`);
 out.write(`${join(values.dist, "_headers")}: the headers of a cross-origin isolated page that a dApp can frame, for Cloudflare Pages or Netlify\n`);

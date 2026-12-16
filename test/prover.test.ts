@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { collectMaterial, fileOfProblem } from "../src/prove/material-collect.js";
+import { collectMaterial, fileOfProblem, STATIC_BYTES, STATIC_FILES } from "../src/prove/material-collect.js";
 import { MATERIAL_BYTES, MATERIAL_FILES, MAX_ROWS, type MaterialFile, MaterialStore, materialUrl, PARAMETERS } from "../src/prove/material.js";
 import { ProofStopped, type ProverWorker, ThreadedProver } from "../src/prove/page-prover.js";
 import type { FromProver, ToProver } from "../src/prove/prover-worker.js";
@@ -313,6 +313,15 @@ describe("the estimate of a transfer's proofs", () => {
 });
 
 describe("the proving material collected for a static build", () => {
+  it("keeps the wallet's files and the parameters of every size a dApp's circuit may ask for", () => {
+    const paths = STATIC_FILES.map((f) => f.path);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(paths.slice(0, MATERIAL_FILES.length)).toEqual(MATERIAL_FILES.map((f) => f.path));
+    for (let k = 0; k <= MAX_ROWS; k++) expect(paths).toContain(`bls_midnight_2p${k}`);
+    expect(paths.length).toBe(MATERIAL_FILES.length + PARAMETERS.length - 3);
+    expect(STATIC_BYTES).toBe(MATERIAL_BYTES + PARAMETERS.reduce((n, f) => n + f.bytes, 0) - [13, 14, 15].reduce((n, k) => n + PARAMETERS[k]!.bytes, 0));
+  });
+
   it("returns every file as the source gives it, checked", async () => {
     const { fetch: fetcher, asked } = source();
     const material = await collectMaterial(fetcher, SOURCE, FILES);
