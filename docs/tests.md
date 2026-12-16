@@ -7,7 +7,7 @@ test covers. The figures the tests gave are in [measured.md](measured.md).
 
 | Kind | Command | Needs |
 |---|---|---|
-| The unit tests, 113 in 15 files | `npm test` | Node 24; nothing running |
+| The unit tests, 131 in 16 files | `npm test` | Node 24; nothing running |
 | The types | `npm run typecheck` | Node 24 |
 | A wallet synced in Node against a real server | `scripts/headless-sync.ts` | An UmbraDB server; a test wallet's words |
 | The page in headless Chrome against a real server | `scripts/browser-sync.ts` | The dev server running, Chrome, an UmbraDB server; a test wallet's words; for a transfer proved in the page, a node and the proving material's source |
@@ -37,7 +37,8 @@ socket, with the routes as of a height, whose files grow with UmbraDB's fixture 
 | `send.test.ts` | 3 | A path's root from collapsed updates alone; the SCALE compact integers; the choice of coins |
 | `send-steps.test.ts` | 16 | A node that does not answer in its time; the four codes of a state the chain has moved past; what is said of a transfer that failed, was cancelled or was submitted; an amount as typed; the address book |
 | `prover.test.ts` | 12 | The proving material: the ledger's 12 files; a download checked, kept with its source and resumed; a file missing, cut short, too long or of another hash names itself and keeps nothing; a file read by a prover is checked again and deleted when it no longer matches. The prover's worker, against a stand-in: started at the first proof, one proof at a time, given the material it asks for, ended by a stop or an error, started anew for another pool size. The estimate from the last proof of each circuit |
-| `connector.test.ts` | 12 | The connector page and the dApp's shim joined by two stand-in windows: a call and its answer; a refusal rebuilt as a `DAppConnectorAPIError` with its code and reason; calls from another window or another origin ignored on both sides; an unknown method or a malformed call refused `InvalidRequest`; the frame shown and hidden; a proving provider by handles, the dApp's key material asked for and its arrays left usable, `prove` with `overwriteBindingInput`; calls held until the page is ready; waiting calls and old connections `Disconnected` after a reload; every method refused as not implemented |
+| `connector.test.ts` | 10 | The connector page and the dApp's shim joined by two stand-in windows: a call and its answer; a refusal rebuilt as a `DAppConnectorAPIError` with its code and reason; calls from another window or another origin ignored on both sides; an unknown method or a malformed call refused `InvalidRequest`; the frame shown and hidden; a proving provider by handles, the dApp's key material asked for and its arrays left usable, `prove` with `overwriteBindingInput`; calls held until the page is ready; waiting calls and old connections `Disconnected` after a reload |
+| `connector-service.test.ts` | 20 | The connector methods through the shim and the bridge, over a stand-in worker and scripted approvals: `connect` with the words field shown in the frame, approved, refused (`Rejected`), the words closed, another network refused; `getConfiguration` accepted by midnight-js's checks; the Bech32m addresses and keys; balances waiting for the sync under way, or `InternalError` with none; `makeTransfer` and its refusals (two outputs, `payFees: false`, unshielded, `InsufficientFunds`); `submitTransaction` without an approval for a returned transaction and with one for another, the node's refusal; the methods not implemented; approvals queued one at a time, and the 500 ms rule with a stand-in visibility report and fake timers; a logout failing waiting calls and approvals `Disconnected`, with and without the shim's notice |
 
 ## Against a real server
 

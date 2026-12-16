@@ -11,8 +11,8 @@
  * The shim posts only to the iframe's window, with the wallet's origin as the target, and takes only messages from
  * that window and that origin. The iframe is hidden until the wallet asks to be shown (to take the user's words, for
  * an approval) and hidden again when it asks. Calls made before the wallet's page says it is ready wait for it. When
- * the wallet's page loads again, every call still waiting, and every later call on a connection made before, fails
- * `Disconnected`.
+ * the wallet's page loads again, or the wallet says it ended its connections (a logout), every call still waiting,
+ * and every later call on a connection made before, fails `Disconnected`.
  */
 
 import {
@@ -56,7 +56,8 @@ export interface ShimWindow {
 /** The wallet's frame: its window, and whether it is hidden. */
 export interface WalletFrame {
   readonly contentWindow: { postMessage(message: unknown, targetOrigin: string, transfer?: Transferable[]): void } | null;
-  hidden: boolean;
+  /** A browser's `HTMLIFrameElement.hidden` may also be typed as a text (`"until-found"`); the shim writes booleans only. */
+  hidden: boolean | string;
 }
 
 export interface ShimOptions {
@@ -213,7 +214,13 @@ export function installShim(options: ShimOptions): Shim {
       return;
     }
     if (data.version !== PROTOCOL_VERSION) return;
-    if (data.notice === "show") frame.hidden = false;
+    if (data.notice === "disconnected") {
+      // A new generation, as after a reload: the connections made before are over; a new `connect` starts one.
+      failAll(disconnected("the wallet ended the connection (it was logged out): connect again"));
+      keyMaterials.clear();
+      generation += 1;
+      frame.hidden = true;
+    } else if (data.notice === "show") frame.hidden = false;
     else if (data.notice === "hide") frame.hidden = true;
     else if (typeof data.id === "number" && ("result" in data || "error" in data)) {
       const waiting = pending.get(data.id);

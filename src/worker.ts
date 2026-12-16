@@ -7,6 +7,7 @@
 import type { PhaseCost } from "./net/meter.js";
 import { browserPlatform } from "./platform/browser.js";
 import type { Platform } from "./platform/types.js";
+import { NodeRefusal, type Submission } from "./send/node.js";
 import type { TransferReview, TransferStep } from "./send/transfer.js";
 import { type OnSendStep, type ProvingView, type ScanMeasurement, type SendPlan, type SyncReport, Wallet, type WalletOptions, type WalletView } from "./wallet.js";
 
@@ -41,6 +42,17 @@ export type Request =
    * in `send-checked`, the state holding the review.
    */
   | { readonly method: "prepare-send"; readonly type: string; readonly amount: string; readonly to: string }
+  /**
+   * A transfer built, proved and checked as `prepare-send` does it, its checks run to their end, and handed back
+   * unsubmitted in the answer's `transaction`: for a dApp that submits it itself. The wallet keeps nothing of it.
+   */
+  | { readonly method: "make-transfer"; readonly type: string; readonly amount: string; readonly to: string }
+  /**
+   * A finished transaction, serialized, submitted to the node and followed as a transfer's submission is. The answer's
+   * `submission` says how far it got; a refusal of the node, or its report that it dropped the transaction, is the
+   * answer's `refused` in the node's words, not an error.
+   */
+  | { readonly method: "submit-transaction"; readonly transaction: Uint8Array }
   /** Stops the transfer being sent before its next step, and the proof under way in the page. A submission that started goes on. */
   | { readonly method: "cancel-send" }
   /** Downloads what is missing of the proving material from `source` (a base URL); `proving` follows it. */
@@ -72,7 +84,16 @@ export interface State {
 }
 
 export type Reply =
-  | { readonly id: number; readonly state?: State; readonly error?: string; readonly plan?: SendPlan; readonly proved?: Readonly<Record<string, Uint8Array>> }
+  | {
+      readonly id: number;
+      readonly state?: State;
+      readonly error?: string;
+      readonly plan?: SendPlan;
+      readonly proved?: Readonly<Record<string, Uint8Array>>;
+      readonly transaction?: Uint8Array;
+      readonly submission?: Submission;
+      readonly refused?: string;
+    }
   /** The page's prover changed: a download's progress, a test transaction's state. */
   | { readonly event: "proving"; readonly proving: ProvingView }
   /** Sent once, when the worker's modules are loaded and it takes requests. */
@@ -113,7 +134,16 @@ function sendProgress(opened: Wallet): OnSendStep {
 }
 
 /** A request's answer: the state, and for some requests a value of their own. */
-type Answer = { readonly state?: State; readonly plan?: SendPlan; readonly proved?: Readonly<Record<string, Uint8Array>> } | undefined;
+type Answer =
+  | {
+      readonly state?: State;
+      readonly plan?: SendPlan;
+      readonly proved?: Readonly<Record<string, Uint8Array>>;
+      readonly transaction?: Uint8Array;
+      readonly submission?: Submission;
+      readonly refused?: string;
+    }
+  | undefined;
 
 /** The platform for these settings: the one in use, or a new one when what it is built from changed. */
 async function platformFor(persist: boolean, scanner: "auto" | "cpu" | "webgpu"): Promise<Platform> {
@@ -185,6 +215,18 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
     case "send":
       await wallet!.send({ type: request.type, amount: BigInt(request.amount), to: request.to }, (status) => post({ event: "send-status", status }), sendProgress(wallet!));
       return state();
+    case "make-transfer": {
+      const prepared = await wallet!.prepareTransaction({ type: request.type, amount: BigInt(request.amount), to: request.to });
+      return { transaction: prepared.bytes };
+    }
+    case "submit-transaction":
+      try {
+        return { submission: await wallet!.submitTransaction(request.transaction) };
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (error instanceof NodeRefusal || /reports the transaction as (invalid|dropped|usurped)/.test(text)) return { refused: text };
+        throw error;
+      }
     case "cancel-send":
       wallet!.cancelSend();
       return state();

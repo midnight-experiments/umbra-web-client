@@ -1,4 +1,4 @@
-import type { Storage, StorageChange } from "./storage.js";
+import { deleteUnder, type Storage, type StorageChange } from "./storage.js";
 
 const STORE = "values";
 
@@ -72,5 +72,17 @@ export class IndexedDbStorage implements Storage {
         }
       }
     });
+  }
+}
+
+/** Deletes everything stored for a wallet in this browser, from every server it was synced from. */
+export async function deleteStoredWallet(walletId: string): Promise<void> {
+  // A browser with no IndexedDB stored nothing of it.
+  if (typeof indexedDB === "undefined") return;
+  const storage = await IndexedDbStorage.open();
+  try {
+    await deleteUnder(storage, `wallet/${walletId}/`);
+  } finally {
+    storage.close();
   }
 }

@@ -1,0 +1,175 @@
+/**
+ * The connector's wallet: the wallet's worker (`../worker.ts`), opened as the standalone page opens it, from words the
+ * user types on the connector page's own screen. The words go to the worker and nowhere else; nothing of them is kept
+ * here.
+ */
+
+import { deleteStoredWallet } from "../storage/indexeddb.js";
+import { type Config, walletOptions } from "../ui/config.js";
+import type { WalletWorker } from "../ui/worker-client.js";
+import type { WalletView } from "../wallet.js";
+import type { State } from "../worker.js";
+import { ConnectorError } from "./bridge.js";
+import type { ConnectorWallet, TransferOrder } from "./service.js";
+
+/** Asks the user for the wallet's words; undefined when the user closes the screen. `problem` says why it asks again. */
+export type AskWords = (problem: string) => Promise<string | undefined>;
+
+export interface WorkerWalletOptions {
+  /** Starts the wallet's worker: once now, and again after each logout. */
+  readonly start: () => WalletWorker;
+  readonly config: () => Config;
+  readonly askWords: AskWords;
+  /** Told when the wallet opens, a sync ends or the wallet logs out: the page redraws. */
+  readonly onChange?: () => void;
+}
+
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export class WorkerWallet implements ConnectorWallet {
+  readonly #options: WorkerWalletOptions;
+  #worker: WalletWorker;
+  #state: State | undefined;
+  #opening: Promise<void> | undefined;
+  #syncing: Promise<void> | undefined;
+  /** Why the last sync failed; empty when it passed or none ran. */
+  #syncFailure = "";
+  /** Rises at each logout: what an earlier wallet's requests bring changes nothing. */
+  #session = 0;
+
+  constructor(options: WorkerWalletOptions) {
+    this.#options = options;
+    this.#worker = options.start();
+  }
+
+  get isOpen(): boolean {
+    return this.#state !== undefined;
+  }
+
+  /** Whether the words have been typed and the wallet is being opened. */
+  get opening(): boolean {
+    return this.#opening !== undefined;
+  }
+
+  get syncing(): boolean {
+    return this.#syncing !== undefined;
+  }
+
+  open(): Promise<void> {
+    if (this.isOpen) return Promise.resolve();
+    this.#opening ??= this.#open().finally(() => {
+      this.#opening = undefined;
+      this.#options.onChange?.();
+    });
+    return this.#opening;
+  }
+
+  async #open(): Promise<void> {
+    const session = this.#session;
+    let problem = "";
+    for (;;) {
+      const secret = await this.#options.askWords(problem);
+      if (secret === undefined) throw new ConnectorError("Rejected", "the user closed the wallet without opening it");
+      if (session !== this.#session) throw new ConnectorError("Disconnected", "the wallet was logged out");
+      const c = this.#options.config();
+      try {
+        const answer = await this.#worker.ask({ method: "open", server: c.server.trim(), secret, persist: c.persist, scanner: c.scanner, options: walletOptions(c) });
+        if (session !== this.#session) throw new ConnectorError("Disconnected", "the wallet was logged out");
+        this.#state = answer.state;
+        break;
+      } catch (error) {
+        if (error instanceof ConnectorError) throw error;
+        problem = message(error);
+      }
+    }
+    this.#startSync();
+  }
+
+  /** A sync, as the standalone page runs one when it opens a wallet, then the following of new heights. */
+  #startSync(): void {
+    const session = this.#session;
+    this.#syncing = (async () => {
+      try {
+        const state = (await this.#worker.ask({ method: "sync" })).state;
+        if (session !== this.#session) return;
+        this.#state = state ?? this.#state;
+        this.#syncFailure = state?.reports.findLast((r) => r.kind === "first" || r.kind === "incremental")?.error ?? "";
+        if (this.#syncFailure === "" && this.#options.config().follow) await this.#worker.ask({ method: "follow" });
+      } catch (error) {
+        if (session === this.#session) this.#syncFailure = message(error);
+      } finally {
+        if (session === this.#session) this.#syncing = undefined;
+        this.#options.onChange?.();
+      }
+    })();
+  }
+
+  async #ask(request: Parameters<WalletWorker["ask"]>[0]): Promise<Awaited<ReturnType<WalletWorker["ask"]>>> {
+    if (!this.isOpen) throw new ConnectorError("Disconnected", "the wallet is not open");
+    return this.#worker.ask(request);
+  }
+
+  async view(): Promise<WalletView> {
+    const state = (await this.#ask({ method: "view" })).state;
+    if (state === undefined) throw new ConnectorError("InternalError", "the wallet gave no state");
+    this.#state = state;
+    return state.view;
+  }
+
+  async synced(): Promise<WalletView> {
+    if (this.#syncing !== undefined) await this.#syncing;
+    const view = await this.view();
+    if (!this.#state!.synced) throw new ConnectorError("InternalError", `the wallet has not synced yet${this.#syncFailure === "" ? "" : `: ${this.#syncFailure}`}`);
+    return view;
+  }
+
+  async checkTransfer(order: TransferOrder): Promise<void> {
+    await this.synced();
+    try {
+      await this.#ask({ method: "plan-send", type: order.type, amount: order.amount.toString(), to: order.to });
+    } catch (error) {
+      if (/do not hold that amount/.test(message(error))) {
+        throw new ConnectorError("InsufficientFunds", `the wallet's coins that can be spent now do not hold ${order.amount} of the token ${order.type}`);
+      }
+      throw new ConnectorError("InternalError", message(error));
+    }
+  }
+
+  async makeTransfer(order: TransferOrder): Promise<Uint8Array> {
+    try {
+      const answer = await this.#ask({ method: "make-transfer", type: order.type, amount: order.amount.toString(), to: order.to });
+      if (answer.transaction === undefined) throw new Error("the wallet gave no transaction");
+      return answer.transaction;
+    } catch (error) {
+      if (error instanceof ConnectorError) throw error;
+      const text = message(error);
+      throw new ConnectorError(/no Dust coin of this wallet can pay a fee/.test(text) ? "InsufficientFunds" : "InternalError", text);
+    }
+  }
+
+  async submit(transaction: Uint8Array): Promise<{ readonly refused?: string }> {
+    try {
+      const answer = await this.#ask({ method: "submit-transaction", transaction });
+      return answer.refused === undefined ? {} : { refused: answer.refused };
+    } catch (error) {
+      if (error instanceof ConnectorError) throw error;
+      throw new ConnectorError("InternalError", message(error));
+    }
+  }
+
+  /**
+   * Logout, as the standalone page's: the worker is ended at once (its requests, its socket, its scan, any further
+   * write), everything stored for the wallet in this browser is deleted, and a new worker takes the next wallet.
+   */
+  async logout(): Promise<void> {
+    const walletId = this.#state?.view.walletId;
+    this.#session++;
+    this.#worker.stop("the wallet was logged out");
+    this.#state = undefined;
+    this.#syncing = undefined;
+    this.#syncFailure = "";
+    this.#worker = this.#options.start();
+    this.#options.onChange?.();
+    if (walletId !== undefined) await deleteStoredWallet(walletId);
+  }
+}

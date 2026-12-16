@@ -40,7 +40,7 @@ import { ProofStopped, type TestProof } from "./prove/page-prover.js";
 import { feeChains } from "./send/dust.js";
 import type { ProofCall } from "./send/prove.js";
 import { chooseCoins, decodeShieldedAddress, spendable } from "./send/shielded.js";
-import { expiredReason, NodeRefusal, WouldRefuse } from "./send/node.js";
+import { expiredReason, NodeRefusal, type Submission, submitTransaction, withNode, WouldRefuse } from "./send/node.js";
 import {
   draftTransfer,
   failureText,
@@ -310,6 +310,11 @@ export interface WalletView {
     readonly eraFirstHeight: number | null;
     readonly chains: readonly ChainView[];
     readonly balance: string;
+    /**
+     * The most Dust the wallet's Night generates, in specks: each chain whose Night is not spent at its Night value
+     * times the Dust parameters' ratio, as the wallet SDK reports a chain's cap.
+     */
+    readonly cap: string;
     readonly at: string;
     readonly pending: number;
   } | null;
@@ -1041,6 +1046,37 @@ export class Wallet {
   }
 
   /**
+   * A transfer built, proved and checked as `prepareSend` does it, and handed out unsubmitted: the wallet keeps nothing
+   * of it, and marks none of its coins.
+   */
+  async prepareTransaction(request: TransferRequest, onStep?: OnSendStep): Promise<PreparedTransfer> {
+    await this.prepareSend(request, onStep);
+    const prepared = this.prepared;
+    this.cancelSend();
+    if (prepared === undefined) throw new Error("the transfer was cancelled before it was prepared");
+    return prepared;
+  }
+
+  /**
+   * Submits a finished transaction, serialized, to the node and follows it as a transfer's submission is followed: to
+   * finality, or to its block when finality does not come in time. Throws the node's refusal (`NodeRefusal`), or an
+   * error naming the node's report when it drops the transaction.
+   */
+  async submitTransaction(transaction: Uint8Array, onStatus?: (status: string) => void): Promise<Submission> {
+    const node = this.node;
+    if (node === undefined) throw new Error("no node is set to submit to");
+    return withNode(this.platform.openSocket, node, (connection, answered) =>
+      submitTransaction(connection, transaction, {
+        now: this.platform.now,
+        onStatus: (status) => {
+          answered();
+          onStatus?.(status);
+        },
+      }),
+    );
+  }
+
+  /**
    * Drops the transfer under review: nothing was sent. Checks that run stop before their next step; one under way (a
    * proof at the proof server) ends on its own and its result is dropped. A submission that started is not stopped.
    */
@@ -1219,10 +1255,12 @@ export class Wallet {
       const owner = this.keys.dustPublicKey!;
       const parameters = d.state.manifest === null ? undefined : dustParameters(this.platform.ledger, d.state.manifest);
       let balance = 0n;
+      let cap = 0n;
       const chains: ChainView[] = d.state.chains.map((chain) => {
         const parts = firstCoinRecordParts(chain.record);
         const value = parameters === undefined ? 0n : chainValue(this.platform.ledger, owner, chain, now, parameters);
         balance += value;
+        if (parameters !== undefined && parts.spentTime === null) cap += parts.nightValue * parameters.nightDustRatio;
         // An empty coin made now, valued a second later.
         const perSecond = parameters === undefined ? 0n : this.platform.ledger.updatedValue(now, 0n, generationInfo(owner, chain.record), new Date(now.getTime() + 1000), parameters);
         return {
@@ -1254,6 +1292,7 @@ export class Wallet {
         eraFirstHeight: d.state.manifest?.eraFirstHeight ?? null,
         chains,
         balance: balance.toString(),
+        cap: cap.toString(),
         at: now.toISOString(),
         pending: d.state.candidates.length,
       };
