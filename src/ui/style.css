@@ -1183,14 +1183,16 @@ main:has(> .welcome-foot) {
   gap: 2px;
 }
 
-/* ── a long value in a line of pairs (a transaction's hash) breaks under its label's line, never over the label ─ */
+/* ── a long value in a line of pairs (a transaction's hash, a height and a time) breaks under its label's line, never over the label ─ */
 .pairs dd {
   min-width: 0;
 }
-.pairs dd .break {
+.pairs dd .break,
+.pairs dd .wrap {
   white-space: normal;
 }
-.pairs > div:has(dd .break) dt {
+.pairs > div:has(dd .break) dt,
+.pairs > div:has(dd .wrap) dt {
   flex: none;
 }
 

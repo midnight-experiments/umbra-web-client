@@ -165,6 +165,7 @@ export function payFeeWithDust(
     readonly from: FeeChain;
     readonly ttl: Date;
     readonly parameters: LedgerParameters;
+    /** The segment of the Dust intent: 1 by default; another one when `base` holds an intent of its own there. */
     readonly segment?: number;
   },
 ): PaidTransaction {

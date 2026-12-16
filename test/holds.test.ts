@@ -49,7 +49,7 @@ const finished = (ttl: Date): Uint8Array =>
 
 const goodUntil = new Date(NOW + 2 * 3_600_000);
 const ttl = new Date(NOW + 30 * 60_000);
-const transfer: PreparedTransfer = { review: { goodUntil: goodUntil.toISOString() } as TransferReview, hash: "ab", bytes: finished(ttl), positions: [1], chainIndex: 7 };
+const transfer: PreparedTransfer = { review: { goodUntil: goodUntil.toISOString() } as TransferReview, hash: "ab", bytes: finished(ttl), positions: [1], outputs: [], chainIndex: 7 };
 
 afterEach(() => {
   vi.useRealTimers();
