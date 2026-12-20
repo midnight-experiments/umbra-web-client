@@ -1,9 +1,9 @@
 /**
  * The wallet's requests to `mod-unshielded` of an UmbraDB server: the outputs of one address, by two routes.
  *
- * - `GET /mod-unshielded/v1/outputs?address=mn_addr_…&cursor=…&limit=…`: every output of the address, spent or not,
+ * - `GET /unshielded/outputs?address=mn_addr_…&cursor=…&limit=…`: every output of the address, spent or not,
  *   in creation order.
- * - `GET /mod-unshielded/v1/changes?address=mn_addr_…&since=H&cursor=…&limit=…`: the address's outputs created or
+ * - `GET /unshielded/changes?address=mn_addr_…&since=H&cursor=…&limit=…`: the address's outputs created or
  *   spent above height `since`. An output created and spent above it comes twice in one pass, the same row both times.
  *
  * Both answer `{ height, hash, outputs, nextCursor }`: the committed height and block hash the answer was read at, a
@@ -23,8 +23,10 @@ import type { Meter } from "./meter.js";
 import { ServerError } from "./http.js";
 
 export const UNSHIELDED_MODULE = "mod-unshielded";
+/** The area the module's routes and topic are served under: `/unshielded/…`, `unshielded.changes`. */
+export const UNSHIELDED_AREA = "unshielded";
 /** The topic of each block's changes, filtered by address. */
-export const UNSHIELDED_TOPIC = "mod-unshielded.changes";
+export const UNSHIELDED_TOPIC = "unshielded.changes";
 
 /** One unshielded output as the routes give it. */
 export interface UnshieldedRow {
@@ -55,7 +57,7 @@ export interface UnshieldedChange {
   readonly blockTime: string | null;
 }
 
-/** A message of `mod-unshielded.changes`: one address's changes of one block. */
+/** A message of `unshielded.changes`: one address's changes of one block. */
 export interface UnshieldedChanges {
   /** The address as the server writes it: Bech32m text of the network. */
   readonly address: string;
@@ -148,7 +150,7 @@ function readChange(value: unknown): UnshieldedChange | undefined {
   return Object.values(change).some((field) => field === undefined) ? undefined : (change as UnshieldedChange);
 }
 
-/** A message's value of `mod-unshielded.changes`; undefined for one that is not of the topic's shape. */
+/** A message's value of `unshielded.changes`; undefined for one that is not of the topic's shape. */
 export function readChanges(value: unknown): UnshieldedChanges | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const v = value as Record<string, unknown>;
@@ -185,7 +187,7 @@ export class UnshieldedClient {
 
   async #page(route: "outputs" | "changes", parameters: Record<string, string | undefined>, since: number | undefined): Promise<UnshieldedPage> {
     const query = new URLSearchParams(Object.entries(parameters).filter((entry): entry is [string, string] => entry[1] !== undefined));
-    const path = `${UNSHIELDED_MODULE}/v1/${route}`;
+    const path = `${UNSHIELDED_AREA}/${route}`;
     const started = performance.now();
     let response: Response;
     for (let attempt = 0; ; attempt++) {

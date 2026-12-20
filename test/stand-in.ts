@@ -52,12 +52,17 @@ export async function fileAnswer(content: Uint8Array, range: string | null, ifMa
   return new Response(body as Uint8Array<ArrayBuffer>, { status: 206, headers: { ...headers, "content-range": `bytes ${first + shift}-${last + shift}/${content.length}` } });
 }
 
-/** A `fetch` that serves one file, whatever the path, from `content()` as it is at each request. */
+/**
+ * A `fetch` that serves one file from `content()` as it is at each request, at a file route of `/shielded` or `/dust`
+ * (the latest, or as of a height), whatever the file's name; any other path is answered `404`.
+ */
 export function standInFile(content: () => Uint8Array, options: StandInOptions = {}): StandInFile {
   const file: StandInFile = {
     requests: [],
     statuses: [],
-    fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (!/^\/(shielded|dust)\/(\d+\/)?file\/[a-z-]+$/.test(path)) return new Response(JSON.stringify({ error: { code: "not-found", message: path } }), { status: 404 });
       const headers = new Headers(init?.headers);
       const range = headers.get("range");
       const ifMatch = headers.get("if-match");
@@ -102,7 +107,8 @@ export class StandInModule {
   #fileAnswers = 0;
 
   constructor(
-    readonly module: string,
+    /** The area its routes are served under: `shielded` or `dust`. */
+    readonly area: string,
     height: number,
     readonly files: Record<string, (height: number) => Uint8Array>,
     readonly manifest: (height: number) => Promise<Record<string, unknown>>,
@@ -120,9 +126,9 @@ export class StandInModule {
     const request: StandInRequest = { path, range: headers.get("range"), ifMatch: headers.get("if-match"), status: 0 };
     this.requests.push(request);
     let answer: Response;
-    const asOf = new RegExp(`^${this.module}/(\\d+)/(manifest|file/([a-z-]+))$`).exec(path);
+    const asOf = new RegExp(`^${this.area}/(\\d+)/(manifest|file/([a-z-]+))$`).exec(path);
     const refuse = (status: number, code: string, message: string) =>
-      new Response(JSON.stringify({ code, message, latest: this.height, manifest: `/${this.module}/manifest` }), { status, headers: { "content-type": "application/json", "x-umbra-height": String(this.height) } });
+      new Response(JSON.stringify({ code, message, latest: this.height, manifest: `/${this.area}/manifest` }), { status, headers: { "content-type": "application/json", "x-umbra-height": String(this.height) } });
     if (asOf !== null) {
       // As of a height: the height manifest's refusals, then the manifest or the file of that height.
       const at = Number(asOf[1]);
@@ -139,17 +145,17 @@ export class StandInModule {
         answer = await fileAnswer(this.files[name]!(at), request.range, request.ifMatch, { ...this.options, etag: (b) => this.etagOf(name, b), height: this.height });
         this.afterFileAnswer?.(++this.#fileAnswers);
       }
-    } else if (path === `${this.module}/manifest`) {
+    } else if (path === `${this.area}/manifest`) {
       answer = new Response(JSON.stringify(await this.manifest(this.manifestHeight ?? this.height)), { status: 200, headers: { "content-type": "application/json" } });
-    } else if (path.startsWith(`${this.module}/file/`) && this.files[path.slice(`${this.module}/file/`.length)] !== undefined) {
-      const name = path.slice(`${this.module}/file/`.length);
+    } else if (path.startsWith(`${this.area}/file/`) && this.files[path.slice(`${this.area}/file/`.length)] !== undefined) {
+      const name = path.slice(`${this.area}/file/`.length);
       const bytes = this.files[name]!(this.height);
       answer = await fileAnswer(bytes, request.range, request.ifMatch, { ...this.options, etag: (b) => this.etagOf(name, b), height: this.height });
       this.afterFileAnswer?.(++this.#fileAnswers);
-    } else if (new RegExp(`^${this.module}/\\d+/masks/`).test(path)) {
+    } else if (new RegExp(`^${this.area}/\\d+/masks/`).test(path)) {
       answer = new Response(new Uint8Array(14_848), { status: 200 });
-    } else if (new RegExp(`^${this.module}/\\d+/query/`).test(path)) {
-      const [, at, name] = new RegExp(`^${this.module}/(\\d+)/query/([a-z-]+)$`).exec(path)!;
+    } else if (new RegExp(`^${this.area}/\\d+/query/`).test(path)) {
+      const [, at, name] = new RegExp(`^${this.area}/(\\d+)/query/([a-z-]+)$`).exec(path)!;
       const table = (await this.manifest(Number(at)))[name!] as { rows: number; cols: number };
       const body = new Uint8Array(init?.body as Uint8Array);
       const requests = body.length / requestBytes(IPIR_SP_1, table.rows);

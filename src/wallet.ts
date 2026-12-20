@@ -9,7 +9,7 @@
  * through the `generations` topics.
  *
  * A wallet opened from a mnemonic also holds an unshielded half: the outputs of its unshielded address, read from
- * `mod-unshielded` by address (`./sync/unshielded.ts`) at each sync, kept current by the topic `mod-unshielded.changes`
+ * `mod-unshielded` by address (`./sync/unshielded.ts`) at each sync, kept current by the topic `unshielded.changes`
  * and read again after a missed height or a reconnect. A server that does not serve the module leaves the two other
  * halves as they are: the unshielded half says so.
  */
@@ -440,7 +440,7 @@ export type SocketOutcome = "applied" | "already held" | "gap" | "out of step" |
 
 /**
  * One message of a frame: its topic, its height, the bytes of each of its entries, and what became of it. For
- * `mod-unshielded.changes` the entries are `created` and `spent`, each with its number of rows.
+ * `unshielded.changes` the entries are `created` and `spent`, each with its number of rows.
  */
 export interface SocketMessageView {
   readonly topic: string;
@@ -480,7 +480,7 @@ export interface SocketView {
   readonly steps: number;
   /** Blocks the wallet waits before reading what the scan found. */
   readonly delayBlocks: number;
-  /** The subscription to `mod-unshielded.changes` on this socket, and the height the unshielded rows are synced to. */
+  /** The subscription to `unshielded.changes` on this socket, and the height the unshielded rows are synced to. */
   readonly unshieldedTopic: "none" | "subscribed" | "refused";
   readonly unshieldedHeight: number | null;
   /** The last frames, oldest first. */
@@ -1752,7 +1752,7 @@ export class Wallet {
   }
 
   /**
-   * Follows new heights through the topics `mod-shielded.generations` and `mod-dust.generations`: a message whose
+   * Follows new heights through the topics `shielded.generations` and `dust.generations`: a message whose
    * height is the next one is appended to the files held and scanned on the device; what it holds of the wallet's is
    * shown as incoming and read by an update once the delay has passed; a message with nothing of the wallet's sends
    * nothing. A missed height (a message that is not the next one, a socket that connected again) runs an update at
@@ -1812,8 +1812,8 @@ interface TopicMessage {
   readonly spendChunks: readonly SpendChunk[];
 }
 
-const SHIELDED_TOPIC = "mod-shielded.generations";
-const DUST_TOPIC = "mod-dust.generations";
+const SHIELDED_TOPIC = "shielded.generations";
+const DUST_TOPIC = "dust.generations";
 const NO_BYTES = new Uint8Array(0);
 
 /** A frame as read: see {@link readFrame}. The optional fields are absent when the frame gave none. */
@@ -1829,7 +1829,7 @@ export interface Frame {
   readonly topics?: readonly string[];
   /** What an `error` frame refused. */
   readonly error?: { readonly code: string; readonly message: string };
-  /** The messages of `mod-unshielded.changes`: one an address the block touched. */
+  /** The messages of `unshielded.changes`: one an address the block touched. */
   readonly unshielded?: readonly UnshieldedChanges[];
 }
 
@@ -1843,7 +1843,7 @@ function frameHeight(value: unknown): number | undefined {
  * Reads a frame whole, before anything of it is applied: its JSON, its type, and for a `height` frame each message.
  * Undefined for a frame that breaks the schema: text that is not JSON, messages that are not a list, a message with
  * no topic or height, an entry that is not lower-case hex, an entry of the wallet's topics that is not whole entries
- * of its file, a first-coins change log or a spend chunk that does not decode, a message of `mod-unshielded.changes`
+ * of its file, a first-coins change log or a spend chunk that does not decode, a message of `unshielded.changes`
  * that is not `{ address, spent, created }`.
  */
 export function readFrame(raw: string): Frame | undefined {
@@ -1927,7 +1927,7 @@ const SAVE_AFTER_MS = 30_000;
  * socket is down, an update about every 10 seconds: the files' tails and the scan, and the private reads only for
  * something found whose delay has passed.
  *
- * A wallet with an unshielded address also subscribes to `mod-unshielded.changes`, in a message of its own, with its
+ * A wallet with an unshielded address also subscribes to `unshielded.changes`, in a message of its own, with its
  * address as the topic's filter: a server without the module or without topic filters refuses that message and
  * leaves the first subscription as it is. Once it is acknowledged the wallet reads `changes` since the height its rows
  * are synced to (the routes up to the acknowledgement's height), then applies each frame of the next height with no
@@ -1974,7 +1974,7 @@ class Follow {
   #waiting: { readonly message: TopicMessage; readonly record: SocketMessageView }[] = [];
   /** Whether this socket's subscription to the `generations` topics was acknowledged. */
   #filesAcked = false;
-  /** Whether this socket sent the subscription to `mod-unshielded.changes`, and what the server answered. */
+  /** Whether this socket sent the subscription to `unshielded.changes`, and what the server answered. */
   #unshieldedSent = false;
   #unshieldedTopic: "none" | "subscribed" | "refused" = "none";
   /** A read of `changes` is due: the subscription was just taken, or a height was missed. */
@@ -2328,7 +2328,7 @@ class Follow {
     if (frame.type === "error") {
       this.#record({ at, type, bytes: raw.length, height: null, messages: [] }, raw);
       // The refusal of the unshielded topic: the one that follows the first acknowledgement, or one that names it.
-      if (this.#unshieldedSent && this.#unshieldedTopic === "none" && (this.#filesAcked || frame.error?.message.includes("mod-unshielded") === true)) {
+      if (this.#unshieldedSent && this.#unshieldedTopic === "none" && (this.#filesAcked || frame.error?.message.includes(UNSHIELDED_TOPIC) === true)) {
         this.#unshieldedTopic = "refused";
         // The routes say whether the module is served at all: where they are, the rows are read about every 10 seconds.
         void this.wallet.readUnshielded();

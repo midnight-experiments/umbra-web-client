@@ -53,7 +53,7 @@ export interface FileRead {
 export const knowsContext = (context: FileEtagContext): boolean => context.genesis !== "" && context.era >= 0;
 
 /**
- * Reads a file's missing bytes as of the target height T (`GET /<module>/<T>/file/<name>`, `Range: bytes=<held>-`),
+ * Reads a file's missing bytes as of the target height T (`GET /<area>/<T>/file/<name>`, `Range: bytes=<held>-`),
  * and for a copy held from byte 0 computes its `etag` again over the copy with the new bytes, against T's `ETag`: a
  * difference throws {@link EtagMismatch}, a file shorter than the copy {@link FileShrank}, and nothing is returned to
  * append. A copy held from a date's pointer cannot be checked; a first update's are checked against its manifest.

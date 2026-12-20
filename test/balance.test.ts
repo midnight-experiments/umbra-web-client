@@ -2,10 +2,13 @@ import * as L from "@midnightntwrk/ledger-v9";
 import { describe, expect, it } from "vitest";
 
 import { fromHex, toHex } from "../src/lib/bytes.js";
+import { ModuleClient } from "../src/net/http.js";
+import { Meter } from "../src/net/meter.js";
 import { BalanceRefusal, Balances, type BalanceSource, draftBalance, type DraftInput, dustText, earliestTtl, sealBalance } from "../src/send/balance.js";
 import { FEE_BLOCKS_MARGIN } from "../src/send/dust.js";
 import { Holds } from "../src/send/holds.js";
 import type { ShieldedCoin } from "../src/sync/shielded.js";
+import { vectorJson } from "./helpers.js";
 import { LedgerWorld, mockProver, NETWORK, noEffects, prove } from "./ledger-world.js";
 
 const NIGHT = 5_000_000_000n;
@@ -252,5 +255,34 @@ describe("two balances at once, and what a returned transaction holds", () => {
     balances.releaseAll();
     expect(holds.size).toBe(0);
     await expect(balances.finish(L, ended.id, mockProver)).rejects.toMatchObject({ code: "InternalError" });
+  });
+});
+
+describe("the fee priced with the answer of /chain/parameters", () => {
+  it("reads the route's answer, and a balance drafted with it pays the fee its prices give; nothing is submitted", async () => {
+    // Preprod's answer under ledger 9, as the server gives it, served at the route's path and nowhere else.
+    const answer = (vectorJson("parameters/parameters.json") as { answers: { network: string; ledger: string; answer: Record<string, unknown> }[] }).answers.find((a) => a.network === "preprod" && a.ledger === "v9")!.answer;
+    const asked: string[] = [];
+    const fetcher = (async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      asked.push(path);
+      return path === "/chain/parameters" ? new Response(JSON.stringify(answer), { status: 200 }) : new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    const read = await new ModuleClient("http://stand-in", "mod-shielded", fetcher, new Meter()).parameters();
+    expect(asked).toEqual(["/chain/parameters"]);
+    expect(read).toEqual(answer);
+    // As the wallet turns the answer into the draft's parameters (`Wallet.draftBalance`).
+    const parameters = L.LedgerParameters.deserialize(fromHex((read.parameters as string).replace(/^0x/, "")));
+    expect(parameters.feePrices).toEqual(answer.feePrices);
+
+    const world = LedgerWorld.withDust([NIGHT]);
+    const dapp = await prove(world.deploy().tx);
+    const draft = draftBalance(L, world.keys, input(world, dapp.serialize(), { parameters, graceSeconds: parameters.dust.dustGracePeriodSeconds }));
+    const back = asMidnightJsReads(toHex((await sealBalance(L, draft, mockProver)).serialize()));
+    // The fee is the finished transaction's under the answer's prices, with margin; the world's own prices give another.
+    const priced = back.feesWithMargin(parameters, FEE_BLOCKS_MARGIN);
+    expect(draft.fee).toBeGreaterThanOrEqual(priced);
+    expect(draft.fee - priced).toBeLessThan(priced / 1000n);
+    expect(back.feesWithMargin(world.parameters, FEE_BLOCKS_MARGIN)).not.toBe(priced);
   });
 });

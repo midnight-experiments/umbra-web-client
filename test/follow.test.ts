@@ -33,10 +33,10 @@ function commitments(h: number): Uint8Array {
 const files = { commitments, nullifiers: (h: number) => NULLIFIERS.subarray(0, 7 * 2 * h) };
 const SECRET = fromHex(vectorJson("commitments-file/scan.json").wallets[0].secret);
 
-/** A height's message of `mod-shielded.generations`, as the topic sends it: the height's new bytes of each file. */
+/** A height's message of `shielded.generations`, as the topic sends it: the height's new bytes of each file. */
 function frame(h: number): string {
   const grown = (name: keyof typeof files) => toHex(files[name](h).subarray(files[name](h - 1).length));
-  return JSON.stringify({ type: "height", messages: [{ topic: "mod-shielded.generations", value: { height: h, entries: { commitments: grown("commitments"), nullifiers: grown("nullifiers") } } }] });
+  return JSON.stringify({ type: "height", messages: [{ topic: "shielded.generations", value: { height: h, entries: { commitments: grown("commitments"), nullifiers: grown("nullifiers") } } }] });
 }
 
 class FakeSocket implements SocketLike {
@@ -82,7 +82,7 @@ function zeroDecodes(real: IpirClient): IpirClient {
  */
 async function setup(height: number, at: number, delayBlocks: number, options: { readonly secret?: string; readonly dust?: boolean; readonly wrap?: (inner: typeof fetch, module: StandInModule) => typeof fetch } = {}) {
   base ??= await nodePlatform({ scanThreads: 2 });
-  const module = new StandInModule("mod-shielded", height, files, (h) => shieldedManifest(GENESIS, h, files, false), (name, bytes) => etagOfBytes({ genesis: GENESIS, era: 0, module: "mod-shielded", name }, bytes));
+  const module = new StandInModule("shielded", height, files, (h) => shieldedManifest(GENESIS, h, files, false), (name, bytes) => etagOfBytes({ genesis: GENESIS, era: 0, module: "mod-shielded", name }, bytes));
   const sockets: FakeSocket[] = [];
   const storage = new MemoryStorage();
   const platform: Platform = {
@@ -117,16 +117,16 @@ async function setup(height: number, at: number, delayBlocks: number, options: {
   /** The requests since `from`, without their ranges, as `path status`. */
   const kinds = (from: number) => module.lines(from).map((l) => l.replace(/ bytes=\S+/, ""));
   /** No request of an update or a sync goes to the latest manifest's route. */
-  const noLatestManifest = () => expect(module.requests.filter((r) => r.path === "mod-shielded/manifest")).toEqual([]);
+  const noLatestManifest = () => expect(module.requests.filter((r) => r.path === "shielded/manifest")).toEqual([]);
   const candidates = () => wallet.shielded.state.candidates.map((c) => c.position);
   return { module, wallet, sockets, follow, kinds, candidates, noLatestManifest, storage, platform };
 }
 
-/** A `height` frame of `mod-shielded.generations` with the entries given, as hex. */
-const frameOf = (h: number, entries: Record<string, string>): string => JSON.stringify({ type: "height", messages: [{ topic: "mod-shielded.generations", value: { height: h, entries } }] });
+/** A `height` frame of `shielded.generations` with the entries given, as hex. */
+const frameOf = (h: number, entries: Record<string, string>): string => JSON.stringify({ type: "height", messages: [{ topic: "shielded.generations", value: { height: h, entries } }] });
 
 /** Whether the requests hold what a private read of `mod-shielded` with no `paths` sends: the manifest, the masks of `commitments`, its call. */
-const isRead = (lines: string[]) => lines.some((l) => /^mod-shielded\/\d+\/manifest 200$/.test(l)) && lines.some((l) => /\/\d+\/masks\/commitments\/0\/0 200/.test(l)) && lines.some((l) => /\/\d+\/query\/commitments 200/.test(l));
+const isRead = (lines: string[]) => lines.some((l) => /^shielded\/\d+\/manifest 200$/.test(l)) && lines.some((l) => /\/\d+\/masks\/commitments\/0\/0 200/.test(l)) && lines.some((l) => /\/\d+\/query\/commitments 200/.test(l));
 
 /** Until a call was answered and the wallet's update ended. */
 async function readDone(module: StandInModule, wallet: Wallet): Promise<void> {
@@ -201,9 +201,9 @@ describe("one update path: what the scan finds is read after the delay, whatever
       clearInterval(refusing);
       const lines = kinds(0);
       // The server's height (a 416 of the latest route), every file as of it, then the read at that height.
-      expect(lines[0]).toBe("mod-shielded/file/commitments 416");
-      expect(lines.slice(1, 3).sort()).toEqual(["mod-shielded/8/file/commitments 206", "mod-shielded/8/file/nullifiers 206"]);
-      expect(lines[3]).toBe("mod-shielded/8/manifest 200");
+      expect(lines[0]).toBe("shielded/file/commitments 416");
+      expect(lines.slice(1, 3).sort()).toEqual(["shielded/8/file/commitments 206", "shielded/8/file/nullifiers 206"]);
+      expect(lines[3]).toBe("shielded/8/manifest 200");
       expect(isRead(lines)).toBe(true);
       expect(candidates()).toEqual([15]);
     } finally {
@@ -246,7 +246,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
       await until(() => quiet.wallet.filesAt.shielded === 11);
       // Nothing found: every file as of the message's height, with no request for the server's height; no manifest, no
       // masks, no call. In step at 11.
-      expect(quiet.kinds(0).sort()).toEqual(["mod-shielded/11/file/commitments 206", "mod-shielded/11/file/nullifiers 206"]);
+      expect(quiet.kinds(0).sort()).toEqual(["shielded/11/file/commitments 206", "shielded/11/file/nullifiers 206"]);
     } finally {
       quiet.wallet.close();
     }
@@ -259,8 +259,8 @@ describe("one update path: what the scan finds is read after the delay, whatever
       await readDone(found.module, found.wallet);
       await until(() => found.wallet.filesAt.shielded === 13);
       expect(isRead(found.kinds(0))).toBe(true);
-      expect(found.kinds(0)).toContain("mod-shielded/13/manifest 200");
-      expect(found.kinds(0).filter((l) => l.startsWith("mod-shielded/file/"))).toEqual([]);
+      expect(found.kinds(0)).toContain("shielded/13/manifest 200");
+      expect(found.kinds(0).filter((l) => l.startsWith("shielded/file/"))).toEqual([]);
       expect(found.candidates()).toEqual([19]);
       found.noLatestManifest();
     } finally {
@@ -273,7 +273,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
     try {
       const idle = await wallet.update();
       expect(idle.kind).toBe("update");
-      expect(kinds(0).sort()).toEqual(["mod-shielded/9/file/commitments 416", "mod-shielded/9/file/nullifiers 416", "mod-shielded/file/commitments 416"]);
+      expect(kinds(0).sort()).toEqual(["shielded/9/file/commitments 416", "shielded/9/file/nullifiers 416", "shielded/file/commitments 416"]);
       module.height = 12;
       const before = module.requests.length;
       const read = await wallet.update();
@@ -284,7 +284,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
       const report = await wallet.sync();
       expect(report.kind).toBe("incremental");
       expect(kinds(sync).some((l) => /\/query\/commitments/.test(l))).toBe(true);
-      expect(kinds(sync)).toContain("mod-shielded/12/manifest 200");
+      expect(kinds(sync)).toContain("shielded/12/manifest 200");
     } finally {
       wallet.close();
     }
@@ -342,7 +342,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
       expect(report.log.join("\n")).toMatch(/every file read again as of height 40/);
       expect(wallet.filesAt.shielded).toBe(40);
       expect(kinds(0).filter((l) => / 410$/.test(l)).length).toBeGreaterThan(0);
-      expect(kinds(0).filter((l) => / 20[06]$/.test(l)).every((l) => l.startsWith("mod-shielded/40/"))).toBe(true);
+      expect(kinds(0).filter((l) => / 20[06]$/.test(l)).every((l) => l.startsWith("shielded/40/"))).toBe(true);
       noLatestManifest();
     } finally {
       wallet.close();
@@ -358,10 +358,10 @@ describe("one update path: what the scan finds is read after the delay, whatever
       await until(() => !wallet.busy);
       // Each file refused once as of 1,011, then read as of the server's committed height: no height asked again.
       expect(kinds(0).sort()).toEqual([
-        "mod-shielded/1011/file/commitments 409",
-        "mod-shielded/1011/file/nullifiers 409",
-        "mod-shielded/11/file/commitments 206",
-        "mod-shielded/11/file/nullifiers 206",
+        "shielded/1011/file/commitments 409",
+        "shielded/1011/file/nullifiers 409",
+        "shielded/11/file/commitments 206",
+        "shielded/11/file/nullifiers 206",
       ]);
       expect(wallet.reports.at(-1)?.error).toBeUndefined();
       expect(wallet.reports.at(-1)?.log.join("\n")).toMatch(/height 1011 is above the server's committed height 11: every file read again as of height 11/);
@@ -370,9 +370,9 @@ describe("one update path: what the scan finds is read after the delay, whatever
       const before = module.requests.length;
       const report = await wallet.sync();
       expect(report.error).toBeUndefined();
-      expect(kinds(before)[0]).toBe("mod-shielded/file/commitments 416");
+      expect(kinds(before)[0]).toBe("shielded/file/commitments 416");
       expect(kinds(before).some((l) => l.includes("/1011/"))).toBe(false);
-      expect(kinds(before)).toContain("mod-shielded/11/manifest 200");
+      expect(kinds(before)).toContain("shielded/11/manifest 200");
     } finally {
       wallet.close();
     }
@@ -387,7 +387,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
       socket.deliver(frame(14));
       socket.deliver(frame(15));
       await until(() => wallet.filesAt.shielded === 15);
-      expect(kinds(0).sort()).toEqual(["mod-shielded/15/file/commitments 206", "mod-shielded/15/file/nullifiers 206"]);
+      expect(kinds(0).sort()).toEqual(["shielded/15/file/commitments 206", "shielded/15/file/nullifiers 206"]);
     } finally {
       wallet.close();
     }
@@ -397,12 +397,12 @@ describe("one update path: what the scan finds is read after the delay, whatever
     // What a frame must hold to be read.
     expect(readFrame("not JSON")).toBeUndefined();
     expect(readFrame(JSON.stringify({ type: "height", messages: {} }))).toBeUndefined();
-    expect(readFrame(JSON.stringify({ type: "height", messages: [{ topic: "mod-shielded.generations", value: { entries: {} } }] }))).toBeUndefined();
+    expect(readFrame(JSON.stringify({ type: "height", messages: [{ topic: "shielded.generations", value: { entries: {} } }] }))).toBeUndefined();
     expect(readFrame(JSON.stringify({ type: "height", messages: [{ value: { height: 3, entries: {} } }] }))).toBeUndefined();
     expect(readFrame(frameOf(10, { commitments: "AB".repeat(36) }))).toBeUndefined();
-    expect(readFrame(JSON.stringify({ type: "height", messages: [{ topic: "mod-dust.generations", value: { height: 3, entries: { spends: "00" } } }] }))).toBeUndefined();
+    expect(readFrame(JSON.stringify({ type: "height", messages: [{ topic: "dust.generations", value: { height: 3, entries: { spends: "00" } } }] }))).toBeUndefined();
     expect(readFrame(JSON.stringify({ type: "subscribed" }))).toEqual({ type: "subscribed", messages: [] });
-    expect(readFrame(frame(10))?.messages.map((m) => [m.topic, m.height, m.entries.commitments?.length, m.entries.nullifiers?.length])).toEqual([["mod-shielded.generations", 10, 36, 14]]);
+    expect(readFrame(frame(10))?.messages.map((m) => [m.topic, m.height, m.entries.commitments?.length, m.entries.nullifiers?.length])).toEqual([["shielded.generations", 10, 36, 14]]);
 
     for (const [what, entries] of [
       ["an entry that is not hex", { commitments: "zz".repeat(36), nullifiers: "" }],
@@ -424,7 +424,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
         // The files are at no known height until an update, at the server's height, puts them back in step.
         expect(wallet.filesAt.shielded, what).toBeNull();
         await until(() => wallet.filesAt.shielded === 9);
-        expect(kinds(0).sort(), what).toEqual(["mod-shielded/9/file/commitments 416", "mod-shielded/9/file/nullifiers 416", "mod-shielded/file/commitments 416"]);
+        expect(kinds(0).sort(), what).toEqual(["shielded/9/file/commitments 416", "shielded/9/file/nullifiers 416", "shielded/file/commitments 416"]);
         expect(module.requests.some((r) => r.path.includes("/10/")), what).toBe(false);
       } finally {
         wallet.close();
@@ -461,7 +461,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
     // moves its files.
     const refusingDust = (inner: typeof fetch, module: StandInModule) =>
       (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const at = /^\/mod-dust\/(\d+)\//.exec(new URL(String(input)).pathname);
+        const at = /^\/dust\/(\d+)\//.exec(new URL(String(input)).pathname);
         if (at === null) return inner(input, init);
         const latest = Number(at[1]) + 1;
         module.height = Math.max(module.height, latest);
@@ -474,9 +474,9 @@ describe("one update path: what the scan finds is read after the delay, whatever
       const report = await wallet.sync();
       const lines = kinds(0);
       // One set of calls, at the first target: the manifest, the masks, the call.
-      expect(lines.filter((l) => l.includes("/query/"))).toEqual(["mod-shielded/9/query/commitments 200"]);
-      expect(lines.filter((l) => l.includes("/masks/"))).toEqual(["mod-shielded/9/masks/commitments/0/0 200"]);
-      expect(lines.filter((l) => l.endsWith("/manifest 200"))).toEqual(["mod-shielded/9/manifest 200"]);
+      expect(lines.filter((l) => l.includes("/query/"))).toEqual(["shielded/9/query/commitments 200"]);
+      expect(lines.filter((l) => l.includes("/masks/"))).toEqual(["shielded/9/masks/commitments/0/0 200"]);
+      expect(lines.filter((l) => l.endsWith("/manifest 200"))).toEqual(["shielded/9/manifest 200"]);
       // Its files moved with the target, read as of each newer height.
       expect(report.log.filter((l) => /every file read again as of height/.test(l)).length).toBe(5);
       expect(wallet.filesAt.shielded).toBe(14);
@@ -509,7 +509,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
       const failed = await wallet.update();
       expect(failed.error).toMatch(/^shielded: ServerError: 500/);
       const ranges = module.requests.filter((r) => r.path.includes("/12/file/")).map((r) => `${r.path} ${r.range}`);
-      expect(ranges.sort()).toEqual([`mod-shielded/12/file/commitments bytes=${files.commitments(9).length}-`, `mod-shielded/12/file/nullifiers bytes=${files.nullifiers(9).length}-`]);
+      expect(ranges.sort()).toEqual([`shielded/12/file/commitments bytes=${files.commitments(9).length}-`, `shielded/12/file/nullifiers bytes=${files.nullifiers(9).length}-`]);
       expect(held()).toEqual(before.held);
       expect(candidates()).toEqual([]);
       expect(wallet.filesAt.shielded).toBe(9);
@@ -546,7 +546,7 @@ describe("one update path: what the scan finds is read after the delay, whatever
       const full = await wallet.sync();
       expect(full.error).toBeUndefined();
       expect(full.kind).toBe("first");
-      expect(module.requests.slice(cut).some((r) => r.path === "mod-shielded/9/file/commitments" && r.range === "bytes=0-")).toBe(true);
+      expect(module.requests.slice(cut).some((r) => r.path === "shielded/9/file/commitments" && r.range === "bytes=0-")).toBe(true);
       expect(wallet.lastFull).toBe(full);
       expect(wallet.lastIncremental).toBeUndefined();
       // 62 updates fill the list of 60: the full sync is no longer in it, and is still the last full sync.
@@ -595,6 +595,53 @@ describe("one update path: what the scan finds is read after the delay, whatever
       wallet.shielded.state.coins[2]!.spentEntries.push(4);
       await wallet.sync();
       expect(wallet.transfers.map((t) => t.settled)).toEqual(["spent", "expired", "spent"]);
+    } finally {
+      wallet.close();
+    }
+  });
+});
+
+describe("the names a wallet sends: its topics and the ledger parameters' route", () => {
+  const phrase = `${"abandon ".repeat(23)}art`;
+
+  it("subscribes to shielded.generations and dust.generations, then to unshielded.changes with its address", async () => {
+    const { wallet, sockets } = await setup(9, 9, 0, { secret: phrase, dust: true });
+    try {
+      wallet.follow(() => undefined, { tailReadMs: 60_000, reconnectMs: 60_000 });
+      const socket = sockets.at(-1)!;
+      socket.onopen?.({});
+      expect(wallet.unshielded).toBeDefined();
+      expect(socket.sent.map((s) => JSON.parse(s))).toEqual([
+        { type: "subscribe", topics: ["shielded.generations", "dust.generations"] },
+        { type: "subscribe", topics: { "unshielded.changes": { address: [wallet.unshielded!.addressText] } } },
+      ]);
+    } finally {
+      wallet.close();
+    }
+  });
+
+  it("a sync that read the tables asks /chain/parameters once and keeps its answer", async () => {
+    const answer = (vectorJson("parameters/parameters.json") as { answers: { network: string; ledger: string; answer: Record<string, unknown> }[] }).answers.find((a) => a.network === "preprod" && a.ledger === "v9")!.answer;
+    const asked: string[] = [];
+    const withParameters = (inner: typeof fetch) =>
+      (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        if (!path.startsWith("/shielded/")) asked.push(`${init?.method ?? "GET"} ${path}`);
+        return path === "/chain/parameters" ? new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } }) : inner(input, init);
+      }) as typeof fetch;
+    const { wallet } = await setup(9, 9, 0, { wrap: withParameters });
+    try {
+      expect(wallet.view().parameters).toBeNull();
+      const report = await wallet.sync();
+      expect(report.error).toBeUndefined();
+      expect(report.shielded?.calls).toBe(true);
+      // The one request that is not of `/shielded/…`, by its path as sent.
+      expect(asked).toEqual(["GET /chain/parameters"]);
+      expect(report.requests.filter((r) => r.path === "chain/parameters").map((r) => r.status)).toEqual([200]);
+      expect(report.phases.find((p) => p.phase === "parameters")?.note).toBe("shieldedRootTtl 1209600 s");
+      // What a transfer and a dApp's balance read their fee prices from (`Wallet.prepareSend`, `Wallet.draftBalance`).
+      expect(wallet.parameters).toEqual(answer);
+      expect(wallet.view().parameters).toEqual(answer);
     } finally {
       wallet.close();
     }

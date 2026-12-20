@@ -1,8 +1,11 @@
 /**
  * The wallet's requests to one sync module of an UmbraDB server: the manifest routes, the file routes by byte range,
  * the masks route and the query route, with the refusals each gives. Every request is counted by the meter. No request
- * carries a key, a position or an index: a route names a module, a height, a name, a table and a block, and a file
+ * carries a key, a position or an index: a route names an area, a height, a name, a table and a block, and a file
  * read names a byte range that depends on the bytes the wallet holds and on the manifests alone.
+ *
+ * A sync module's routes are served under its area, `/shielded/…` for `mod-shielded` and `/dust/…` for `mod-dust`
+ * ({@link SYNC_AREA}); the module's own name stays in its manifest's checks and in a file's `etag`.
  *
  * A file is read by its tail (`docs/private-sync/common/public-files.md`, "Reading a file's tail"): `Range:
  * bytes=<held>-` with no `If-Match`, `Content-Range` read on every `206`, again from the byte after the last received
@@ -13,6 +16,10 @@
 
 import { IPIR_SP_1, type Manifest, parseManifest, type SyncModule } from "../lib/umbradb.js";
 import type { Meter } from "./meter.js";
+
+/** The area a sync module's routes and topic are served under: `/<area>/…` and `<area>.generations`. */
+export const SYNC_AREA = { "mod-shielded": "shielded", "mod-dust": "dust" } as const satisfies Record<SyncModule, string>;
+export type SyncArea = (typeof SYNC_AREA)[SyncModule];
 
 /** The most bytes a file route of a sync module answers at once (`FILE_READ_BYTES`). */
 export const FILE_READ_BYTES = 8 * 1024 * 1024;
@@ -132,8 +139,8 @@ export interface Tail {
 
 export interface TailOptions {
   /**
-   * The target height T: the file as of T (`GET /<module>/<T>/file/<name>`), every answer with T's size and `etag`.
-   * Absent: the latest state (`GET /<module>/file/<name>`). A height the server has not reached (`409
+   * The target height T: the file as of T (`GET /<area>/<T>/file/<name>`), every answer with T's size and `etag`.
+   * Absent: the latest state (`GET /<area>/file/<name>`). A height the server has not reached (`409
    * height-ahead`) is asked again until served, after 1, 2, 4 and 8 seconds, then every 10.
    */
   readonly height?: number;
@@ -213,6 +220,8 @@ export class ModuleClient {
   readonly #meter: Meter;
   /** Whether a read as of a height above the server's committed height is waited for ({@link ModuleClientOptions}). */
   readonly waitsBeyondCommitted: boolean;
+  /** The area the module's routes are served under: the first part of every path but the ledger parameters'. */
+  readonly area: SyncArea;
 
   constructor(
     base: string,
@@ -224,6 +233,7 @@ export class ModuleClient {
     this.#base = base.replace(/\/+$/, "");
     this.#fetch = fetcher;
     this.#meter = meter;
+    this.area = SYNC_AREA[module];
     this.waitsBeyondCommitted = options.waitsBeyondCommitted ?? true;
   }
 
@@ -288,7 +298,7 @@ export class ModuleClient {
    * as of T.
    */
   async serverHeight(name: string): Promise<number> {
-    const path = `${this.module}/file/${name}`;
+    const path = `${this.area}/file/${name}`;
     const { response, started } = await this.#send("GET", path, { headers: { range: `bytes=${2 ** 50}-` } });
     await response.arrayBuffer();
     this.#count("GET", path, response.status, 0, 0, started);
@@ -302,31 +312,31 @@ export class ModuleClient {
    * height); only the read of where coins were spent, on demand, does.
    */
   async latestManifest(): Promise<Manifest> {
-    const bytes = await this.#bytes("GET", `${this.module}/manifest`, {}, [200], `${this.module}'s manifest`);
+    const bytes = await this.#bytes("GET", `${this.area}/manifest`, {}, [200], `${this.module}'s manifest`);
     return parseManifest(this.module, new TextDecoder().decode(bytes), [IPIR_SP_1]);
   }
 
   /**
-   * The manifest of a height of the window (`GET /<module>/<height>/manifest`): an update's, of the height its files
+   * The manifest of a height of the window (`GET /<area>/<height>/manifest`): an update's, of the height its files
    * were read at. A height not served yet is refused `409 height-ahead`, one that left the window `410 height-gone`.
    */
   async manifestAt(height: number, genesis?: string): Promise<Manifest> {
     const query = genesis === undefined ? "" : `?genesis=${genesis}`;
-    const bytes = await this.#bytes("GET", `${this.module}/${height}/manifest${query}`, {}, [200], `${this.module}'s manifest of ${height}`);
+    const bytes = await this.#bytes("GET", `${this.area}/${height}/manifest${query}`, {}, [200], `${this.module}'s manifest of ${height}`);
     return parseManifest(this.module, new TextDecoder().decode(bytes), [IPIR_SP_1]);
   }
 
   /**
    * Bytes [start, end) of `file/<name>` under the `etag` of the manifest that gave `end` (`generation-paths`, changed
    * in place), in ranges of at most 8 MiB that end on a multiple of `align`, each with that `etag` in `If-Match`.
-   * With `asOf`, the file as of that height (`GET /<module>/<height>/file/<name>`), the manifest's height: a height
+   * With `asOf`, the file as of that height (`GET /<area>/<height>/file/<name>`), the manifest's height: a height
    * the server has not reached is asked again until served. Throws {@link MovedOn} on `412`.
    */
   async fileRange(name: string, start: number, end: number, etag: string, align = 1, asOf?: AsOf): Promise<Uint8Array> {
     if (end <= start) return new Uint8Array(0);
     const out = new Uint8Array(end - start);
     const step = Math.max(align, Math.floor(FILE_READ_BYTES / align) * align);
-    const path = asOf === undefined ? `${this.module}/file/${name}` : `${this.module}/${asOf.height}/file/${name}`;
+    const path = asOf === undefined ? `${this.area}/file/${name}` : `${this.area}/${asOf.height}/file/${name}`;
     const what = asOf === undefined ? `file/${name}` : `file/${name} of height ${asOf.height}`;
     for (let at = start; at < end; at += step) {
       const last = Math.min(end, at + step);
@@ -359,7 +369,7 @@ export class ModuleClient {
   async tail(name: string, from: number, options: TailOptions = {}): Promise<Tail> {
     const align = options.align ?? 1;
     const to = options.to;
-    const path = options.height === undefined ? `${this.module}/file/${name}` : `${this.module}/${options.height}/file/${name}`;
+    const path = options.height === undefined ? `${this.area}/file/${name}` : `${this.area}/${options.height}/file/${name}`;
     const what = options.height === undefined ? `file/${name}` : `file/${name} of height ${options.height}`;
     let waits = 0;
     const parts: Uint8Array[] = [];
@@ -449,18 +459,18 @@ export class ModuleClient {
 
   /** One column block's masks at a height (no `If-Match`: the route has no `ETag`). */
   masks(height: number, name: string, table: number, block: number, genesis: string): Promise<Uint8Array> {
-    return this.#bytes("GET", `${this.module}/${height}/masks/${name}/${table}/${block}?genesis=${genesis}`, {}, [200], `masks of ${name} ${table}/${block}`);
+    return this.#bytes("GET", `${this.area}/${height}/masks/${name}/${table}/${block}?genesis=${genesis}`, {}, [200], `masks of ${name} ${table}/${block}`);
   }
 
   /** A call to a name's tables at a height: the body is the requests, the answer one answer a request. */
   query(height: number, name: string, genesis: string, body: Uint8Array, counts?: string): Promise<Uint8Array> {
-    const path = `${this.module}/${height}/query/${name}?genesis=${genesis}${counts === undefined ? "" : `&counts=${counts}`}`;
+    const path = `${this.area}/${height}/query/${name}?genesis=${genesis}${counts === undefined ? "" : `&counts=${counts}`}`;
     return this.#bytes("POST", path, { headers: { "content-type": "application/octet-stream" }, body }, [200], `a call to ${name}`);
   }
 
-  /** The core's ledger parameters route (`common/parameters.md`). */
+  /** The ledger parameters route, `GET /chain/parameters` (`common/parameters.md`). */
   async parameters(): Promise<Record<string, unknown>> {
-    const bytes = await this.#bytes("GET", "core-ledger-parameters/v1/parameters", {}, [200], "the ledger parameters");
+    const bytes = await this.#bytes("GET", "chain/parameters", {}, [200], "the ledger parameters");
     return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
   }
 }

@@ -118,11 +118,15 @@ that address's holder's. A wallet opened from a Zswap seed has no unshielded key
 
 ## What the server must serve
 
-| Module | Needed | What the wallet uses |
-|---|---|---|
-| `mod-shielded` | For shielded tokens | Its files as of a height, its PIR calls, the topic `mod-shielded.generations` |
-| `mod-dust` | For Dust, and for any transfer (the fee) | Its files as of a height, its PIR calls, the topic `mod-dust.generations` |
-| `mod-unshielded` | No | `GET /mod-unshielded/v1/outputs` and `/changes` by address, and the topic `mod-unshielded.changes` subscribed with the address as its filter (UmbraDB's keyed topic messages) |
+| Module | Its routes | Needed | What the wallet uses |
+|---|---|---|---|
+| `mod-shielded` | `/shielded/…` | For shielded tokens | Its files as of a height, its PIR calls, the topic `shielded.generations` |
+| `mod-dust` | `/dust/…` | For Dust, and for any transfer (the fee) | Its files as of a height, its PIR calls, the topic `dust.generations` |
+| `mod-unshielded` | `/unshielded/…` | No | `GET /unshielded/outputs` and `/unshielded/changes` by address, and the topic `unshielded.changes` subscribed with the address as its filter (UmbraDB's keyed topic messages) |
+| `core-ledger-parameters` | `/chain/parameters` | For a transfer | The ledger parameters: how long a path stays valid, and the fee prices |
+
+UmbraDB names a route by its area, not by its module: `/<area>/…` with no version in the path, and a topic
+`<area>.<name>`.
 
 The wallet names its unshielded address to `mod-unshielded` as the Bech32m text of its network (`mn_addr1…` on
 Mainnet, `mn_addr_preprod1…` on Preprod), in the routes and in the topic's filter, and reads a message's `address` in
@@ -350,8 +354,12 @@ environment variable and hands them to the wallet in memory. Each kind of test, 
 - **The prover's module is built from source**, with a pinned nightly Rust toolchain: no package of it is published.
 - **One transfer was sent from the page**, on Preprod from headless Chrome on a laptop; the failures of a
   submission (an expired root, a node that does not answer) were seen only against a stand-in node.
-- **The server must be of UmbraDB's build `96998ed9` or later**, a test build with changes not yet on UmbraDB's `main`:
-  an earlier server gives other `ETag`s and has no route as of a height.
+- **The wallet was checked against a server of UmbraDB's `main` at `07fe2633`**, which names its routes and topics
+  by area (`/shielded/…`, `/dust/…`, `/unshielded/…`, `/chain/parameters`; `shielded.generations`,
+  `dust.generations`, `unshielded.changes`). A server that names its routes by module (`/mod-shielded/…`) answers
+  `404` to each of these routes, and no sync is reported as failed: the page shows shielded tokens and Dust as
+  Unavailable and the unshielded outputs as what an earlier read held, and a dApp still gets the saved shielded and
+  Dust balances from the connector.
 - **The public server answers the dev server's own origins only** (port 10572); a page on another origin reaches it
   through the forwarded path `/umbra`.
 - **Run in Chrome on macOS only.** Without WebGPU the first sync's scan runs on the CPU's threads, about 40 times
