@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { fromHex, toHex } from "../src/lib/bytes.js";
 import { etagOfBytes } from "../src/lib/etag.js";
-import { type IpirClient, parseManifest } from "../src/lib/umbradb.js";
+import { parseManifest } from "../src/lib/umbradb.js";
 import { nodePlatform } from "../src/platform/node.js";
 import type { Platform, SocketLike } from "../src/platform/types.js";
 import { MemoryStorage } from "../src/storage/storage.js";
 import { isSpent } from "../src/sync/shielded.js";
 import { readFrame, type SentTransfer, type SyncReport, Wallet } from "../src/wallet.js";
 import { vectorJson } from "./helpers.js";
-import { drawn, shieldedManifest, StandInModule } from "./stand-in.js";
+import { drawn, shieldedManifest, StandInModule, zeroDecodes } from "./stand-in.js";
 
 const GENESIS = "a1".repeat(32);
 
@@ -60,21 +60,6 @@ async function until(condition: () => boolean, ms = 8000): Promise<void> {
 }
 
 let base: Platform | undefined;
-
-/**
- * The IPIR+SP client with its decode replaced: requests are built by the real client (their bytes and count are what a
- * server receives), and every answer decodes to a row of zeros, which is no record. The stand-in server cannot make an
- * answer the real decode takes (an answer is bound to its request), and these tests count requests, not records.
- */
-function zeroDecodes(real: IpirClient): IpirClient {
-  return {
-    client: (table: { readonly rows: number; readonly cols: number; readonly masks: Uint8Array }) => {
-      const c = real.client(table);
-      return { request: (row: number) => c.request(row), decode: () => new Uint16Array(table.cols), free: () => c.free() };
-    },
-    sizes: (rows: number, cols: number) => real.sizes(rows, cols),
-  } as unknown as IpirClient;
-}
 
 /**
  * A wallet (shielded only) of the scan vector's wallet A against a stand-in at `height`, holding the chain's files of

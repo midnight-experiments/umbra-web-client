@@ -843,11 +843,20 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
     return { summary: undefined, filesAt: target, reasons: [], height: target };
   }
 
-  // A topic message's spends are held in memory only: the bytes kept are brought to T before they are checked.
+  // A topic message's spends are held in memory only, and a message carries no group roots: the spend file's bytes kept
+  // and the roots are brought to T before they are checked. A failure is thrown once both reads have ended: neither
+  // writes into the wallet after the update failed and the wallet put back what it held.
   if (!how.tails) {
     await meter.phase("dust · spends", async (note) => {
-      const read = await readSpendsTail(ctx, wallet, target, waiting(note));
-      note(`as of height ${target}: ${read.added} entries`);
+      const roots = wallet.roots.length / NODE_BYTES;
+      const [read, paths] = await Promise.allSettled([
+        readSpendsTail(ctx, wallet, target, waiting(note)),
+        readFile(ctx, { name: "paths", bytes: wallet.roots, offset: 0, align: NODE_BYTES }, etagContext(wallet, "paths"), target, waiting(note)),
+      ]);
+      if (read.status === "rejected") throw read.reason;
+      if (paths.status === "rejected") throw paths.reason;
+      wallet.roots = paths.value.bytes;
+      note(`as of height ${target}: ${read.value.added} entries; group roots ${roots} → ${wallet.roots.length / NODE_BYTES}`);
     });
   }
 
