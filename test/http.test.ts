@@ -113,7 +113,7 @@ describe("a tail read against a stand-in file route", () => {
     const read = await new ModuleClient("http://stand-in", "mod-dust", fetcher, new Meter()).fileRange("generation-paths", 32, 96, etag, 32, { height: 12 });
     expect(read).toEqual(content.subarray(32));
     // The route of the height, the range closed and under the etag.
-    expect(paths).toEqual(["/mod-dust/12/file/generation-paths"]);
+    expect(paths).toEqual(["/dust/12/file/generation-paths"]);
     expect(file.requests).toEqual([{ range: "bytes=32-95", ifMatch: `"${etag}"` }]);
     // The file changed in place since the manifest: its etag is another, the read is refused and nothing is returned.
     const other = await sha256Hex(bytes(64, 6));
@@ -164,5 +164,78 @@ describe("a read as of a height the server has not reached (409 height-ahead)", 
     expect(statuses).toEqual([409]);
     const ranged = await impatient.fileRange("generation-paths", 0, 20, "00", 1, { height: 1008, waitMs: 2 }).catch((e: unknown) => e);
     expect(ranged).toBeInstanceOf(TargetAhead);
+  });
+});
+
+describe("the paths a module's requests are sent to", () => {
+  /** Every request's method, path and query, as sent; each is answered `404`, which no read asks again. */
+  function recording(): { fetcher: typeof fetch; sent: string[] } {
+    const sent: string[] = [];
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      sent.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
+      return new Response(JSON.stringify({ error: { code: "not-found", message: url.pathname } }), { status: 404 });
+    }) as typeof fetch;
+    return { fetcher, sent };
+  }
+
+  /** One request of each route of a sync module, in a fixed order: the file routes of `name`, the table routes of `table`. */
+  async function everyRoute(module: "mod-shielded" | "mod-dust", name: string, table: string): Promise<string[]> {
+    const { fetcher, sent } = recording();
+    const client = new ModuleClient("http://stand-in/", module, fetcher, new Meter());
+    const genesis = "a1".repeat(32);
+    const reads: (() => Promise<unknown>)[] = [
+      () => client.serverHeight(name),
+      () => client.latestManifest(),
+      () => client.manifestAt(12),
+      () => client.manifestAt(12, genesis),
+      () => client.tail(name, 0),
+      () => client.tail(name, 0, { height: 12 }),
+      () => client.fileRange(name, 0, 8, "00"),
+      () => client.fileRange(name, 0, 8, "00", 1, { height: 12 }),
+      () => client.masks(12, table, 3, 4, genesis),
+      () => client.query(12, table, genesis, new Uint8Array(4)),
+      () => client.query(12, table, genesis, new Uint8Array(4), "2,1"),
+    ];
+    for (const read of reads) await expect(read()).rejects.toThrow();
+    return sent;
+  }
+
+  it("names mod-shielded's routes /shielded/… and mod-dust's /dust/…, with no version and no module name", async () => {
+    const g = "a1".repeat(32);
+    expect(await everyRoute("mod-shielded", "commitments", "commitments")).toEqual([
+      "GET /shielded/file/commitments",
+      "GET /shielded/manifest",
+      "GET /shielded/12/manifest",
+      `GET /shielded/12/manifest?genesis=${g}`,
+      "GET /shielded/file/commitments",
+      "GET /shielded/12/file/commitments",
+      "GET /shielded/file/commitments",
+      "GET /shielded/12/file/commitments",
+      `GET /shielded/12/masks/commitments/3/4?genesis=${g}`,
+      `POST /shielded/12/query/commitments?genesis=${g}`,
+      `POST /shielded/12/query/commitments?genesis=${g}&counts=2,1`,
+    ]);
+    expect(await everyRoute("mod-dust", "spends", "paths")).toEqual([
+      "GET /dust/file/spends",
+      "GET /dust/manifest",
+      "GET /dust/12/manifest",
+      `GET /dust/12/manifest?genesis=${g}`,
+      "GET /dust/file/spends",
+      "GET /dust/12/file/spends",
+      "GET /dust/file/spends",
+      "GET /dust/12/file/spends",
+      `GET /dust/12/masks/paths/3/4?genesis=${g}`,
+      `POST /dust/12/query/paths?genesis=${g}`,
+      `POST /dust/12/query/paths?genesis=${g}&counts=2,1`,
+    ]);
+  });
+
+  it("reads the ledger parameters at /chain/parameters, whichever module's client asks", async () => {
+    for (const module of ["mod-shielded", "mod-dust"] as const) {
+      const { fetcher, sent } = recording();
+      await expect(new ModuleClient("http://stand-in", module, fetcher, new Meter()).parameters()).rejects.toThrow(/the ledger parameters/);
+      expect(sent).toEqual(["GET /chain/parameters"]);
+    }
   });
 });

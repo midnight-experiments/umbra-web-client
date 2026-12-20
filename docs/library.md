@@ -153,11 +153,15 @@ The public server allows the dev server's own origins only (`http://127.0.0.1:10
 page on another origin reaches it through `/umbra`, which leads to the public server when `UMBRA_SERVER` is not set.
 A Test in Config that fails on a direct address names the forwarded path.
 
-The wallet speaks the protocol of UmbraDB's client documents (`docs/private-sync/`) at commit `96998ed9`, a test
-build that joins changes not yet on UmbraDB's `main`: binary routes that answer conditional requests as HTTP defines,
-a file `etag` that hashes the file's bytes with its chain, ledger era, module and name, and every file served as of a
-height of the window, `GET /<module>/<height>/file/<name>`. A server of an earlier build gives other `etag`s and has
-no route as of a height: this wallet cannot sync from it.
+The wallet speaks the protocol of UmbraDB's client documents (`docs/private-sync/`) and was checked against a
+server of UmbraDB's `main` at `07fe2633`: routes and topics named by area (`/shielded/…` for `mod-shielded`,
+`/dust/…` for `mod-dust`, `/unshielded/…`, `/chain/parameters`; `shielded.generations`, `dust.generations`,
+`unshielded.changes`), binary routes that answer conditional requests as HTTP defines, a file `etag` that hashes the
+file's bytes with its chain, ledger era, module and name, and every file served as of a height of the window,
+`GET /<area>/<height>/file/<name>`. A server that names its routes by module (`/mod-shielded/…`,
+`/core-ledger-parameters/v1/parameters`) answers `404` to these: this wallet cannot sync from it. The vendored client
+library and test vectors stay at `96998ed9`: their code is the same, and their recorded exchanges show the routes as
+they were named then.
 
 ## A sync and an update
 
@@ -169,7 +173,7 @@ own; a **sync** runs it with its PIR calls forced, on the user's request (openin
    message's after a missed height; otherwise the server's height now (the `X-Umbra-Height` of a first answer, a `416`
    with no body), never below the height the wallet's files are at. A height a topic's frame named is the clock the
    delay is counted against, never a height asked of a server for that alone.
-2. **Every file's missing bytes as of T**, at the same time: `GET /<module>/<T>/file/<name>` with `Range:
+2. **Every file's missing bytes as of T**, at the same time: `GET /<area>/<T>/file/<name>` with `Range:
    bytes=<bytes held>-`, `Content-Range` read on every answer. So every file ends at T, which is stored beside them: no
    file is ever a block ahead of another. A height the server has not reached (`409 height-ahead`, a second server
    behind the first) is asked again until served, after 1, 2, 4 and 8 seconds, then every 10; the page says what it
@@ -246,15 +250,15 @@ output a sent transfer spends carries that transfer's hash until a row shows it 
 
 ## Following new heights
 
-**Follow new heights**, on by default, subscribes to `mod-shielded.generations` and
-`mod-dust.generations`. A message whose height follows the height the files are at is appended to the files held
+**Follow new heights**, on by default, subscribes to `shielded.generations` and
+`dust.generations`. A message whose height follows the height the files are at is appended to the files held
 and scanned on the device (a spend shows at once, a coin of the wallet's as incoming): with nothing of the wallet's
 it sends nothing; with something, an update reads it after the delay. After a gap or a reconnect, an update brings
 every file to one height, and the next message then applies. While the socket is down, an update about every 10
 seconds. The Dust spends a message brings are kept in memory only: the spend file's bytes change only by a read.
 
 A wallet with an unshielded address sends a second subscription on the same socket, in a message of its own:
-`{ "type": "subscribe", "topics": { "mod-unshielded.changes": { "address": ["mn_addr_preprod1…"] } } }`. The server
+`{ "type": "subscribe", "topics": { "unshielded.changes": { "address": ["mn_addr_preprod1…"] } } }`. The server
 compares a filter's value with a message's `address` as text, so the wallet gives the address exactly as the routes
 take it. A server that refuses the subscription keeps the first. Once it is acknowledged the wallet reads the routes up to the server's height, and each frame after
 that is one committed height:
@@ -267,8 +271,8 @@ that is one committed height:
 
 ## The unshielded outputs
 
-`mod-unshielded` answers by address (`src/net/unshielded.ts`): `GET /mod-unshielded/v1/outputs?address=mn_addr_…`
-gives every output of the address, spent or not, in creation order, and `…/changes?address=mn_addr_…&since=H` the
+`mod-unshielded` answers by address (`src/net/unshielded.ts`): `GET /unshielded/outputs?address=mn_addr_…`
+gives every output of the address, spent or not, in creation order, and `/unshielded/changes?address=mn_addr_…&since=H` the
 outputs created or spent above height H. Both answer `{ height, hash, outputs, nextCursor }` in pages. A pass of
 `changes` gives an output created and spent above H twice, the same row both times.
 

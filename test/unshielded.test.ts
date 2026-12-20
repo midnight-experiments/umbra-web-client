@@ -6,7 +6,7 @@ import { fromHex, toHex } from "../src/lib/bytes.js";
 import { etagOfBytes } from "../src/lib/etag.js";
 import { parseManifest } from "../src/lib/umbradb.js";
 import { ServerError } from "../src/net/http.js";
-import { NotServed, readChanges, readRow, SinceAhead, UnshieldedClient, UNSHIELDED_TOPIC } from "../src/net/unshielded.js";
+import { NotServed, readChanges, readRow, SinceAhead, UnshieldedClient } from "../src/net/unshielded.js";
 import { nodePlatform } from "../src/platform/node.js";
 import type { Platform, SocketLike } from "../src/platform/types.js";
 import { chooseOutputs, decodeUnshieldedAddress, FEE_SEGMENT, signUnshielded, UNSHIELDED_SEGMENT, unshieldedTransfer } from "../src/send/unshielded.js";
@@ -15,6 +15,9 @@ import { outputKey, readUnshielded, type UnshieldedOutput, UnshieldedWallet } fr
 import { readFrame, type SentTransfer, Wallet } from "../src/wallet.js";
 import { vectorJson } from "./helpers.js";
 import { drawn, shieldedManifest, StandInModule } from "./stand-in.js";
+
+/** The topic's name as the server gives it, written here and not taken from the wallet's own constant. */
+const UNSHIELDED_TOPIC = "unshielded.changes";
 
 /** BIP-39's own test phrases: public, and of no wallet with funds. */
 const MNEMONIC = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -44,12 +47,14 @@ const blockTime = (height: number): string => new Date(Date.UTC(2026, 11, 1) + h
 
 /**
  * A mock of `mod-unshielded` for one address: the two routes over a chain of rows that a test moves, and the frame of
- * `mod-unshielded.changes` each block makes.
+ * `unshielded.changes` each block makes.
  *
  * - `outputs` answers every row of the address as of a height, `changes` the rows created or spent above `since`, in
  *   pages of `pageSize`. A cursor carries the height of its first page: later pages are read at it.
  * - The address is Bech32m text of Preprod (`mn_addr_preprod1…`) in a request, a filter and a message; any other form is
  *   refused `400 invalid-request`. Other bytes are `0x` lower-case hex, heights and values decimal strings.
+ * - Every row of a route and of a message carries `registeredForDustGeneration`, as the server's do; the wallet does
+ *   not read it.
  * - `since` above the height is refused `400` with the code `since-above-height`; a mock that does not serve the
  *   module answers `404`.
  * - A request that is not of the module goes to `inner` (the stand-in of `mod-shielded`), or is answered `404`.
@@ -105,7 +110,7 @@ class MockUnshielded {
     const created = (change.created ?? []).map(([value, type]) => this.create(height, 0, value, type));
     for (const row of change.spent ?? []) this.spend(row, height, 0);
     const spent = change.spent ?? [];
-    const entry = (row: ChainRow) => ({ intentHash: `0x${row.intentHash}`, outputNo: row.outputNo, tokenType: `0x${row.tokenType}`, value: row.value.toString(), txIndex: 0 });
+    const entry = (row: ChainRow) => ({ intentHash: `0x${row.intentHash}`, outputNo: row.outputNo, tokenType: `0x${row.tokenType}`, value: row.value.toString(), txIndex: 0, registeredForDustGeneration: false });
     const value = change.incomplete === true ? { address: this.address, incompleteResponse: true, spent: [], created: [] } : { address: this.address, spent: spent.map(entry), created: created.map(entry) };
     const messages = created.length + spent.length === 0 ? [] : [{ topic: UNSHIELDED_TOPIC, value }];
     return JSON.stringify({ type: "height", height: String(height), hash: `0x${this.hash(height)}`, messages });
@@ -113,7 +118,7 @@ class MockUnshielded {
 
   readonly fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    const route = /^\/mod-unshielded\/v1\/(outputs|changes)$/.exec(url.pathname)?.[1];
+    const route = /^\/unshielded\/(outputs|changes)$/.exec(url.pathname)?.[1];
     if (route === undefined) return this.inner !== undefined ? this.inner(input, init) : new Response(JSON.stringify({ error: { code: "not-found", message: url.pathname } }), { status: 404 });
     const query = url.searchParams;
     const since = query.has("since") ? Number(query.get("since")) : null;
@@ -142,6 +147,7 @@ class MockUnshielded {
         blockTime: blockTime(r.height),
         spentHeight: spent ? String(r.spentHeight) : null,
         spentTxIndex: spent ? r.spentTxIndex : null,
+        registeredForDustGeneration: false,
       };
     });
     const nextCursor = this.loop ? `${at}.0` : offset + this.pageSize < visible.length ? `${at}.${offset + this.pageSize}` : null;
@@ -238,7 +244,7 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     const { mock, client, wallet } = alone(20);
     for (let i = 0; i < 5; i++) mock.create(3 + i, 0, 10n);
     mock.failAt = 2;
-    await expect(readUnshielded(client, wallet)).rejects.toThrow(/mod-unshielded\/v1\/outputs: a failure of the test/);
+    await expect(readUnshielded(client, wallet)).rejects.toThrow(/unshielded\/outputs: a failure of the test/);
     expect(wallet.state).toMatchObject({ height: null, outputs: [] });
     delete mock.failAt;
     mock.loop = true;
@@ -286,9 +292,23 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     expect(readRow({ ...row, spentHeight: "3672999" })).toBeUndefined();
     expect(readRow({ ...row, spentHeight: "5", spentTxIndex: 0 })).toBeUndefined();
   });
+
+  it("takes a row and a change that carry registeredForDustGeneration, which the wallet does not keep", () => {
+    const row = { intentHash: `0x${"ab".repeat(32)}`, outputNo: 1, tokenType: `0x${NIGHT}`, value: "400000", height: "3672993", txIndex: 0, blockTime: "2026-12-02T14:03:12Z", spentHeight: null, spentTxIndex: null };
+    const read = readRow(row);
+    expect(read).toBeDefined();
+    // True, false, and null (a server that does not run `core-dust-generations`).
+    for (const registeredForDustGeneration of [true, false, null]) expect(readRow({ ...row, registeredForDustGeneration })).toEqual(read);
+    const change = { intentHash: `0x${"ab".repeat(32)}`, outputNo: 1, tokenType: `0x${NIGHT}`, value: "400000", txIndex: 0 };
+    const changes = readChanges({ address: ADDRESS_TEXT, spent: [], created: [change] });
+    expect(changes?.created).toHaveLength(1);
+    for (const registeredForDustGeneration of [true, false, null]) {
+      expect(readChanges({ address: ADDRESS_TEXT, spent: [{ ...change, registeredForDustGeneration }], created: [{ ...change, registeredForDustGeneration }] })).toEqual({ ...changes, spent: changes!.created });
+    }
+  });
 });
 
-describe("a frame of mod-unshielded.changes", () => {
+describe("a frame of unshielded.changes", () => {
   it("is read with the frame's own height and hash; a message of another shape breaks the frame", () => {
     const mock = new MockUnshielded(ADDRESS_TEXT, 7);
     const a = mock.create(3, 0, 100n);
@@ -308,8 +328,8 @@ describe("a frame of mod-unshielded.changes", () => {
     // A height with no change of the address: a frame with no message.
     expect(readFrame(mock.block())).toEqual({ type: "height", messages: [], height: 9, hash: mock.hash(9) });
     // The acknowledgement names the topics the connection holds; a refusal carries its code and message.
-    expect(readFrame(JSON.stringify({ type: "subscribed", topics: ["mod-shielded.generations", UNSHIELDED_TOPIC], height: "9" }))).toEqual({ type: "subscribed", messages: [], height: 9, topics: ["mod-shielded.generations", UNSHIELDED_TOPIC] });
-    expect(readFrame(JSON.stringify({ type: "error", error: { code: "not-found", message: "no topic mod-unshielded.changes" } }))).toEqual({ type: "error", messages: [], error: { code: "not-found", message: "no topic mod-unshielded.changes" } });
+    expect(readFrame(JSON.stringify({ type: "subscribed", topics: ["shielded.generations", UNSHIELDED_TOPIC], height: "9" }))).toEqual({ type: "subscribed", messages: [], height: 9, topics: ["shielded.generations", UNSHIELDED_TOPIC] });
+    expect(readFrame(JSON.stringify({ type: "error", error: { code: "not-found", message: "no topic is named unshielded.changes" } }))).toEqual({ type: "error", messages: [], error: { code: "not-found", message: "no topic is named unshielded.changes" } });
     const message = (value: unknown) => JSON.stringify({ type: "height", height: "10", hash: `0x${mock.hash(10)}`, messages: [{ topic: UNSHIELDED_TOPIC, value }] });
     // A block with more changes of the address than a message carries: `incompleteResponse` and no rows.
     expect(readFrame(message({ address: ADDRESS_TEXT, incompleteResponse: true, spent: [], created: [] }))!.unshielded).toEqual([{ address: ADDRESS_TEXT, incompleteResponse: true, spent: [], created: [] }]);
@@ -431,7 +451,7 @@ const platformOf = async (): Promise<Platform> => (base ??= await nodePlatform({
  */
 async function setup() {
   const platform0 = await platformOf();
-  const module = new StandInModule("mod-shielded", 7, files, (h) => shieldedManifest(GENESIS, h, files, false), (name, bytes) => etagOfBytes({ genesis: GENESIS, era: 0, module: "mod-shielded", name }, bytes));
+  const module = new StandInModule("shielded", 7, files, (h) => shieldedManifest(GENESIS, h, files, false), (name, bytes) => etagOfBytes({ genesis: GENESIS, era: 0, module: "mod-shielded", name }, bytes));
   const mock = new MockUnshielded("", 7, module.fetch);
   const sockets: FakeSocket[] = [];
   const storage = new MemoryStorage();
@@ -458,9 +478,9 @@ async function setup() {
   const open = (unshielded: "subscribed" | "refused"): FakeSocket => {
     const socket = sockets.at(-1)!;
     socket.onopen?.({});
-    socket.deliver(JSON.stringify({ type: "subscribed", topics: ["mod-shielded.generations"], height: String(mock.height) }));
-    if (unshielded === "subscribed") socket.deliver(JSON.stringify({ type: "subscribed", topics: ["mod-shielded.generations", UNSHIELDED_TOPIC], height: String(mock.height) }));
-    else socket.deliver(JSON.stringify({ type: "error", error: { code: "not-found", message: `no topic ${UNSHIELDED_TOPIC}` } }));
+    socket.deliver(JSON.stringify({ type: "subscribed", topics: ["shielded.generations"], height: String(mock.height) }));
+    if (unshielded === "subscribed") socket.deliver(JSON.stringify({ type: "subscribed", topics: ["shielded.generations", UNSHIELDED_TOPIC], height: String(mock.height) }));
+    else socket.deliver(JSON.stringify({ type: "error", error: { code: "not-found", message: `no topic is named ${UNSHIELDED_TOPIC}` } }));
     return socket;
   };
   /** Until no sync, update or read of the routes is running. */
@@ -529,10 +549,10 @@ describe("a wallet's unshielded half", () => {
       expect(report.error).toBeUndefined();
       expect(report.unshielded).toEqual({ served: true, read: { kind: "outputs", pages: 3, rows: 3, changed: 3, height: 7 } });
       // The request names the wallet's address, and is counted with the sync's others.
-      expect(report.requests.filter((r) => r.path.startsWith("mod-unshielded/v1/")).map((r) => r.path.replace(/mn_addr_preprod1[0-9a-z]{6}…/, "mn_addr_preprod1…"))).toEqual([
-        "mod-unshielded/v1/outputs?address=mn_addr_preprod1…",
-        "mod-unshielded/v1/outputs?address=mn_addr_preprod1…&cursor=…",
-        "mod-unshielded/v1/changes?address=mn_addr_preprod1…&since=7",
+      expect(report.requests.filter((r) => r.path.startsWith("unshielded/")).map((r) => r.path.replace(/mn_addr_preprod1[0-9a-z]{6}…/, "mn_addr_preprod1…"))).toEqual([
+        "unshielded/outputs?address=mn_addr_preprod1…",
+        "unshielded/outputs?address=mn_addr_preprod1…&cursor=…",
+        "unshielded/changes?address=mn_addr_preprod1…&since=7",
       ]);
       expect(view()).toMatchObject({ served: true, problem: null, height: 7 });
       expect(view().balances).toEqual([
@@ -560,7 +580,7 @@ describe("a wallet's unshielded half", () => {
       const socket = open("subscribed");
       // Two subscriptions: the files' topics as before, and the unshielded topic with the address as its filter.
       expect(socket.sent.map((s) => JSON.parse(s))).toEqual([
-        { type: "subscribe", topics: ["mod-shielded.generations"] },
+        { type: "subscribe", topics: ["shielded.generations"] },
         { type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [half.addressText] } } },
       ]);
       await until(() => view().inStep);
@@ -766,11 +786,11 @@ describe("a wallet's unshielded half", () => {
       expect(wallet.view().served).toEqual({ shielded: false, dust: false });
       expect(report.unshielded).toMatchObject({ served: true });
       expect(wallet.view().unshielded!.balances).toEqual([{ type: NIGHT, value: "5", spendable: "5" }]);
-      expect(asked.filter((p) => !p.startsWith("/mod-unshielded/"))).toEqual(["/mod-shielded/file/commitments", "/mod-dust/file/spends"]);
+      expect(asked.filter((p) => !p.startsWith("/unshielded/"))).toEqual(["/shielded/file/commitments", "/dust/file/spends"]);
       // An update asks neither module again.
       asked.length = 0;
       expect((await wallet.update()).error).toBeUndefined();
-      expect(asked.filter((p) => !p.startsWith("/mod-unshielded/"))).toEqual([]);
+      expect(asked.filter((p) => !p.startsWith("/unshielded/"))).toEqual([]);
       // A transfer is refused before anything is built: no Dust pays the fee.
       expect(wallet.view().send.feeReady).toBe(false);
       // The socket: no subscription to the files' topics, the unshielded topic only; the open socket is the connection.
@@ -787,7 +807,7 @@ describe("a wallet's unshielded half", () => {
       await until(() => wallet.view().unshielded!.height === 8);
       expect(mock.requests.length).toBe(before);
       expect(wallet.view().unshielded!.balances).toEqual([{ type: NIGHT, value: "7", spendable: "7" }]);
-      expect(asked.filter((p) => !p.startsWith("/mod-unshielded/"))).toEqual([]);
+      expect(asked.filter((p) => !p.startsWith("/unshielded/"))).toEqual([]);
     } finally {
       wallet.close();
     }
@@ -807,6 +827,26 @@ describe("a wallet's unshielded half", () => {
       expect(view().balances).toEqual([{ type: NIGHT, value: "111", spendable: "111" }]);
       expect(mock.requests.filter((r) => r.startsWith("outputs"))).toHaveLength(1);
       expect(mock.requests.at(-1)).toBe("changes since=7 200");
+    } finally {
+      wallet.close();
+    }
+  });
+
+  it("takes a refusal that names unshielded.changes as the topic's, also before the files' acknowledgement", async () => {
+    const { wallet, mock, sockets, view } = await setup();
+    try {
+      mock.create(3, 0, 100n);
+      // No timed read within the test's time: the read that follows is the refusal's own.
+      wallet.follow(() => undefined, { tailReadMs: 60_000, reconnectMs: 60_000 });
+      const socket = sockets.at(-1)!;
+      socket.onopen?.({});
+      // A refusal that names another topic, before any acknowledgement, is not the unshielded topic's.
+      socket.deliver(JSON.stringify({ type: "error", error: { code: "not-found", message: "no topic is named dust.generations" } }));
+      expect(wallet.view().socket?.unshieldedTopic).toBe("none");
+      // The server's refusal of the topic, in its words, ahead of the files' acknowledgement.
+      socket.deliver(JSON.stringify({ type: "error", error: { code: "not-found", message: `no topic is named ${UNSHIELDED_TOPIC}` } }));
+      expect(wallet.view().socket?.unshieldedTopic).toBe("refused");
+      await until(() => view().served === true);
     } finally {
       wallet.close();
     }

@@ -154,7 +154,7 @@ export function checkGenesis(manifest: Manifest, expected: string | undefined): 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * The manifest of the height an update's files were read at (`GET /<module>/<height>/manifest`, specification FR-018).
+ * The manifest of the height an update's files were read at (`GET /<area>/<height>/manifest`, specification FR-018).
  * A height the server has not reached yet (`409 height-ahead`: a server behind the one that answered the files) is
  * asked again until it is served, after 1, 2, 4 and 8 times the first wait, then every 10; `note` says what it waits
  * for. A client that does not wait beyond the server's committed height (a missed topic message's height) throws

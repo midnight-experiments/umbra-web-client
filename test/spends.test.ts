@@ -48,7 +48,7 @@ const etagOf = (name: string, bytes: Uint8Array) => etagOfBytes({ genesis: GENES
 function server(entries: { n: number }, limit?: number, perHeight?: (h: number) => number): StandInModule {
   const n = (h: number) => (perHeight === undefined ? entries.n : perHeight(h));
   return new StandInModule(
-    "mod-dust",
+    "dust",
     0,
     { spends: (h) => spendFile(n(h)).bytes, "spends-chunks": (h) => spendFile(n(h)).index },
     async () => ({}),
@@ -108,7 +108,7 @@ describe("the spend file read from the chunk still filling, kept as its bytes", 
       if (module.requests.slice(from).some((r) => r.path.endsWith("/spends"))) expect(read.checked).toBe(true);
       const lines = module.lines(from);
       const chunk = Math.floor(wallet.spendsStored === n ? (n - read.added) / SPEND_CHUNK_ENTRIES : 0);
-      expect(lines[0]).toBe(`mod-dust/file/spends-chunks bytes=${chunk * 8}- ${lines[0]!.endsWith("416") ? 416 : 206}`);
+      expect(lines[0]).toBe(`dust/file/spends-chunks bytes=${chunk * 8}- ${lines[0]!.endsWith("416") ? 416 : 206}`);
       // A further range of one read names the first answer's ETag.
       const spends = module.requests.slice(from).filter((r) => r.path.endsWith("/spends"));
       expect(spends.slice(0, 1).every((r) => r.ifMatch === null)).toBe(true);
@@ -120,7 +120,7 @@ describe("the spend file read from the chunk still filling, kept as its bytes", 
     await readSpendsTail(context(module), lone);
     const from = module.requests.length;
     await readSpendsTail(context(module), lone);
-    expect(module.lines(from)).toEqual(["mod-dust/file/spends-chunks bytes=8- 416"]);
+    expect(module.lines(from)).toEqual(["dust/file/spends-chunks bytes=8- 416"]);
   });
 
   it("stores the bytes alone and decodes them at a start", async () => {
@@ -189,10 +189,10 @@ describe("the spend file read from the chunk still filling, kept as its bytes", 
     const wallet = freshWallet(new MemoryStorage(), 4096);
     const read = await readSpendsTail(context(module), wallet);
     expect(read.checked).toBe(false);
-    expect(module.lines()[0]).toBe("mod-dust/file/spends-chunks bytes=8- 206");
+    expect(module.lines()[0]).toBe("dust/file/spends-chunks bytes=8- 206");
     const start = Number(new DataView(spendFile(9000).index.buffer).getBigUint64(8, true));
     expect(wallet.state.spendsFrom).toBe(start);
-    expect(module.lines()[1]).toBe(`mod-dust/file/spends bytes=${start}- 206`);
+    expect(module.lines()[1]).toBe(`dust/file/spends bytes=${start}- 206`);
     expectEntries(wallet, 9000);
     expect(toHex(wallet.spendBytes)).toBe(toHex(spendFile(9000).bytes.subarray(start)));
   });
@@ -204,7 +204,7 @@ describe("the spend file read from the chunk still filling, kept as its bytes", 
     const wallet = freshWallet();
     await readSpendsTail(context(module), wallet, 90);
     expectEntries(wallet, 9000);
-    expect(module.requests.every((r) => r.path.startsWith("mod-dust/90/file/"))).toBe(true);
+    expect(module.requests.every((r) => r.path.startsWith("dust/90/file/"))).toBe(true);
     // As of 94, while the chunk still filling has changed since: the server keeps spends of its latest height only.
     module.currentOnly.add("spends");
     const error = await readSpendsTail(context(module), wallet, 94).catch((e: unknown) => e);

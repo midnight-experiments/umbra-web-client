@@ -60,9 +60,9 @@ const update = (target: number): UpdateHow => ({ sync: false, tails: true, delay
 
 const held = (w: ShieldedWallet) => ({ commitments: toHex(w.commitments), nullifiers: toHex(w.nullifiers), roots: toHex(w.roots) });
 const at = (h: number) => ({ commitments: toHex(files.commitments(h)), nullifiers: toHex(files.nullifiers(h)), roots: toHex(files.paths(h)) });
-const stand = (height: number, genesis = GENESIS) => new StandInModule("mod-shielded", height, files, (h) => shieldedManifest(genesis, h, files), etagIn(genesis));
+const stand = (height: number, genesis = GENESIS) => new StandInModule("shielded", height, files, (h) => shieldedManifest(genesis, h, files), etagIn(genesis));
 /** No request of an update or a sync goes to the latest manifest's route. */
-const noLatestManifest = (module: StandInModule) => expect(module.requests.filter((r) => r.path === "mod-shielded/manifest")).toEqual([]);
+const noLatestManifest = (module: StandInModule) => expect(module.requests.filter((r) => r.path === "shielded/manifest")).toEqual([]);
 
 describe("the files of the update path, every file as of one target height, against a stand-in mod-shielded", () => {
   it("reads every file's missing bytes as of T, with no manifest when nothing is to be read privately", async () => {
@@ -74,7 +74,7 @@ describe("the files of the update path, every file as of one target height, agai
     expect(wallet.state.filesHeight).toBe(8);
     expect(held(wallet)).toEqual(at(8));
     expect(module.lines().sort()).toEqual(
-      [`mod-shielded/8/file/commitments bytes=${count(3).commitments * 36}- 206`, `mod-shielded/8/file/nullifiers bytes=${count(3).nullifiers * 7}- 206`, "mod-shielded/8/file/paths bytes=32- 206"].sort(),
+      [`shielded/8/file/commitments bytes=${count(3).commitments * 36}- 206`, `shielded/8/file/nullifiers bytes=${count(3).nullifiers * 7}- 206`, "shielded/8/file/paths bytes=32- 206"].sort(),
     );
     expect(module.requests.every((r) => r.ifMatch === null)).toBe(true);
     noLatestManifest(module);
@@ -88,7 +88,7 @@ describe("the files of the update path, every file as of one target height, agai
     const wallet = walletAt(3);
     await updateShielded(await context(module), wallet, update(8));
     expect(held(wallet)).toEqual(at(8));
-    expect(module.requests.every((r) => r.path.startsWith("mod-shielded/8/file/"))).toBe(true);
+    expect(module.requests.every((r) => r.path.startsWith("shielded/8/file/"))).toBe(true);
   });
 
   it("asks again on 409 height-ahead until the server reaches T", async () => {
@@ -127,8 +127,8 @@ describe("the files of the update path, every file as of one target height, agai
     expect(held(wallet)).toEqual(at(8));
     expect(result.summary?.calls).toBe(false);
     const lines = module.lines();
-    expect(lines.slice(0, 3).every((l) => l.startsWith("mod-shielded/8/file/"))).toBe(true);
-    expect(lines[3]).toBe("mod-shielded/8/manifest 200");
+    expect(lines.slice(0, 3).every((l) => l.startsWith("shielded/8/file/"))).toBe(true);
+    expect(lines[3]).toBe("shielded/8/manifest 200");
     expect(ctx.meter.phases.find((p) => p.phase === "shielded · files")?.note).toContain("etag checked: none");
     expect(ctx.meter.phases.find((p) => p.phase === "shielded · check")?.note).toContain("commitments, nullifiers, paths");
     noLatestManifest(module);
@@ -150,7 +150,7 @@ describe("the files of the update path, every file as of one target height, agai
     const log: string[] = [];
     await updateShielded(await context(module, log), wallet, update(8));
     expect(held(wallet)).toEqual(at(8));
-    expect(module.lines().slice(3)).toEqual(["mod-shielded/8/manifest 200", "mod-shielded/8/file/commitments bytes=0- 206"]);
+    expect(module.lines().slice(3)).toEqual(["shielded/8/manifest 200", "shielded/8/file/commitments bytes=0- 206"]);
     expect(log.join("\n")).toMatch(/file\/commitments as held.*nothing of it kept, reading the manifest of height 8/);
     noLatestManifest(module);
   });

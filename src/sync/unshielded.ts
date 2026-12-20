@@ -10,7 +10,7 @@
  *   since that height, for what changed while the pages were read.
  * - **Later reads**: `changes` since the height the wallet is synced to. Each row replaces the wallet's copy of the
  *   same intent hash and output number, which also drops a row the server gives twice in one pass.
- * - **The topic** (`mod-unshielded.changes`, filtered by the address): a frame of the next height applies with no
+ * - **The topic** (`unshielded.changes`, filtered by the address): a frame of the next height applies with no
  *   request: its created rows are added, its spent rows marked. A frame that is not the next height, one whose message
  *   is incomplete (`incompleteResponse`), or a spend of an output the wallet does not hold, applies nothing: `changes`
  *   is read.

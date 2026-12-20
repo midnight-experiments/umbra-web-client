@@ -942,9 +942,9 @@ function frameRows(k: NonNullable<State["view"]["socket"]>): FoldedRow[] {
       value: bytes(f.bytes),
       ...(outcomes.length === 0 ? {} : { under: esc(outcomes.join(", ")) }),
       cells: f.messages.flatMap((m): [string, string][] => {
-        const topic = m.topic.replace(/^mod-/, "").replace(/\.generations$/, "");
+        const topic = m.topic.replace(/\.generations$/, "");
         // The unshielded topic's entries are rows, not bytes of a file.
-        const rows = m.topic === "mod-unshielded.changes";
+        const rows = m.topic === "unshielded.changes";
         return [[`${topic}: result`, esc(m.outcome)], ...Object.entries(m.entries).map(([name, size]): [string, string] => [`${topic}: ${name}`, size === 0 ? (rows ? "none" : "empty") : rows ? plural(size, "row") : bytes(size)])];
       }),
       ...(f.messages.length === 0
@@ -1297,7 +1297,7 @@ async function testServer(base: string, genesis: string): Promise<string> {
       throw new Error(`${what}: the address answers, but not as an UmbraDB server`);
     }
   };
-  const parameters = json<{ height?: string }>(await getText(`${root}/core-ledger-parameters/v1/parameters`), "the ledger parameters");
+  const parameters = json<{ height?: string }>(await getText(`${root}/chain/parameters`), "the ledger parameters");
   const parts = parameters.height === undefined ? [] : [`height ${int(Number(parameters.height))}`];
   /** A module's answer: undefined when it is not served (`404`); any other failure is the test's. */
   const module = async <T>(path: string, what: string, served: (status: number) => boolean = (status) => status === 200): Promise<T | null | undefined> => {
@@ -1306,18 +1306,18 @@ async function testServer(base: string, genesis: string): Promise<string> {
     if (!served(status.status)) throw new Error(`${what}: HTTP ${status.status}`);
     return status.status === 200 ? json<T>(status.text, what) : null;
   };
-  const shielded = await module<{ genesis?: string }>("mod-shielded/manifest", "mod-shielded");
+  const shielded = await module<{ genesis?: string }>("shielded/manifest", "mod-shielded");
   if (shielded) parts.push(sameGenesis(shielded.genesis ?? "", genesis), "mod-shielded answers");
   else parts.push("no mod-shielded (shielded tokens unavailable)");
-  const dust = await module("mod-dust/manifest", "mod-dust");
+  const dust = await module("dust/manifest", "mod-dust");
   parts.push(dust === undefined ? "no mod-dust (Dust unavailable)" : "mod-dust answers");
   // A request with no address: the module refuses it `400`, which says it is served.
-  const unshielded = await module("mod-unshielded/v1/outputs", "mod-unshielded", (status) => status === 400 || status === 200);
+  const unshielded = await module("unshielded/outputs", "mod-unshielded", (status) => status === 400 || status === 200);
   parts.push(unshielded === undefined ? "no mod-unshielded" : "mod-unshielded answers");
   if (shielded === undefined && dust === undefined && unshielded === undefined) throw new Error(`${parts.join("; ")}: it serves none of the wallet's modules`);
   // The WebSocket: a topic of a module it serves, or, with only mod-unshielded, the socket's opening (its topic takes
   // the wallet's address, which this test does not have).
-  const topic = shielded !== undefined ? "mod-shielded.generations" : dust !== undefined ? "mod-dust.generations" : undefined;
+  const topic = shielded !== undefined ? "shielded.generations" : dust !== undefined ? "dust.generations" : undefined;
   const url = new URL(root, location.href).href.replace(/^http/, "ws");
   try {
     await withSocket<void>(url, (socket, done, fail) => {
