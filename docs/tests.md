@@ -29,8 +29,8 @@ socket, with the routes as of a height, whose files grow with UmbraDB's fixture 
 | `dust.test.ts` | 4 | A first coin's nonce, commitment and generation leaf; the spend file's chunks; Merkle paths to their roots, the generation tree's included |
 | `padding.test.ts` | 2 | Each padding policy's count; the wallet's rows first, then dummies |
 | `http.test.ts` | 13 | A file read by its tail: ranges, `416`, `Content-Range`, `If-Match` and `412`; `409 height-ahead` asked again after 1, 2, 4 and 8 times the first wait, then every 10; every route of `mod-shielded` and of `mod-dust` by its path as sent (`/shielded/…`, `/dust/…`), and the ledger parameters at `/chain/parameters` |
-| `sync-files.test.ts` | 12 | Every file read as of one target height and checked against its `ETag`; `409` and `410`; another chain; a failed update leaves storage as it was; a save is every value or none; everything stored for a wallet deleted |
-| `spends.test.ts` | 6 | The spend file read from the chunk still filling and kept as its bytes; a block that rewrites the chunk between two answers; a start date's chunk |
+| `sync-files.test.ts` | 13 | Every file read as of one target height and checked against its `ETag`; `409` and `410`; another chain; a failed update leaves storage as it was; a save is every value or none; everything stored for a wallet deleted; an update after a topic message reading the group roots as of T before its check when a group filled since they were read |
+| `spends.test.ts` | 8 | The spend file read from the chunk still filling and kept as its bytes; a block that rewrites the chunk between two answers; a start date's chunk; a Dust update after a topic message, against a stand-in `mod-dust`, reading the group roots as of T before its check when a group filled since they were read, and throwing a failed read of them only once the spend file's read has ended |
 | `follow.test.ts` | 18 | The one update path: in step and out of step with the topic, the delay, a missed height, a return to the page, the socket down, a frame that breaks the schema, the private calls made once a sync, a failed half put back, the last three reports kept apart, a sent transfer's record settled by the syncs after it; the topics of the subscription by their names as sent (`shielded.generations`, `dust.generations`, `unshielded.changes`); `/chain/parameters` asked once by a sync that read the tables, and its answer kept for the fee |
 | `progress.test.ts` | 6 | A first sync's progress: the phases counted (21 with Dust, 10 without) and named |
 | `public.test.ts` | 4 | An address's default in Config: the public one, the given one, or the page's forwarded path |
@@ -187,7 +187,8 @@ rows for any address and forwarded every other request to the public Preprod ser
   wallet's address, `incompleteResponse`, and the wallet's own subscription on a server whose other modules answer
   were seen against the mock only. No unshielded transfer went
   through `draftTransfer` in a test: the Dust fee over a signed unshielded offer, its proof, the node's verdict and
-  the marking of the outputs at a submission have no unit test (`test/` has no stand-in `mod-dust`, prover or node).
+  the marking of the outputs at a submission have no unit test (`test/` has no stand-in prover or node, and no
+  stand-in `mod-dust` holding a wallet's Dust chains).
   In a page they were opened against made-up rows only (see "Checked by hand in a browser").
 
 - **A submission's failures at a real node**: an expired root, a submission never answered and a node that answers
@@ -195,7 +196,8 @@ rows for any address and forwarded every other request to the public Preprod ser
 - **The whole loop of a transfer** (the builds after an expired root, Cancel at each step, the submission) has no unit
   test: `test/` has no stand-in proof server or node. The prover's own WebAssembly runs in no unit test: `test/`
   drives its manager against a stand-in worker.
-- **The Dust half's put-back after a failed pass**, and its calls made once a sync: `test/` has no stand-in `mod-dust`.
+- **The Dust half's put-back after a failed pass**, and its calls made once a sync: the stand-in `mod-dust` of
+  `spends.test.ts` serves one update, with no wallet around it.
 - **The prover's limits**: a page short of memory (the prover reports an error and is ended; not provoked here), a
   proof that runs past 15 minutes, a material file that changes in the store between two transfers (covered by a
   unit test of the store, not in a page).

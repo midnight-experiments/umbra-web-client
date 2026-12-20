@@ -6,7 +6,22 @@
 
 import { sha256Hex, toHex } from "../src/lib/bytes.js";
 import { etagOfBytes } from "../src/lib/etag.js";
-import { answerBytes, IPIR_SP_1, requestBytes } from "../src/lib/umbradb.js";
+import { answerBytes, IPIR_SP_1, type IpirClient, requestBytes } from "../src/lib/umbradb.js";
+
+/**
+ * The IPIR+SP client with its decode replaced: requests are built by the real client (their bytes and count are what a
+ * server receives), and every answer decodes to a row of zeros, which is no record. The stand-in server cannot make an
+ * answer the real decode takes (an answer is bound to its request), and these tests count requests, not records.
+ */
+export function zeroDecodes(real: IpirClient): IpirClient {
+  return {
+    client: (table: { readonly rows: number; readonly cols: number; readonly masks: Uint8Array }) => {
+      const c = real.client(table);
+      return { request: (row: number) => c.request(row), decode: () => new Uint16Array(table.cols), free: () => c.free() };
+    },
+    sizes: (rows: number, cols: number) => real.sizes(rows, cols),
+  } as unknown as IpirClient;
+}
 
 export interface StandInFile {
   readonly fetch: typeof fetch;

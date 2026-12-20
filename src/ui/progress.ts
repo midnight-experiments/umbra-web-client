@@ -6,8 +6,8 @@
  * The shielded and the Dust halves run at the same time, each on a lane of the meter, so their phases interleave. The
  * count takes each name once (a sync that starts again, or reads its files again at a newer height, repeats its
  * phases), so it never goes back while a sync runs. A wallet with no Dust half runs no Dust phase, and none is counted.
- * A phase that is not in the list (the server's height, the date map, the spends a topic message's update reads) is
- * named while it runs and counts nothing.
+ * A phase that is not in the list (the server's height, the date map, the spends and group roots a topic message's
+ * update reads) is named while it runs and counts nothing.
  */
 
 import type { PhaseCost } from "../net/meter.js";
@@ -32,6 +32,7 @@ const WORDS: Readonly<Record<string, string>> = {
   "shielded · date map": "Finding where the start date begins",
   "shielded · files": "Reading the commitments file",
   "shielded · scan": "Scanning for this wallet's coins",
+  "shielded · group roots": "Reading the shielded group roots",
   "shielded · manifest": "Asking the server what it holds",
   "shielded · check": "Checking the files read",
   "shielded · masks": "Preparing the private reads",
@@ -42,7 +43,7 @@ const WORDS: Readonly<Record<string, string>> = {
   "dust · date map": "Finding where the start date begins in the Dust",
   "dust · files": "Reading the Dust files",
   "dust · scan": "Finding this wallet's Dust",
-  "dust · spends": "Reading the Dust's spends",
+  "dust · spends": "Reading the Dust's spends and group roots",
   "dust · manifest": "Asking the server what it holds of the Dust",
   "dust · check": "Checking the Dust files read",
   "dust · generation roots": "Reading the Dust's generation roots",

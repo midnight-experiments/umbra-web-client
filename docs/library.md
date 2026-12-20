@@ -256,6 +256,8 @@ and scanned on the device (a spend shows at once, a coin of the wallet's as inco
 it sends nothing; with something, an update reads it after the delay. After a gap or a reconnect, an update brings
 every file to one height, and the next message then applies. While the socket is down, an update about every 10
 seconds. The Dust spends a message brings are kept in memory only: the spend file's bytes change only by a read.
+A message carries no group roots (`paths`), so the update that reads what a message brought first reads them as of
+the message's height, the Dust ones beside the spend file's bytes, and then checks the files against the manifest.
 
 A wallet with an unshielded address sends a second subscription on the same socket, in a message of its own:
 `{ "type": "subscribe", "topics": { "unshielded.changes": { "address": ["mn_addr_preprod1…"] } } }`. The server

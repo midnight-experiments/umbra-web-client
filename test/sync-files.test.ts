@@ -12,7 +12,7 @@ import { deleteUnder, MemoryStorage } from "../src/storage/storage.js";
 import { DEFAULT_OPTIONS, type SyncContext, TargetGone, type UpdateHow } from "../src/sync/common.js";
 import { ShieldedWallet, updateShielded } from "../src/sync/shielded.js";
 import { vectorJson } from "./helpers.js";
-import { drawn, shieldedManifest, StandInModule } from "./stand-in.js";
+import { drawn, shieldedManifest, StandInModule, zeroDecodes } from "./stand-in.js";
 
 const GENESIS = "ab".repeat(32);
 const OTHER = "cd".repeat(32);
@@ -141,6 +141,24 @@ describe("the files of the update path, every file as of one target height, agai
     await updateShielded(ctx, wallet, update(5));
     expect(module.requests.map((r) => r.status)).toEqual([416, 416, 416]);
     expect(ctx.meter.phases[0]?.note).toContain("etag checked: commitments, nullifiers, paths");
+  });
+
+  it("an update after a topic message reads the group roots as of T before the check: a group filled since they were read", async () => {
+    // The roots were read at 5 (two full groups); messages brought the commitments and nullifiers to 8, where a third
+    // group is full, and a candidate of height 8 is due. A message carries no group roots.
+    const module = stand(8);
+    const wallet = walletAt(8);
+    wallet.roots = files.paths(5).slice();
+    wallet.state.manifest = parseManifest("mod-shielded", await shieldedManifest(GENESIS, 5, files));
+    const position = count(8).commitments - 1;
+    wallet.state.candidates = [{ position, entry: files.commitments(8).slice(position * 36, (position + 1) * 36), tries: 0 }];
+    const ctx = await context(module);
+    const result = await updateShielded({ ...ctx, platform: { ...ctx.platform, ipir: zeroDecodes(ctx.platform.ipir) } }, wallet, { ...update(8), tails: false });
+    expect(result.summary?.calls).toBe(true);
+    expect(held(wallet)).toEqual(at(8));
+    // The one file read: the group roots, from the bytes held, as of T.
+    expect(module.lines().filter((l) => l.includes("/file/"))).toEqual([`shielded/8/file/paths bytes=${files.paths(5).length}- 206`]);
+    expect(ctx.meter.phases.find((p) => p.phase === "shielded · check")?.note).toContain("commitments, nullifiers, paths");
   });
 
   it("appends nothing of a read whose ETag the copy does not give, reads the manifest of T, and reads the file again from its start", async () => {

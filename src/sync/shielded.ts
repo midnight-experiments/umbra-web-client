@@ -475,6 +475,22 @@ async function updateOnce(ctx: SyncContext, wallet: ShieldedWallet, how: UpdateH
     return { summary: undefined, filesAt: target, reasons: [], height: target };
   }
 
+  // A topic message carries no group roots: those held are brought to T before they are checked.
+  if (!how.tails && serves(wallet, "paths")) {
+    await meter.phase("shielded · group roots", async (note) => {
+      const before = wallet.rootsHeld;
+      try {
+        const read = await readFile(ctx, { name: "paths", bytes: wallet.roots, offset: 0, align: NODE_BYTES }, etagContext(wallet, "paths"), target, waiting(note));
+        wallet.roots = read.bytes;
+        note(`as of height ${target}: group roots ${before} → ${wallet.rootsHeld}`);
+      } catch (error) {
+        // A server that serves no group roots (a `404`) is read without them, as a read of every file is.
+        if (!(error instanceof ServerError && error.status === 404)) throw error;
+        note("the server serves no group roots");
+      }
+    });
+  }
+
   // (3) The manifest of T, which the files are at, each file held from byte 0 checked against its etag.
   const manifest = await manifestOfT(ctx, wallet, target);
   await meter.phase("shielded · check", async (note) => {
