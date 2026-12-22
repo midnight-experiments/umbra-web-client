@@ -1615,10 +1615,16 @@ let dipTimer: ReturnType<typeof setInterval> | undefined;
 /** The last transfer of this wallet that reached a block. */
 const lastPaid = (s: State): SentTransfer | undefined => s.view.send.sent.findLast((t) => t.status === "finalized" || t.status === "in block");
 
-/** What the chain that paid `transfer`'s fee gains in a second; a transfer with no chain recorded takes the most valuable one, the one a fee is taken from. */
-function feeRate(s: State, transfer: { readonly feeChain?: number }): bigint {
+/**
+ * What the slowest of the chains that paid `transfer`'s fee gains in a second: each gains back its own share, so the
+ * fee is back by the time the slowest would gain all of it; 0 when one of them gains nothing (its Night spent). A
+ * transfer with no chain recorded takes the most valuable one.
+ */
+function feeRate(s: State, transfer: { readonly feeChains?: readonly number[] }): bigint {
   const chains = s.view.dust?.chains ?? [];
-  const chain = chains.find((c) => c.index === transfer.feeChain) ?? [...chains].sort((a, b) => (BigInt(a.value) > BigInt(b.value) ? -1 : 1))[0];
+  const paid = chains.filter((c) => transfer.feeChains?.includes(c.index) === true).map((c) => BigInt(c.perSecond));
+  if (paid.length > 0) return paid.reduce((slowest, rate) => (rate < slowest ? rate : slowest));
+  const chain = [...chains].sort((a, b) => (BigInt(a.value) > BigInt(b.value) ? -1 : 1))[0];
   return BigInt(chain?.perSecond ?? "0");
 }
 
@@ -1669,10 +1675,12 @@ function playDip(fee: bigint, perSecond: bigint): void {
   drawDust();
 }
 
-/** The coins of `type` a transfer can spend now: unspent, not in a transfer already sent, with a path to the last sync's root. */
+/**
+ * The coins of `type` a transfer can spend: unspent and not in a transfer already sent. A coin whose path waits for a
+ * sync counts: the transfer syncs it before its draft (Decision 8 of spec 00105).
+ */
 function spendableCoins(s: State, type: string): CoinView[] {
-  const height = s.view.shielded.height;
-  return s.view.shielded.coins.filter((c) => c.type === type && !c.spent && c.sentIn === undefined && c.pathHeight !== undefined && c.pathHeight === height);
+  return s.view.shielded.coins.filter((c) => c.type === type && !c.spent && c.sentIn === undefined);
 }
 
 const sum = (coins: readonly { readonly value: string }[]): bigint => coins.reduce((n, c) => n + BigInt(c.value), 0n);
@@ -1990,7 +1998,7 @@ function readSendForm(s: State): SendRequest | string {
   if (amount === undefined || amount <= 0n) return `Give an amount of ${t.symbol}${t.decimals > 0 ? `, with at most ${t.decimals} decimals` : ", a whole number of base units"}.`;
   const available = availableOf(s, send.type);
   const balance = BigInt((plain ? v.unshielded?.balances : v.shielded.balances)?.find((b) => b.type === type)?.value ?? "0");
-  if (amount > available) return `The wallet can send ${units(available.toString(), t.decimals)} ${t.symbol} now${available < balance ? (plain ? " (the rest is in a transfer sent and not seen yet)" : " (the rest waits for a sync)") : ""}.`;
+  if (amount > available) return `The wallet can send ${units(available.toString(), t.decimals)} ${t.symbol} now${available < balance ? " (the rest is in a transfer sent and not seen yet)" : ""}.`;
   if (v.dust === null) return "This wallet has no Dust key: it cannot pay a fee.";
   if (v.served.dust === false) return "Dust is unavailable on this server (it does not serve mod-dust): the fee cannot be paid.";
   if (!plain && v.served.shielded === false) return "Shielded tokens are unavailable on this server (it does not serve mod-shielded).";

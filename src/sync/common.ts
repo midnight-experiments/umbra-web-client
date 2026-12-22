@@ -23,11 +23,15 @@ export interface SyncOptions {
   /**
    * The most calls a sync sends to `commitments` and to `first-coins` for its candidates' records. A second call to a
    * name at one height shows the server that the wallet reads more rows of one table than a call holds; candidates
-   * beyond the calls sent wait for the next sync. The group tables (`paths` of both modules, `generation-paths`) get
-   * one call a sync, whatever the wallet has to read.
+   * beyond the calls sent wait for the next sync (but Dust's in the sync a spend runs for its paths). The group tables
+   * (`paths` of both modules, `generation-paths`) get one call a sync, whatever the wallet has to read, but in the sync a
+   * spend runs for its paths (`UpdateHow.allPaths`).
    */
   readonly maxCalls: number;
-  /** Whether a sync reads the shielded `paths` table: on the wallet's schedule (every sync), or never. */
+  /**
+   * Whether a sync reads the shielded `paths` table: on the wallet's schedule (every sync), or only in the sync a spend
+   * runs for the paths of the shielded coins it uses (`UpdateHow.allPaths`).
+   */
   readonly readShieldedPaths: boolean;
   /** The first wait before asking again for a manifest of a height the server has not reached (`409`), in ms. */
   readonly heightAheadMs?: number;
@@ -74,6 +78,13 @@ export interface UpdateHow {
    * update that found nothing, so the server sees one set of calls a module a run, whatever it refused.
    */
   readonly privateRead: boolean;
+  /**
+   * The sync a spend runs before its draft, for the paths of the coins it uses (Decision 8 of spec 00105), set for each
+   * module with something not synced: its group tables' calls (`paths`, and Dust's `generation-paths`) read every group
+   * the wallet lacks, and Dust's `first-coins` call every candidate's record, in as many padded calls as they take, in
+   * place of one call whose rows beyond it wait for the next sync.
+   */
+  readonly allPaths?: boolean;
 }
 
 /** The user's sync at T: the update with its calls forced at once. */

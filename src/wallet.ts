@@ -30,25 +30,24 @@ import {
   requestBytes,
   servesTable,
   type SpendChunk,
-  withSpentTime,
 } from "./lib/umbradb.js";
 import { ModuleClient, ServerError } from "./net/http.js";
 import { NotServed, readChanges, type UnshieldedChanges, UnshieldedClient, UNSHIELDED_TOPIC } from "./net/unshielded.js";
 import { Meter, type PhaseCost, type RequestLog } from "./net/meter.js";
 import type { Platform, SocketLike } from "./platform/types.js";
 import { appended, DEFAULT_OPTIONS, drawStepBack, due, type ModuleUpdate, type SyncContext, type SyncOptions, TargetGone, type UpdateHow } from "./sync/common.js";
-import { chainValue, dustParameters, type DustSummary, DustWallet, generationInfo, markFound as markFoundDust, updateDust, withChunks } from "./sync/dust.js";
+import { chainNotSynced, chainValue, changeRecord, dustParameters, type DustSummary, DustWallet, generationInfo, markFound as markFoundDust, updateDust, withChunks } from "./sync/dust.js";
 import { deleteUnder } from "./storage/storage.js";
 import { notTheFile } from "./sync/files.js";
-import { isSpent, markFound as markFoundShielded, readSpendPlaces, type ShieldedSummary, ShieldedWallet, updateShielded } from "./sync/shielded.js";
-import { outputKey, readUnshielded, type UnshieldedRead, UnshieldedWallet } from "./sync/unshielded.js";
+import { isSpent, markFound as markFoundShielded, readSpendPlaces, type ShieldedCoin, type ShieldedSummary, ShieldedWallet, updateShielded } from "./sync/shielded.js";
+import { outputKey, readBlockTimes, readUnshielded, type UnshieldedOutput, type UnshieldedRead, UnshieldedWallet } from "./sync/unshielded.js";
 import { MATERIAL_BYTES, MATERIAL_FILES, type MaterialStatus } from "./prove/material.js";
 import { ProofStopped, type TestProof } from "./prove/page-prover.js";
-import { BalanceRefusal, type BalanceReview, Balances, earliestTtl } from "./send/balance.js";
+import { BalanceRefusal, type BalanceReview, Balances, checkHandBack, earliestTtl, ownRegisteredInputs } from "./send/balance.js";
 import { dustLocalState, feeChains } from "./send/dust.js";
 import { Holds } from "./send/holds.js";
-import { checkWellFormed, type ProofCall, proofServer } from "./send/prove.js";
-import { chooseCoins, decodeShieldedAddress, spendable } from "./send/shielded.js";
+import { type ProofCall, proofServer } from "./send/prove.js";
+import { chooseCoins, coinNotSynced, decodeShieldedAddress, spendable } from "./send/shielded.js";
 import { finishRegistration, generatedBy, idleNight, NIGHT, NightTooYoung, registration, REGISTRATION_INPUTS } from "./send/register.js";
 import { chooseOutputs, decodeUnshieldedAddress } from "./send/unshielded.js";
 import { expiredReason, nodeVerdict, NodeRefusal, type Submission, submitTransaction, withNode, WouldRefuse } from "./send/node.js";
@@ -111,8 +110,11 @@ export interface SentTransfer {
   readonly to: string;
   /** Specks. */
   readonly fee: string;
-  /** The Dust chain that paid the fee, by its generation index. */
-  readonly feeChain?: number;
+  /**
+   * The Dust chains that paid the fee, by generation index, in the order taken. A record stored when a fee took one
+   * chain (`feeChain`) is read as a list of one (`readTransfers`).
+   */
+  readonly feeChains?: readonly number[];
   /** Until when the chain takes it: after that, coins it did not spend are free again. */
   readonly goodUntil: string;
   status: "submitted" | "in block" | "finalized" | "refused" | "unknown";
@@ -134,6 +136,14 @@ export interface SentTransfer {
   settled?: "spent" | "expired";
 }
 
+/** A sent transfer's record as stored: one stored when a fee took one chain names it in `feeChain`. */
+type StoredTransfer = SentTransfer & { readonly feeChain?: number };
+
+/** The sent transfers' records as stored, each with its fee's chains as a list: one chain (`feeChain`) a list of one. */
+export function readTransfers(stored: readonly StoredTransfer[] | undefined): SentTransfer[] {
+  return (stored ?? []).map(({ feeChain, ...record }) => (feeChain === undefined || record.feeChains !== undefined ? record : { ...record, feeChains: [feeChain] }));
+}
+
 /** The last full and incremental syncs' reports as stored with the wallet's data; one of another format counts as none. */
 interface SavedReports {
   readonly format: 1;
@@ -147,6 +157,79 @@ const SYNC_FRESH_MS = 3 * 60 * 1000;
 const REGISTER_FRESH_MS = 15_000;
 /** How many times a transfer is built: once, and again after each of two expired roots. */
 const SEND_BUILDS = 3;
+/**
+ * The most syncs a draft runs for the paths of the coins it uses (Decision 8 of spec 00105). In each, the module of
+ * anything not synced reads every group the wallet lacks, in as many padded calls as they take, and the target height
+ * moves at most 5 times, as in every sync.
+ */
+const PATH_SYNCS = 3;
+
+/**
+ * Something a draft would use that is not synced: its module, what it is (a coin, a Dust chain, or the module itself:
+ * not served, or its half with no private read passed) and why, in words.
+ */
+interface Unsynced {
+  readonly module: "shielded" | "dust";
+  readonly what: "coin" | "chain" | "module";
+  readonly why: string;
+}
+
+/** The coins (by position) and Dust chains (by generation index) held out of selections now. */
+interface HeldCoins {
+  readonly positions: ReadonlySet<number>;
+  readonly chains: ReadonlySet<number>;
+}
+
+/** The syncs a draft ran for its paths so far, over all its rounds, and the last one's failure. */
+interface PathSyncs {
+  syncs: number;
+  failed?: string | undefined;
+}
+
+/**
+ * What a draft uses that is still not synced after the syncs for its paths (Decision 8 of spec 00105): each coin (by
+ * position) or chain (by generation index) and why, the syncs run and the last one's failure.
+ */
+class NotSynced extends Error {
+  override readonly name = "NotSynced";
+
+  constructor(
+    readonly missing: readonly Unsynced[],
+    readonly syncs: number,
+    readonly failed: string | undefined,
+  ) {
+    super(missing.map((m) => m.why).join("; ") + NotSynced.#after(syncs, failed === undefined ? "" : `; the last failed: ${failed}`));
+  }
+
+  /**
+   * The same for a dApp's page, which is not told the positions of the wallet's coins or the indexes of its Dust chains,
+   * nor a sync's failure (it may name them): how many of each are not synced, a module not served, the syncs, and
+   * whether the last failed.
+   */
+  get forPage(): string {
+    const count = (what: Unsynced["what"], noun: string): string[] => {
+      const n = this.missing.filter((m) => m.what === what).length;
+      return n === 0 ? [] : [`${n} ${noun}${n === 1 ? "" : "s"} not synced`];
+    };
+    const parts = [...this.missing.filter((m) => m.what === "module").map((m) => m.why), ...count("coin", "coin"), ...count("chain", "Dust chain")];
+    return parts.join("; ") + NotSynced.#after(this.syncs, this.failed === undefined ? "" : ", the last of which failed");
+  }
+
+  static #after(syncs: number, last: string): string {
+    return syncs === 0 ? "" : ` (after ${syncs} sync${syncs === 1 ? "" : "s"} for the paths${last})`;
+  }
+}
+
+/** A draft's answer that it uses something not synced (`Wallet.#draftSynced`): the syncs for its paths run first. */
+const NEEDS_SYNC = Symbol("needs a sync");
+
+/** A transfer's step Paths, as `Wallet.#draftSynced` tells of its syncs. */
+interface PathsStep {
+  /** The first sync for the paths starts. */
+  readonly start: () => void;
+  /** The syncs ended: the draft follows (`refused` false), or what is still not synced refuses it. */
+  readonly end: (syncs: number, refused: boolean) => void;
+}
 /** Why a transfer whose Dust spend's time passed before its submission is built again, in the node's own reason's words. */
 const EXPIRED_DUST = "its Dust spend is outside the time the chain takes it";
 
@@ -234,6 +317,8 @@ interface Sending {
   /** Whether its checks were started. */
   started: boolean;
   cancelled: boolean;
+  /** Why its checks failed, as thrown: the text for a dApp's page may be in it (`TransferFailure.forPage`). */
+  failure?: unknown;
 }
 
 /**
@@ -619,7 +704,7 @@ export class Wallet {
     await wallet.shielded.load();
     await wallet.dust?.load();
     await wallet.unshielded?.load();
-    wallet.transfers = (await platform.storage.get<SentTransfer[]>(`${prefix}/transfers`)) ?? [];
+    wallet.transfers = readTransfers(await platform.storage.get<StoredTransfer[]>(`${prefix}/transfers`));
     // The last syncs' reports, shown before this session's first sync ends: none for a value this build cannot read.
     const saved = await platform.storage.get<SavedReports>(`${prefix}/reports`).catch(() => undefined);
     if (saved?.format === 1) {
@@ -632,7 +717,10 @@ export class Wallet {
     return wallet;
   }
 
-  /** Runs `body` once the wallet's other work on its files has ended: syncs and updates never overlap. */
+  /**
+   * Runs `body` once the wallet's other work on its files has ended: syncs, updates and a draft's last check with its
+   * draft never overlap.
+   */
   #exclusive<T>(body: () => Promise<T>): Promise<T> {
     this.#work++;
     const run = this.#queue.then(body, body).finally(() => {
@@ -647,7 +735,10 @@ export class Wallet {
     return this.#syncing !== undefined;
   }
 
-  /** Whether a sync or an update is waiting or running: the topics' messages wait for it to end. */
+  /**
+   * Whether a sync, an update or a draft's last check with its draft is waiting or running: the topics' messages wait
+   * for it to end.
+   */
   get busy(): boolean {
     return this.#work > 0;
   }
@@ -741,6 +832,136 @@ export class Wallet {
   }
 
   /**
+   * The sync a draft runs for the paths of the coins it uses (Decision 8 of spec 00105): a sync in which the group
+   * tables of `modules` read every group the wallet lacks, in as many padded calls as they take
+   * (`UpdateHow.allPaths`); the other module syncs as any sync does. It starts after the sync under way; a sync asked
+   * for while it runs joins it.
+   */
+  async #syncPaths(modules: ReadonlySet<Unsynced["module"]>): Promise<SyncReport> {
+    while (this.#syncing !== undefined) await this.#syncing.catch(() => undefined);
+    const run: Promise<SyncReport> = this.#exclusive(() => this.#run("sync", { tails: true, allPaths: modules })).finally(() => {
+      if (this.#syncing === run) this.#syncing = undefined;
+    });
+    this.#syncing = run;
+    return run;
+  }
+
+  /**
+   * What a draft would use that is not synced (Decision 8 of spec 00105), each with its module and why; empty when
+   * everything is. A shielded transfer's coins are chosen as its draft chooses them, among those that can be spent once
+   * synced (`spendable`). The Dust is every chain that can pay a fee (not in a transfer sent, not held) and every chain
+   * found and not checked yet (a candidate), for every draft: each pays its fee in Dust, and the draft chooses among all
+   * of them; a Dust half no private read of which passed yet (an update that started it again after a new ledger era
+   * and did not read privately) is one entry, whatever its scan found. A module the server stopped serving (`404`)
+   * cannot be synced: it is one entry. `held`: the coins and chains held, as the draft is given them.
+   */
+  #notSynced(request: TransferRequest | undefined, held: HeldCoins): Unsynced[] {
+    const out: Unsynced[] = [];
+    if (request !== undefined && (request.kind ?? "shielded") === "shielded") {
+      let coins: ShieldedCoin[] = [];
+      try {
+        coins = chooseCoins(spendable(this.shielded, request.type, held.positions), request.amount);
+      } catch {
+        // The coins do not hold the amount: the draft says so.
+      }
+      if (coins.length > 0 && this.served.shielded === false) {
+        out.push({ module: "shielded", what: "module", why: "the server does not serve mod-shielded (404): the coins cannot be synced" });
+      } else {
+        for (const coin of coins) {
+          const why = coinNotSynced(this.shielded, coin);
+          if (why !== undefined) out.push({ module: "shielded", what: "coin", why: `the coin at position ${coin.position}: ${why}` });
+        }
+      }
+    }
+    const dust = this.dust;
+    const height = dust?.state.manifest?.height;
+    if (dust !== undefined) {
+      if (this.served.dust === false) {
+        if (dust.state.chains.length + dust.state.candidates.length > 0) out.push({ module: "dust", what: "module", why: "the server does not serve mod-dust (404): the Dust chains cannot be synced" });
+      } else if (height === undefined) {
+        // Which chains can pay is known only once a private read of the Dust half passed: its scan's finds are checked there.
+        out.push({ module: "dust", what: "module", why: "the wallet's Dust has not synced yet" });
+      } else {
+        for (const chain of dust.state.chains) {
+          if (chain.sentIn !== undefined || held.chains.has(chain.index)) continue;
+          const why = chainNotSynced(chain, height);
+          if (why !== undefined) out.push({ module: "dust", what: "chain", why: `Dust chain ${chain.index}: ${why}` });
+        }
+        for (const candidate of dust.state.candidates) out.push({ module: "dust", what: "chain", why: `Dust chain ${candidate.index}: found, its first coin not checked yet` });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Syncs what a draft would use, `missing` as its last check found it, until all of it is synced (`#notSynced`),
+   * whatever the age of the last sync: a sync for the paths of the modules concerned (`#syncPaths`), then the check
+   * again, the shielded coins chosen again. The syncs of the draft's every round count in `run`: at most
+   * {@link PATH_SYNCS}, whether they failed (a server error, a target that moved more than 5 times) or passed and left
+   * something unsynced (a group whose answer failed its check); none for a module the server does not serve. What is
+   * still not synced then is the draft's last check's to refuse (`#draftSynced`). Waiting for a sync is never a reason
+   * to refuse.
+   */
+  async #syncFor(request: TransferRequest | undefined, run: PathSyncs, missing: readonly Unsynced[]): Promise<void> {
+    while (this.#canSync(missing, run)) {
+      const report = await this.#syncPaths(new Set(missing.map((m) => m.module)));
+      run.syncs++;
+      run.failed = report.error;
+      missing = this.#notSynced(request, this.#heldCoins());
+    }
+  }
+
+  /** Whether a sync for the paths of `missing` may still run: the bound not reached, and each module served. */
+  #canSync(missing: readonly Unsynced[], run: PathSyncs): boolean {
+    return missing.length > 0 && run.syncs < PATH_SYNCS && missing.every((m) => this.served[m.module] !== false);
+  }
+
+  /**
+   * A draft of what `request` uses (none: a dApp's fee, the Dust alone), with all of it synced (Decision 8 of spec
+   * 00105). The last check (`#notSynced`) and the draft run in one step of the wallet's work (`#exclusive`): no sync or
+   * update runs between them, the follower's messages that wait are applied before the check, and one that arrives
+   * during the draft waits for its end. So nothing following applies, such as a chain's Night record rewritten, comes
+   * between the check and the draft; the check and the draft are given the same coins and chains held, taken once at
+   * `now`. `draft` is told whether something is not synced and answers {@link NEEDS_SYNC} when it would use it: the
+   * syncs for the paths then run (`#syncFor`, told to `paths`), and the step again. The syncs of every round count
+   * against the one bound. Only a step's own check refuses, once no sync may run: throws `NotSynced`.
+   */
+  async #draftSynced<T>(
+    request: TransferRequest | undefined,
+    draft: (unsynced: boolean, held: HeldCoins) => T | typeof NEEDS_SYNC | Promise<T | typeof NEEDS_SYNC>,
+    paths?: PathsStep,
+    now: () => number = Date.now,
+  ): Promise<T> {
+    const run: PathSyncs = { syncs: 0 };
+    let started = false;
+    for (;;) {
+      const step = await this.#exclusive(async (): Promise<{ readonly value: T } | { readonly missing: readonly Unsynced[] }> => {
+        try {
+          this.#follow?.applyWaiting();
+          const held = this.#heldCoins(now());
+          const missing = this.#notSynced(request, held);
+          if (started && missing.length === 0) paths?.end(run.syncs, false);
+          const value = await draft(missing.length > 0, held);
+          if (value !== NEEDS_SYNC) return { value };
+          if (missing.length === 0) throw new Error("the draft asked for a sync though everything it uses is synced");
+          return { missing };
+        } finally {
+          // The messages that arrived during the draft are applied after it.
+          this.#follow?.afterWork(false);
+        }
+      });
+      if ("value" in step) return step.value;
+      if (!started) paths?.start();
+      started = true;
+      if (!this.#canSync(step.missing, run)) {
+        paths?.end(run.syncs, true);
+        throw new NotSynced(step.missing, run.syncs, run.failed);
+      }
+      await this.#syncFor(request, run, step.missing);
+    }
+  }
+
+  /**
    * An incremental update of both modules, at the same time: the files' missing bytes and the scan (unless `tails` is
    * false: a topic message in step brought them), then per module the manifest when something it found is due to be
    * read or its files must get in step with the topic (the socket is up and they are out of step), and the masks and
@@ -803,7 +1024,11 @@ export class Wallet {
    * it was before that pass, in memory (`snapshot`, `restore`) and in storage (a pass writes at its last step, in one
    * change); the other's result stands.
    */
-  async #run(kind: "sync" | "update", given: { readonly tails: boolean; readonly height?: number }, onPhase?: (phases: readonly PhaseCost[]) => void): Promise<SyncReport> {
+  async #run(
+    kind: "sync" | "update",
+    given: { readonly tails: boolean; readonly height?: number; readonly allPaths?: ReadonlySet<"shielded" | "dust"> },
+    onPhase?: (phases: readonly PhaseCost[]) => void,
+  ): Promise<SyncReport> {
     const meter = new Meter(this.platform.now);
     const log: string[] = [];
     const startedAt = new Date().toISOString();
@@ -831,7 +1056,14 @@ export class Wallet {
         const over = <S extends { readonly calls: boolean }>(earlier: ModuleUpdate<S> | undefined, now: ModuleUpdate<S>): ModuleUpdate<S> =>
           earlier?.summary?.calls === true && now.summary?.calls !== true ? { ...now, summary: earlier.summary, reasons: earlier.reasons } : now;
         for (let attempt = 0; ; attempt++) {
-          const how = (module: "shielded" | "dust"): UpdateHow => ({ sync: kind === "sync", tails, delay: kind === "sync" ? 0 : this.delayBlocks, target, privateRead: !privateDone.has(module) });
+          const how = (module: "shielded" | "dust"): UpdateHow => ({
+            sync: kind === "sync",
+            tails,
+            delay: kind === "sync" ? 0 : this.delayBlocks,
+            target,
+            privateRead: !privateDone.has(module),
+            ...(given.allPaths?.has(module) === true ? { allPaths: true } : {}),
+          });
           // Both modules at the same time; a failure of one does not hide the other's result.
           // A module the server does not serve is left out; one that answers `404` now is not served from here on.
           const dustWallet = this.served.dust === false ? undefined : this.dust;
@@ -1165,9 +1397,11 @@ export class Wallet {
 
   /**
    * One build of a transfer: a sync when the last one is older than a few minutes or read no ledger parameters (as
-   * the wallet does when it opens), or whatever its age with `force` (a build after an expired root: new paths), then
-   * the draft. The fee is priced with that sync's ledger parameters and dated at its Dust height. The sync is the
-   * build's first step.
+   * the wallet does when it opens), or whatever its age with `force` (a build after an expired root: new paths), then,
+   * whatever its age, the syncs for the paths of the coins and the Dust the draft uses (step `Paths`), then the draft,
+   * in one step with the last check (`#draftSynced`). The fee is priced with that sync's ledger parameters and dated at
+   * its Dust height. The sync is the build's first step. A refusal for what could not be synced carries its words for a
+   * dApp's page (`TransferFailure.forPage`).
    */
   async #build(request: TransferRequest, settings: TransferSettings, force: boolean, notes: readonly string[], onStep?: OnSendStep): Promise<{ lead: TransferStep[]; draft: TransferDraft }> {
     const lead: TransferStep[] = [];
@@ -1185,12 +1419,35 @@ export class Wallet {
         if (report.error !== undefined) throw new Error(report.error);
       }
       if (typeof this.parameters?.parameters !== "string") throw new Error("the server gave no ledger parameters: the fee cannot be priced");
-      // An unshielded transfer spends from the rows of that sync: a read of them that failed is the build's failure.
-      if (request.kind === "unshielded" && this.unshielded?.problem != null) throw new Error(`the unshielded outputs could not be read: ${this.unshielded.problem}`);
-      return { lead, draft: await draftTransfer(this.platform, this.keys, this.shielded, this.dust, { ...settings, held: this.#heldCoins() }, request, this.parameters.parameters, tell, this.unshielded) };
+      // Every coin and Dust chain the draft uses is synced before it, however fresh the last sync (Decision 8): step
+      // Paths whenever something is not synced, and the last check in the draft's own step.
+      let paths = { at: -1, started: 0 };
+      const draft = await this.#draftSynced(
+        request,
+        (unsynced, held) => {
+          if (unsynced) return NEEDS_SYNC;
+          // An unshielded transfer spends from the rows of the last sync: a read of them that failed is the build's failure.
+          if (request.kind === "unshielded" && this.unshielded?.problem != null) throw new Error(`the unshielded outputs could not be read: ${this.unshielded.problem}`);
+          const parameters = this.parameters?.parameters;
+          if (typeof parameters !== "string") throw new Error("the server gave no ledger parameters: the fee cannot be priced");
+          return draftTransfer(this.platform, this.keys, this.shielded, this.dust, { ...settings, held }, request, parameters, tell, this.unshielded);
+        },
+        {
+          start: () => {
+            paths = { at: lead.push({ step: "Paths", state: "running", ms: 0, note: "" }) - 1, started: this.platform.now() };
+            tell([]);
+          },
+          end: (syncs, refused) => {
+            const ms = this.platform.now() - paths.started;
+            lead[paths.at] = refused ? { step: "Paths", state: "failed", ms, note: "" } : { step: "Paths", state: "done", ms, note: `${syncs} sync${syncs === 1 ? "" : "s"} for the paths of the coins and Dust the transfer uses` };
+            tell([]);
+          },
+        },
+      );
+      return { lead, draft };
     } catch (e) {
       // The draft's own steps are lost with it: the sync's says whether it was the one that failed.
-      throw new TransferFailure(failureText(lead, e));
+      throw new TransferFailure(failureText(lead, e), e instanceof NotSynced ? failureText(lead, new Error(e.forPage)) : undefined);
     }
   }
 
@@ -1269,6 +1526,7 @@ export class Wallet {
       return prepared.review;
     } catch (e) {
       reviewing.review = { ...reviewing.review, checks: "failed", problem: e instanceof Error ? e.message : String(e) };
+      reviewing.failure = e;
       return reviewing.review;
     }
   }
@@ -1276,9 +1534,12 @@ export class Wallet {
   /** A transfer's review and its checks in one call: returns once it can be submitted, or throws the first refusal. */
   async prepareSend(request: TransferRequest, onStep?: OnSendStep): Promise<TransferReview> {
     await this.reviewSend(request, onStep);
+    const reviewing = this.#reviewing;
     const review = await this.checkSend(onStep);
     if (review.checks !== "passed") {
       this.cancelSend();
+      // A build again that failed (an expired root) keeps its text for a dApp's page.
+      if (reviewing?.failure instanceof TransferFailure) throw reviewing.failure;
       throw new Error(review.problem ?? "the transfer's checks failed");
     }
     return review;
@@ -1287,17 +1548,23 @@ export class Wallet {
   /**
    * A transfer built, proved and checked as `prepareSend` does it, and handed out unsubmitted. Its coins and its Dust
    * chain are held (`holds`) until a sync sees it on chain, the chain can no longer take it, or the holds are released.
+   * Its refusal goes to a dApp's page: what could not be synced is counted, no coin position or chain index named
+   * (`TransferFailure.forPage`).
    */
   prepareTransaction(request: TransferRequest, onStep?: OnSendStep): Promise<PreparedTransfer> {
     return this.#oneAtATime(async () => {
-      await this.prepareSend(request, onStep);
+      try {
+        await this.prepareSend(request, onStep);
+      } catch (e) {
+        throw e instanceof TransferFailure && e.forPage !== undefined ? new TransferFailure(e.forPage) : e;
+      }
       const prepared = this.prepared;
       this.cancelSend();
       if (prepared === undefined) throw new Error("the transfer was cancelled before it was prepared");
-      const chain = this.dust?.state.chains.find((c) => c.index === prepared.chainIndex);
+      const chains = (this.dust?.state.chains ?? []).filter((c) => prepared.chains.includes(c.index));
       const sealed = this.platform.ledger.Transaction.deserialize("signature", "proof", "binding", prepared.bytes);
       this.holds.add(`transfer ${prepared.hash}`, {
-        ...(chain === undefined ? {} : { chain: { index: chain.index, nonce: chain.last.nonce } }),
+        chains: chains.map((chain) => ({ index: chain.index, nonce: chain.last.nonce })),
         positions: prepared.positions,
         until: Math.min(Date.parse(prepared.review.goodUntil), earliestTtl(sealed)),
       });
@@ -1313,15 +1580,17 @@ export class Wallet {
   }
 
   /** The coins and Dust chains held now, after the holds that ended at `now` or with the last sync are let go. */
-  #heldCoins(now: number = Date.now()): { readonly positions: ReadonlySet<number>; readonly chains: ReadonlySet<number> } {
+  #heldCoins(now: number = Date.now()): HeldCoins {
     this.holds.settle(this.shielded.state.coins, this.dust?.state.chains ?? [], now);
     return { positions: this.holds.positions(), chains: this.holds.chains() };
   }
 
   /**
    * Reads a dApp's proven, unbound transaction, checks it and prices its Dust fee: what it does and costs, for the
-   * approval, under an id that `finishBalance` or `dropBalance` takes. The Dust chain that pays is held from now on.
-   * Syncs first when the last sync is older than a few minutes, as a transfer does. Throws a `BalanceRefusal`.
+   * approval, under an id that `finishBalance` or `dropBalance` takes. The Dust chains that pay are held from now on;
+   * none is taken when the Dust the transaction carries pays the whole fee.
+   * Syncs first when the last sync is older than a few minutes, as a transfer does, and, when the fee takes a chain,
+   * the Dust chains not synced (`#draftSynced`). Throws a `BalanceRefusal`.
    */
   draftBalance(transaction: Uint8Array, now: Date = new Date()): Promise<BalanceReview> {
     return this.#oneAtATime(async () => {
@@ -1330,55 +1599,142 @@ export class Wallet {
         const report = await this.sync();
         if (report.error !== undefined) throw new BalanceRefusal("InternalError", `the sync before balancing failed: ${report.error}`);
       }
-      const dust = this.dust;
-      const manifest = dust?.state.manifest;
-      if (dust === undefined) throw new BalanceRefusal("InternalError", "the wallet has no Dust key: it cannot pay a fee");
-      if (manifest === null || manifest === undefined || this.shielded.state.manifest === null) throw new BalanceRefusal("InternalError", "the wallet has not synced yet");
-      if (typeof this.parameters?.parameters !== "string") throw new BalanceRefusal("InternalError", "the server gave no ledger parameters: the fee cannot be priced");
-      const { ledger } = this.platform;
-      this.#heldCoins(now.getTime());
-      return this.#balances.draft(
-        {
-          ledger,
-          keys: this.keys,
-          network: this.network,
-          chains: (held) => feeChains(ledger, this.keys, dust, held),
-          localFor: (from) => dustLocalState(ledger, this.keys, dust, from.chain),
-          parameters: ledger.LedgerParameters.deserialize(fromHex(this.parameters.parameters.replace(/^0x/, ""))),
-          graceSeconds: BigInt(manifest.parameters!.dustGracePeriodSeconds),
-        },
-        transaction,
-        now,
-      );
+      // The check before the transaction goes back takes the creation time of this wallet's NIGHT its registrations let
+      // pay a fee, and whether it generates Dust, from the wallet's rows (Decision 10). NIGHT the rows do not hold yet
+      // (a frame missed since the last sync) is read as a catch-up reads it; a row without its block time (a topic's
+      // message gives none) or without the flag is read now.
+      const half = this.unshielded;
+      const registered = half === undefined ? [] : ownRegisteredInputs(this.platform.ledger, transaction, this.keys.unshieldedVerifyingKey);
+      if (half !== undefined && registered.length > 0) {
+        const wanted = registered.map((i) => ({ intentHash: i.intentHash.toLowerCase(), outputNo: i.outputNo }));
+        const held = new Set(half.state.outputs.map(outputKey));
+        if (wanted.some((w) => !held.has(outputKey(w)))) await this.readUnshielded();
+        let failure: unknown;
+        try {
+          await readBlockTimes(new UnshieldedClient(this.server, this.platform.fetch), half, wanted);
+        } catch (e) {
+          failure = e;
+        }
+        const keys = new Set(wanted.map(outputKey));
+        const rows = half.state.outputs.filter((o) => keys.has(outputKey(o)));
+        // Without a block time the check counts the NIGHT's Dust as 0 and refuses: said now, before the approval.
+        if (failure !== undefined && rows.some((o) => o.blockTime === null)) {
+          throw new BalanceRefusal("InternalError", `the creation time of this wallet's NIGHT the transaction registers could not be read: ${describe(failure)}`);
+        }
+        // NIGHT that already generates Dust counts 0 toward an allowance on chain; a server without
+        // `core-dust-generations` gives no flag that says so: refused before anything is held (Decision 11).
+        if (rows.some((o) => o.registeredForDustGeneration === undefined)) {
+          if (failure !== undefined) throw new BalanceRefusal("InternalError", `whether this wallet's NIGHT the transaction registers already generates Dust could not be read: ${describe(failure)}`);
+          throw new BalanceRefusal("InvalidRequest", "the server does not say which NIGHT already generates Dust, so this transaction's fee allowance cannot be checked");
+        }
+      }
+      // The Dust chains that can pay are synced before a draft whose fee takes one, however fresh the last sync
+      // (Decision 8). Each draft tells whether it does: with something not synced, it stops at `needsSync` exactly when
+      // the fee takes a chain, before anything is held, and the syncs for the paths run; a transaction whose own Dust
+      // pays its fee is drafted without a sync. The last check and the draft run in one step of the wallet's work
+      // (`#draftSynced`). What is still not synced after the syncs refuses the balance, in words for the dApp's page:
+      // how many chains, no index (`NotSynced.forPage`).
+      const needsSync = new BalanceRefusal("InternalError", "this wallet's Dust is not synced");
+      try {
+        return await this.#draftSynced(
+          undefined,
+          (unsynced) => {
+            try {
+              return this.#draftBalanceNow(transaction, now, unsynced ? needsSync : undefined);
+            } catch (e) {
+              if (e === needsSync) return NEEDS_SYNC;
+              throw e;
+            }
+          },
+          undefined,
+          () => now.getTime(),
+        );
+      } catch (e) {
+        if (!(e instanceof NotSynced)) throw e;
+        throw new BalanceRefusal("InternalError", `this wallet's Dust could not be synced to pay the fee: ${e.forPage}`);
+      }
     });
   }
 
   /**
+   * `draftBalance`'s draft from the wallet as it is now; `notSynced` is raised when the fee takes a chain, before the
+   * want of a Dust sync it covers.
+   */
+  #draftBalanceNow(transaction: Uint8Array, now: Date, notSynced: BalanceRefusal | undefined): BalanceReview {
+    const dust = this.dust;
+    const manifest = dust?.state.manifest ?? null;
+    if (this.shielded.state.manifest === null) throw new BalanceRefusal("InternalError", "the wallet has not synced yet");
+    if (typeof this.parameters?.parameters !== "string") throw new BalanceRefusal("InternalError", "the server gave no ledger parameters: the fee cannot be priced");
+    const { ledger } = this.platform;
+    const parameters = ledger.LedgerParameters.deserialize(fromHex(this.parameters.parameters.replace(/^0x/, "")));
+    // Raised only when the fee takes a chain: a transaction whose own Dust pays its fee needs none of this wallet's.
+    const unavailable =
+      dust === undefined
+        ? new BalanceRefusal("InternalError", "the wallet has no Dust key: it cannot pay a fee")
+        : (notSynced ?? (manifest === null ? new BalanceRefusal("InternalError", "the wallet has not synced yet") : undefined));
+    this.#heldCoins(now.getTime());
+    return this.#balances.draft(
+      {
+        ledger,
+        keys: this.keys,
+        network: this.network,
+        chains: (held) => (dust === undefined ? [] : feeChains(ledger, this.keys, dust, held)),
+        localFor: (from) => dustLocalState(ledger, this.keys, dust!, from.chain),
+        parameters,
+        graceSeconds: manifest === null ? parameters.dust.dustGracePeriodSeconds : BigInt(manifest.parameters!.dustGracePeriodSeconds),
+        ...(unavailable === undefined ? {} : { unavailable }),
+        outputs: this.#checkedRows(),
+      },
+      transaction,
+      now,
+    );
+  }
+
+  /**
+   * The unshielded rows the draft of a dApp's fee and the check before its hand-back count registered NIGHT from: a row
+   * that does not say whether its NIGHT generates Dust (one that came after the draft, from a server without
+   * `core-dust-generations`) is left out, so its NIGHT counts 0 (Decision 11).
+   */
+  #checkedRows(): UnshieldedOutput[] {
+    return (this.unshielded?.state.outputs ?? []).filter((o) => o.registeredForDustGeneration !== undefined);
+  }
+
+  /**
    * Proves the drafted balance's part with the wallet's prover (the page's, or the proof server set), merges it with
-   * the dApp's transaction, binds and checks it, and returns it serialized. It holds its Dust chain until a sync sees
-   * it on chain or the chain can no longer take it; a failure lets the chain go.
+   * the dApp's transaction, binds and checks it, and returns it serialized; with no part of the wallet's, binds and
+   * checks the dApp's transaction as it is. It holds its Dust chains until a sync sees it on chain or the chain can no
+   * longer take it; a failure lets them go.
    */
   finishBalance(id: string): Promise<Uint8Array> {
     return this.#oneAtATime(async () => {
       this.#heldCoins();
-      let settings: TransferSettings;
-      try {
-        settings = this.#transferSettings();
-      } catch (error) {
-        this.#balances.drop(id);
-        throw error;
-      }
       const { ledger } = this.platform;
       const calls: ProofCall[] = [];
-      const provider = settings.prover !== undefined ? proofServer(ledger, this.platform.fetch, settings.prover, this.platform.now, calls) : this.platform.prover!.provider(calls);
-      // A blank state holds no contract: the dApp's contract proofs are the chain's to verify.
-      const sealed = await this.#balances.finish(ledger, id, provider, (tx, parameters) => checkWellFormed(ledger, tx, this.network, parameters, new Date(), { contractProofs: false }));
-      if (settings.prover === undefined) await this.#keepLastProof(calls);
+      // No prover is asked for when the Dust the transaction carries pays the whole fee: nothing is proved.
+      let settings: TransferSettings | undefined;
+      if (this.#balances.proves(id)) {
+        try {
+          settings = this.#transferSettings();
+        } catch (error) {
+          this.#balances.drop(id);
+          throw error;
+        }
+      }
+      const provider =
+        settings === undefined ? undefined : settings.prover !== undefined ? proofServer(ledger, this.platform.fetch, settings.prover, this.platform.now, calls) : this.platform.prover!.provider(calls);
+      // A blank state holds no contract: the dApp's contract proofs are the chain's to verify. It holds the NIGHT this
+      // wallet's registrations in the transaction let pay a fee, at the creation times of this wallet's unshielded rows
+      // (`#checkedRows`).
+      const outputs = this.#checkedRows();
+      const sealed = await this.#balances.finish(ledger, id, provider, (tx, parameters) =>
+        checkHandBack(ledger, tx, { network: this.network, parameters, now: new Date(), nightKey: this.keys.unshieldedVerifyingKey, outputs }),
+      );
+      if (settings !== undefined && settings.prover === undefined) await this.#keepLastProof(calls);
       return sealed.serialize();
     });
   }
 
-  /** Drops a drafted balance (its approval was refused): its Dust chain is free again. */
+  /** Drops a drafted balance (its approval was refused): its Dust chains are free again. */
   dropBalance(id: string): void {
     this.#balances.drop(id);
   }
@@ -1456,7 +1812,7 @@ export class Wallet {
   }
 
   /**
-   * Submits the prepared transfer to the node and follows it to finality. The coins and the Dust coin it spends are
+   * Submits the prepared transfer to the node and follows it to finality. The coins and the Dust coins it spends are
    * marked from the moment the node takes it, so the wallet does not offer them again before a sync sees them spent.
    *
    * A transfer whose Dust spend's time has passed since its review is built, proved and checked again from a new
@@ -1497,7 +1853,7 @@ export class Wallet {
       amount: r.amount,
       to: r.to,
       fee: r.fee,
-      feeChain: tx.chainIndex,
+      feeChains: [...tx.chains],
       goodUntil: r.goodUntil,
       status: "unknown",
       positions: [...tx.positions],
@@ -1509,7 +1865,7 @@ export class Wallet {
       for (const coin of this.shielded.state.coins) if (tx.positions.includes(coin.position)) hash === undefined ? delete coin.sentIn : (coin.sentIn = hash);
       // The unshielded outputs it spends: pending from the moment the node takes it, until a row shows them spent.
       for (const output of this.unshielded?.state.outputs ?? []) if (tx.outputs.includes(outputKey(output))) hash === undefined ? delete output.sentIn : (output.sentIn = hash);
-      for (const chain of this.dust?.state.chains ?? []) if (chain.index === tx.chainIndex) hash === undefined ? delete chain.sentIn : (chain.sentIn = hash);
+      for (const chain of this.dust?.state.chains ?? []) if (tx.chains.includes(chain.index)) hash === undefined ? delete chain.sentIn : (chain.sentIn = hash);
     };
     try {
       const sent = await submitPrepared(this.platform, settings, tx, (status) => {
@@ -2273,13 +2629,21 @@ class Follow {
   }
 
   /**
-   * After a sync or an update, passed or not: the files are where it left them (`Wallet.filesAt`); the messages that
-   * arrived meanwhile are applied now. After a sync, files left out of step are put in step at once; after an update
-   * that could not (a manifest behind the files), in about 10 seconds.
+   * After a sync, an update or a draft, passed or not: the files are where it left them (`Wallet.filesAt`); the
+   * messages that arrived meanwhile are applied now. After a sync, files left out of step are put in step at once;
+   * after an update that could not (a manifest behind the files), in about 10 seconds.
    */
   afterWork(sync: boolean): void {
     this.#drain();
     this.#schedule(sync);
+  }
+
+  /**
+   * Applies the messages that still wait: those that arrived during the wallet's work after it applied the others (while
+   * it saved its report or its files). A draft's last check sees them.
+   */
+  applyWaiting(): void {
+    this.#drain();
   }
 
   #drain(): void {
@@ -2529,6 +2893,9 @@ class Follow {
       return;
     }
     this.#frames++;
+    // Messages that waited for work now ended (it saved its report or its files after applying the others) come first:
+    // a later height applied before them would leave them out of step.
+    if (!this.wallet.busy) this.#drain();
     const wasInStep = this.inStep;
     const records: SocketMessageView[] = [];
     let applied = false;
@@ -2670,10 +3037,8 @@ class Follow {
     const changes = value.entries["first-coins-changes"] ?? NO_BYTES;
     if (changes.length > 0 && w.state.changesHeld !== undefined) {
       const mine = firstCoinChangesOf(changes, w.state.chains.map((c) => c.index));
-      for (const change of mine) {
-        const chain = w.state.chains.find((c) => c.index === change.index)!;
-        chain.record = withSpentTime(chain.record, change.spentTime);
-      }
+      // The chain's generation path is of the record before: it is dropped, and a spend syncs the chain first.
+      for (const change of mine) changeRecord(w.state.chains.find((c) => c.index === change.index)!, change.spentTime);
       if (mine.length > 0) w.state.recordsChanged = true;
       w.state.changesHeld += changes.length / FIRST_COIN_CHANGE_BYTES;
     }

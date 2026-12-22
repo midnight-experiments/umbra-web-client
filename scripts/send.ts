@@ -74,7 +74,7 @@ try {
   for (const p of review.proofs) out.write(`  proof ${p.circuit.padEnd(24)}${`${p.ms.toFixed(0)} ms`.padStart(10)}  ${p.up} bytes up, ${p.down} down\n`);
   const inputs = review.kind === "unshielded" ? review.outputs.map((o) => `${o.value} of ${o.intentHash.slice(0, 16)}…/${o.outputNo}`) : review.inputs.map((i) => `${i.value} at ${i.position}`);
   out.write(`  inputs ${inputs.join(", ")}; pays ${review.amount}; change ${review.change ?? "none"}\n`);
-  out.write(`  fee ${review.fee} specks from chain ${review.feeChain}; ${review.bytes} bytes; good until ${review.goodUntil}\n`);
+  out.write(`  fee ${review.fee} specks from ${review.feeChains.map((c) => `chain ${c.chain} (${c.pays})`).join(", ")}; ${review.bytes} bytes; good until ${review.goodUntil}\n`);
   if (values.submit) {
     out.write("\nsubmitting\n");
     const sent = await wallet.submitSend((status) => out.write(`  node: ${status}\n`));

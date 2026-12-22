@@ -4,7 +4,8 @@
  *
  * 1. **Draft** (`draftTransfer`): for a shielded transfer the coins and their paths, the payment and the change
  *    (`./shielded.ts`); for an unshielded one the outputs spent, the payment and the change in an intent's unshielded
- *    offer, signed with the wallet's unshielded key (`./unshielded.ts`). Then the fee from a Dust coin (`./dust.ts`).
+ *    offer, signed with the wallet's unshielded key (`./unshielded.ts`). Then the fee from the Dust coins
+ *    midnight-wallet would choose (`./dust.ts`).
  *    Local work of a fraction of a second, after which what the transfer spends and costs is known.
  * 2. **Checks** (the draft's `finish`): for a shielded transfer the root compared with the node's own, when a node is
  *    given (an unshielded one states no root); the proofs (an unshielded transfer has one, its Dust spend's), made
@@ -33,13 +34,13 @@ const height = (n: number): string => n.toLocaleString("en-US");
 import type { Platform } from "../platform/types.js";
 import type { DustWallet } from "../sync/dust.js";
 import type { ShieldedWallet } from "../sync/shielded.js";
-import { dustLocalState, feeChains } from "./dust.js";
+import { dustLocalState, type FeeChain, feeChains, type FeeShare } from "./dust.js";
 import { payFeeWithDust } from "./dust.js";
 import { genesisHash, nodeVerdict, type Submission, submitTransaction, withNode, WouldRefuse, zswapRootAt } from "./node.js";
 import { checkWellFormed, type ProofCall, proofServer, proveAndBind } from "./prove.js";
 import { chooseCoins, decodeShieldedAddress, shieldedTransfer, spendable } from "./shielded.js";
 import { outputKey, type UnshieldedWallet } from "../sync/unshielded.js";
-import { chooseOutputs, decodeUnshieldedAddress, FEE_SEGMENT, signUnshielded, unshieldedTransfer } from "./unshielded.js";
+import { chooseOutputs, decodeUnshieldedAddress, FEE_SEGMENT, overTheDismissLimitRefusal, signUnshielded, unshieldedTransfer } from "./unshielded.js";
 
 /** How long the transfer's intent stays valid. */
 export const INTENT_TTL_MS = 30 * 60 * 1000;
@@ -84,9 +85,19 @@ export class TransferCancelled extends Error {
   }
 }
 
-/** A failure whose message is already the whole text for the user. */
+/**
+ * A failure whose message is already the whole text for the user. `forPage`, when set, is the text for a dApp's page,
+ * which names no coin position and no Dust chain index (Decision 8 of spec 00105).
+ */
 export class TransferFailure extends Error {
   override readonly name = "TransferFailure";
+
+  constructor(
+    message: string,
+    readonly forPage?: string,
+  ) {
+    super(message);
+  }
 }
 
 /**
@@ -101,6 +112,8 @@ export function failureText(steps: readonly TransferStep[], error: unknown): str
   switch (steps.findLast((s) => s.state === "failed")?.step) {
     case "Sync":
       return `The sync before the transfer failed: ${reason}. Nothing was submitted.`;
+    case "Paths":
+      return `The coins this transfer uses could not be synced: ${reason}. Nothing was submitted.`;
     case "Root against the node":
       return `The root could not be checked against the node: ${reason}. Nothing was proved or submitted.`;
     case "Proofs":
@@ -133,8 +146,11 @@ export interface TransferReview {
   readonly rootHeight: number;
   /** Specks. */
   readonly fee: string;
-  /** The Dust chain that pays, by its generation index, and the height and time its spend is dated at. */
-  readonly feeChain: number;
+  /**
+   * The Dust chains that pay, by generation index, in the order taken, each with what its spend pays in specks; and
+   * the height and time the spends are dated at.
+   */
+  readonly feeChains: readonly { readonly chain: number; readonly pays: string }[];
   readonly dustHeight: number;
   readonly dustTime: string;
   /**
@@ -157,10 +173,10 @@ export interface PreparedTransfer {
   readonly hash: string;
   /** The finished transaction, serialized: what submission sends. */
   readonly bytes: Uint8Array;
-  /** The coins, the unshielded outputs (by `outputKey`) and the chain it spends, to mark once it is sent. */
+  /** The coins, the unshielded outputs (by `outputKey`) and the Dust chains (by generation index) it spends, to mark once it is sent. */
   readonly positions: readonly number[];
   readonly outputs: readonly string[];
-  readonly chainIndex: number;
+  readonly chains: readonly number[];
 }
 
 /** Told at every change of a step: the steps so far, in order. */
@@ -260,31 +276,46 @@ export async function draftTransfer(
             if (unshielded === undefined) throw new Error("the wallet has no unshielded key: it was opened from a Zswap seed");
             if (unshielded.state.height === null) throw new Error(unshielded.served === false ? "the server does not serve unshielded tokens (mod-unshielded)" : "the wallet's unshielded outputs are not synced yet");
             const recipient = decodeUnshieldedAddress(request.to, settings.network);
-            const outputs = chooseOutputs(unshielded.spendable(request.type), request.amount);
+            const from = unshielded.spendable(request.type);
+            const outputs = chooseOutputs(from, request.amount);
             const built = unshieldedTransfer(ledger, keys, { outputs, recipient, amount: request.amount, ttl });
             const signed = signUnshielded(ledger, keys, ledger.Transaction.fromParts(settings.network, undefined, undefined, built.intent));
-            return { ...built, signed, syncedHeight: unshielded.state.height };
+            return { ...built, signed, syncedHeight: unshielded.state.height, recipient, from };
           },
           (t) => `${t.inputs.length} output${t.inputs.length === 1 ? "" : "s"} spent, each signed with the unshielded key; ${t.change === null ? "no change" : "change back to this wallet"}`,
         );
   const base = plain?.signed ?? ledger.Transaction.fromParts(settings.network, transfer!.offer);
 
-  // The fee, from the most valuable Dust coin that can pay now.
+  // The fee, from the Dust coins that can pay now, chosen as midnight-wallet chooses them.
   const paid = await step(
     "Fee in Dust",
     () => {
-      const from = feeChains(ledger, keys, dust, settings.held?.chains)[0];
-      if (from === undefined) throw new Error("no Dust coin of this wallet can pay a fee now: each is waiting for a sync to read its paths, or pays a transfer already sent");
+      const chains = feeChains(ledger, keys, dust, settings.held?.chains);
+      const first = chains[0];
+      if (first === undefined) throw new Error("no Dust coin of this wallet can pay a fee now: it holds none, or each pays a transfer already sent");
       const grace = Number(dustManifest.parameters!.dustGracePeriodSeconds) * 1000;
-      const goodUntil = from.ctime.getTime() + grace;
+      // Every chain's paths are of one height: its block time is the spends' declared time.
+      const goodUntil = first.ctime.getTime() + grace;
       // A minute in hand for the proofs and the block.
-      if (Date.now() > goodUntil - 60_000) throw new Error(`the Dust paths are of ${from.ctime.toISOString()}, too old for the chain to take a spend dated then: sync again`);
-      const local = dustLocalState(ledger, keys, dust, from.chain);
+      if (Date.now() > goodUntil - 60_000) throw new Error(`the Dust paths are of ${first.ctime.toISOString()}, too old for the chain to take a spend dated then: sync again`);
       const parameters = ledger.LedgerParameters.deserialize(fromHex(ledgerParameters.replace(/^0x/, "")));
+      const localFor = (from: FeeChain) => dustLocalState(ledger, keys, dust, from.chain);
       // The unshielded offer's intent holds segment 1: the Dust intent of its fee goes in a segment of its own.
-      return { from, goodUntil, parameters, ...payFeeWithDust(ledger, keys, { network: settings.network, base, local, from, ttl, parameters, ...(plain === undefined ? {} : { segment: FEE_SEGMENT }) }) };
+      const priced = payFeeWithDust(ledger, keys, { network: settings.network, base, chains, localFor, ttl, parameters, ...(plain === undefined ? {} : { segment: FEE_SEGMENT }) });
+      if (plain !== undefined) {
+        // A transfer that takes longer to dismiss than its size allows is refused by the node: here, before the review
+        // and the proof, with the most one transfer can send (Decision 13), as the Rust library refuses it.
+        const refusal = overTheDismissLimitRefusal(priced.transaction, parameters, plain.inputs.length, plain.type, plain.from, (outputs, amount) => {
+          const built = unshieldedTransfer(ledger, keys, { outputs: chooseOutputs(outputs, amount), recipient: plain.recipient, amount, ttl });
+          const signed = signUnshielded(ledger, keys, ledger.Transaction.fromParts(settings.network, undefined, undefined, built.intent));
+          const trial = payFeeWithDust(ledger, keys, { network: settings.network, base: signed, chains, localFor, ttl, parameters, segment: FEE_SEGMENT });
+          return { spent: built.inputs.length, change: built.change !== null, whole: trial.transaction };
+        });
+        if (refusal !== undefined) throw new Error(refusal);
+      }
+      return { ctime: first.ctime, height: first.height, goodUntil, parameters, ...priced };
     },
-    (p) => `${(Number(p.fee / 10n ** 9n) / 1e6).toFixed(6)} DUST from chain ${p.from.chain.index}, dated ${p.from.ctime.toISOString().slice(11, 19)} UTC (height ${height(p.from.height)})`,
+    (p) => `${(Number(p.fee / 10n ** 9n) / 1e6).toFixed(6)} DUST from ${chainsText(p.shares)}, dated ${p.ctime.toISOString().slice(11, 19)} UTC (height ${height(p.height)})`,
   );
 
   const change = plain !== undefined ? plain.change : (transfer!.change?.value ?? null);
@@ -298,9 +329,9 @@ export async function draftTransfer(
     change: change === null ? null : change.toString(),
     rootHeight: plain?.syncedHeight ?? transfer!.rootHeight,
     fee: paid.fee.toString(),
-    feeChain: paid.from.chain.index,
-    dustHeight: paid.from.height,
-    dustTime: paid.from.ctime.toISOString(),
+    feeChains: paid.shares.map((s) => ({ chain: s.coin.chain.index, pays: s.pays.toString() })),
+    dustHeight: paid.height,
+    dustTime: paid.ctime.toISOString(),
     // An unshielded transfer's intent expires on its own: the chain takes it until the earlier of the two.
     goodUntil: new Date(plain === undefined ? paid.goodUntil : Math.min(paid.goodUntil, ttl.getTime())).toISOString(),
   };
@@ -384,7 +415,7 @@ export async function draftTransfer(
       bytes,
       positions: (transfer?.inputs ?? []).map((i) => i.position),
       outputs: (plain?.inputs ?? []).map(outputKey),
-      chainIndex: paid.from.chain.index,
+      chains: paid.shares.map((s) => s.coin.chain.index),
     };
   };
   const cancel = (): void => {
@@ -393,6 +424,13 @@ export async function draftTransfer(
     if (settings.prover === undefined) platform.prover?.stop("the transfer was cancelled");
   };
   return { review: { ...figures, checks: "running", problem: null, hash: null, bytes: null, proofs: [], steps, rootChecked: false, nodeAccepts: false }, finish, cancel };
+}
+
+/** The chains that pay, as a step's note names them: "chain 3", "chains 3 and 5", "chains 3, 5 and 8". */
+function chainsText(shares: readonly FeeShare<FeeChain>[]): string {
+  const indexes = shares.map((s) => String(s.coin.chain.index));
+  if (indexes.length === 1) return `chain ${indexes[0]}`;
+  return `chains ${indexes.slice(0, -1).join(", ")} and ${indexes.at(-1)}`;
 }
 
 /** Whether the chain still takes a transfer's Dust spend at `now`: its declared time plus the grace period has not passed. */

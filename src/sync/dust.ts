@@ -20,7 +20,8 @@
  *    the walk (from each chain's coin through the spend file, every entry whose 4 bytes are the coin's nullifier's
  *    opening a branch), one padded call to `paths` for the groups of every coin the walk reached (each chain ends at the
  *    last coin whose slot holds the commitment the wallet computed, its path checked against the manifest's root), and
- *    one padded call to `generation-paths` for the groups of the chains' Night records.
+ *    one padded call to `generation-paths` for the groups of the chains' Night records. In the sync a spend runs for
+ *    the Dust that pays its fee (`UpdateHow.allPaths`), each of the three is as many padded calls as what it reads takes.
  *
  * The three calls of step 5 go together, whatever the wallet found, so their number and time say nothing of which.
  *
@@ -111,6 +112,36 @@ export interface DustChain {
   sentIn?: string;
   /** The spend entries the last check of the chain saw: a spend entry of its last coin past them is new. */
   walkedTo?: number;
+}
+
+/**
+ * A change-log entry of one of the wallet's Night records: the record takes the Night's spent time, and the chain's
+ * generation path is dropped. The path was read for the record before; its leaf is another now, so the path no longer
+ * leads to the generation tree's root, and the chain counts as not synced until a sync reads its path again
+ * (Decision 8 of spec 00105). Both the sync's scan and the topic's messages apply the change log through this.
+ */
+export function changeRecord(chain: DustChain, spentTime: bigint | null): void {
+  chain.record = withSpentTime(chain.record, spentTime);
+  delete chain.generationPath;
+  delete chain.generationPathHeight;
+}
+
+/**
+ * Why a chain the wallet would pay a fee with is not synced at the height of its last Dust sync, or undefined when it
+ * is: its last coin checked (no later coin waiting for its path), the last coin's commitment path and the Night
+ * record's generation path both read at that height. A spend syncs such a chain before its draft (Decision 8).
+ */
+export function chainNotSynced(chain: DustChain, height: number): string | undefined {
+  if (chain.status === "waiting") return "a later coin of the chain waits for its path";
+  if (chain.status === "not-checkable") return "a later coin of the chain lies past the tree the sync read";
+  if (chain.commitmentPath === undefined || chain.commitmentPathHeight !== height) return "its last coin has no path at the sync's height";
+  if (chain.generationPath === undefined || chain.generationPathHeight !== height) return "its Night record has no generation path at the sync's height";
+  return undefined;
+}
+
+/** The calls a group table (`paths`, `generation-paths`) takes at a sync: one, or in a spend's sync as many as its groups take. */
+function callsOf(how: UpdateHow): number {
+  return how.allPaths === true ? Number.POSITIVE_INFINITY : 1;
 }
 
 /** The layout of what a Dust wallet stores: a stored state of another is dropped, and the next sync starts from nothing. */
@@ -777,10 +808,7 @@ function scanPhase(ctx: SyncContext, wallet: DustWallet, changes: { bytes: Uint8
       changes.bytes,
       wallet.state.chains.map((c) => c.index),
     );
-    for (const change of mine) {
-      const chain = wallet.state.chains.find((c) => c.index === change.index)!;
-      chain.record = withSpentTime(chain.record, change.spentTime);
-    }
+    for (const change of mine) changeRecord(wallet.state.chains.find((c) => c.index === change.index)!, change.spentTime);
     // The generation leaf of a changed record is another: its path is read by the next call.
     if (mine.length > 0) wallet.state.recordsChanged = true;
     if (wallet.state.changesHeld !== undefined) wallet.state.changesHeld += changes.bytes.length / FIRST_COIN_CHANGE_BYTES;
@@ -920,7 +948,8 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
     note(`${parts.length} block${parts.length === 1 ? "" : "s"} at height ${m.height}`);
   });
 
-  // The candidates' first-coin records, in the sync's call to `first-coins`.
+  // The candidates' first-coin records, in the sync's call to `first-coins` (in a spend's sync, as many calls as they
+  // take: a candidate is a chain that may pay).
   const candidateRecords = await meter.phase("dust · read first coins", async (note) => {
     const read = await readRecords(
       platform,
@@ -930,7 +959,7 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
       "first-coins",
       wallet.state.candidates.filter((c) => c.index < m.names["first-coins"]!.entries!).map((c) => c.index),
       FIRST_COIN_RECORD_BYTES,
-      { padding: options.padding, maxCalls: options.maxCalls },
+      { padding: options.padding, maxCalls: how.allPaths === true ? Number.POSITIVE_INFINITY : options.maxCalls },
     );
     // Records read by PIR at this height are current: the change log counts from this manifest on.
     if (wallet.state.changesHeld === undefined) wallet.state.changesHeld = m.names["first-coins-changes"]!.entries!;
@@ -974,7 +1003,8 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
   let moved = 0;
   let newChains = 0;
   await meter.phase("dust · check chains", async (note) => {
-    const room = requestsPerTable(m.profile, m.names.paths!.tables!);
+    // In a spend's sync (`allPaths`), every coin reached, in as many calls as their groups take.
+    const room = how.allPaths === true ? Number.POSITIVE_INFINITY : requestsPerTable(m.profile, m.names.paths!.tables!);
     const taken = new Map<number, Set<number>>();
     const inCall: Reached[] = [];
     const groups = new Set<number>();
@@ -992,8 +1022,8 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
         inCall.push(coin);
       }
     }
-    // One call a sync, whatever the chains did: what does not fit waits for the next sync.
-    const read = await readRecords(platform, client, m, wallet.masks, "paths", [...groups], GROUP_SIZE * NODE_BYTES, { padding: options.padding, maxCalls: 1 });
+    // One call a sync, whatever the chains did: what does not fit waits for the next sync (but in a spend's sync).
+    const read = await readRecords(platform, client, m, wallet.masks, "paths", [...groups], GROUP_SIZE * NODE_BYTES, { padding: options.padding, maxCalls: callsOf(how) });
     for (const coin of inCall) {
       const record = read.records.get(Math.floor(coin.coin.mtIndex / GROUP_SIZE));
       if (record !== undefined) coin.record = record;
@@ -1078,10 +1108,11 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
     );
   });
 
-  // One padded call to `generation-paths`: the groups of the chains' generation records.
+  // One padded call to `generation-paths`: the groups of the chains' generation records (in a spend's sync, as many
+  // calls as they take).
   await meter.phase("dust · generation paths", async (note) => {
     const size = m.names["first-coins"]!.entries!;
-    const room = requestsPerTable(m.profile, m.names["generation-paths"]!.tables!);
+    const room = how.allPaths === true ? Number.POSITIVE_INFINITY : requestsPerTable(m.profile, m.names["generation-paths"]!.tables!);
     const taken = new Map<number, Set<number>>();
     const groups = new Set<number>();
     for (const chain of wallet.state.chains) {
@@ -1093,7 +1124,7 @@ async function updateOnce(ctx: SyncContext, wallet: DustWallet, how: UpdateHow):
       taken.set(place.place.table, rows);
       groups.add(place.group);
     }
-    const read = await readRecords(platform, client, m, wallet.masks, "generation-paths", [...groups], GROUP_SIZE * NODE_BYTES, { padding: options.padding, maxCalls: 1 });
+    const read = await readRecords(platform, client, m, wallet.masks, "generation-paths", [...groups], GROUP_SIZE * NODE_BYTES, { padding: options.padding, maxCalls: callsOf(how) });
     const roots = { size, closedRoots: wallet.generationRoots, openRoot: fromHex(m.names["generation-paths"]!.openRoot!, 32) };
     const expectedRoot = fromHex(m.names["generation-paths"]!.root!, 32);
     let checked = 0;

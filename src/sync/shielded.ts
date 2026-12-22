@@ -15,8 +15,8 @@
  * 5. only for a sync or a candidate to read whose delay has passed: the masks of every block served of `commitments` and `paths` at the
  *    manifest's height (a returning wallet: the blocks `changesSince` lists), the candidates' read records in a padded
  *    call to `commitments` (each settled by decrypting the coin and recomputing its commitment), and one padded call
- *    to `paths` for the groups of the coins it holds no record of a full group for, each path checked against the
- *    manifest's root;
+ *    to `paths` for the groups of the coins it holds no record of a full group for (in the sync a spend runs for its
+ *    paths, as many calls as those groups take), each path checked against the manifest's root;
  * 6. the spends: every coin's nullifier compared with the nullifier file's new entries, with no request.
  *
  * Where a coin was spent (`nullifiers`' table) is read on demand, after the sync (`readSpendPlaces`).
@@ -586,9 +586,10 @@ async function updateOnce(ctx: SyncContext, wallet: ShieldedWallet, how: UpdateH
       const unspent = wallet.state.coins.filter((c) => !isSpent(c) && c.position < size);
       let read = 0;
       let sent = { calls: 0, requests: 0 };
-      if (options.readShieldedPaths) {
+      if (options.readShieldedPaths || how.allPaths === true) {
         // The groups the wallet holds no full record of, as many as one call carries; the rest wait for the next read.
-        const room = requestsPerTable(manifest.profile, manifest.names.paths!.tables!);
+        // In a spend's sync (`allPaths`), every one of them, in as many calls as they take.
+        const room = how.allPaths === true ? Number.POSITIVE_INFINITY : requestsPerTable(manifest.profile, manifest.names.paths!.tables!);
         const taken = new Map<number, Set<number>>();
         const wanted: number[] = [];
         for (const coin of unspent) {
@@ -600,7 +601,10 @@ async function updateOnce(ctx: SyncContext, wallet: ShieldedWallet, how: UpdateH
           taken.set(place.place.table, rows);
           wanted.push(place.group);
         }
-        const result = await readRecords(platform, client, manifest, wallet.masks, "paths", wanted, GROUP_SIZE * NODE_BYTES, { padding: options.padding, maxCalls: 1 });
+        const result = await readRecords(platform, client, manifest, wallet.masks, "paths", wanted, GROUP_SIZE * NODE_BYTES, {
+          padding: options.padding,
+          maxCalls: how.allPaths === true ? Number.POSITIVE_INFINITY : 1,
+        });
         sent = result;
         for (const [group, record] of result.records) {
           const open = shape.openGroup === group;

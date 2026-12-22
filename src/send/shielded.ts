@@ -57,12 +57,28 @@ export function coinPath(kernel: Kernel, wallet: ShieldedWallet, coin: ShieldedC
 }
 
 /**
- * The coins a transfer may spend: unspent, not in a transfer already sent, not held by a transaction handed out
- * (`held`, by position), with a path to the last sync's root.
+ * The coins a transfer may spend once synced: unspent, not in a transfer already sent, not held by a transaction
+ * handed out (`held`, by position). A coin whose path waits for a sync is among them: the wallet syncs the coins it
+ * chooses before the draft (`coinNotSynced`, Decision 8 of spec 00105), so the wait is no reason to leave one out.
  */
 export function spendable(wallet: ShieldedWallet, type: string, held: ReadonlySet<number> = new Set()): ShieldedCoin[] {
+  return wallet.state.coins.filter((c) => c.type === type && !isSpent(c) && c.sentIn === undefined && !held.has(c.position));
+}
+
+/**
+ * Why a coin is not synced, or undefined when it is: synced, its path leads to the root of the last sync (its
+ * `pathHeight` is that sync's height) and its group's record is held as `shieldedPath` takes it (a full group, or the
+ * open group read at that height; a record whose answer failed its check is dropped). A draft spends only synced coins.
+ */
+export function coinNotSynced(wallet: ShieldedWallet, coin: ShieldedCoin): string | undefined {
   const height = wallet.state.manifest?.height;
-  return wallet.state.coins.filter((c) => c.type === type && !isSpent(c) && c.sentIn === undefined && !held.has(c.position) && c.pathHeight !== undefined && c.pathHeight === height);
+  if (height === undefined) return "the wallet has not synced yet";
+  if (coin.pathHeight === undefined) return "its group was not read yet";
+  if (coin.pathHeight !== height) return `its path leads to the root of height ${coin.pathHeight}, not to the last sync's (${height})`;
+  const held = wallet.groups.get(Math.floor(coin.position / GROUP_SIZE));
+  if (held === undefined) return "its group's record was dropped: an answer failed its check";
+  if (!held.full && held.height !== height) return `its group was read while filling, at height ${held.height}`;
+  return undefined;
 }
 
 /**

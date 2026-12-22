@@ -11,7 +11,7 @@ import { nodePlatform } from "../src/platform/node.js";
 import type { Platform, SocketLike } from "../src/platform/types.js";
 import { chooseOutputs, decodeUnshieldedAddress, FEE_SEGMENT, signUnshielded, UNSHIELDED_SEGMENT, unshieldedTransfer } from "../src/send/unshielded.js";
 import { MemoryStorage } from "../src/storage/storage.js";
-import { outputKey, readUnshielded, type UnshieldedOutput, UnshieldedWallet } from "../src/sync/unshielded.js";
+import { outputKey, readBlockTimes, readUnshielded, type UnshieldedOutput, UnshieldedWallet } from "../src/sync/unshielded.js";
 import { readFrame, type SentTransfer, Wallet } from "../src/wallet.js";
 import { vectorJson } from "./helpers.js";
 import { drawn, shieldedManifest, StandInModule } from "./stand-in.js";
@@ -53,8 +53,8 @@ const blockTime = (height: number): string => new Date(Date.UTC(2026, 11, 1) + h
  *   pages of `pageSize`. A cursor carries the height of its first page: later pages are read at it.
  * - The address is Bech32m text of Preprod (`mn_addr_preprod1…`) in a request, a filter and a message; any other form is
  *   refused `400 invalid-request`. Other bytes are `0x` lower-case hex, heights and values decimal strings.
- * - Every row of a route and of a message carries `registeredForDustGeneration`, as the server's do; the wallet does
- *   not read it.
+ * - Every row of a route and of a message carries `registeredForDustGeneration`, as the server's do (false); the wallet
+ *   keeps it.
  * - `since` above the height is refused `400` with the code `since-above-height`; a mock that does not serve the
  *   module answers `404`.
  * - A request that is not of the module goes to `inner` (the stand-in of `mod-shielded`), or is answered `404`.
@@ -194,7 +194,7 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     // In creation order, each by its intent hash and output number; a spent row keeps its spent height.
     expect(wallet.state.outputs.map(outputKey)).toEqual(mock.rows.map(keyOf));
     expect(wallet.state.outputs.map((o) => o.spentHeight)).toEqual([null, 14, null, 21, null, null]);
-    expect(wallet.state.outputs[1]).toEqual({ intentHash: b.intentHash, outputNo: b.outputNo, tokenType: NIGHT, value: 400_000n, height: 5, txIndex: 1, blockTime: blockTime(5), spentHeight: 14, spentTxIndex: 1 });
+    expect(wallet.state.outputs[1]).toEqual({ intentHash: b.intentHash, outputNo: b.outputNo, tokenType: NIGHT, value: 400_000n, height: 5, txIndex: 1, blockTime: blockTime(5), spentHeight: 14, spentTxIndex: 1, registeredForDustGeneration: false });
     // The balance of a token type: the sum of its rows with no spent height.
     expect(balancesOf(wallet)).toEqual({ [NIGHT]: 1_000_000n + 9n + 5n, [OTHER_TOKEN]: 250n });
     expect(wallet.spendable(NIGHT).map(outputKey)).toEqual([keyOf(a), keyOf(mock.rows[4]!), keyOf(mock.rows[5]!)]);
@@ -293,18 +293,49 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     expect(readRow({ ...row, spentHeight: "5", spentTxIndex: 0 })).toBeUndefined();
   });
 
-  it("takes a row and a change that carry registeredForDustGeneration, which the wallet does not keep", () => {
+  it("takes a row and a change that carry registeredForDustGeneration, and keeps true or false; null, or no field, is left out; another value breaks the row", () => {
     const row = { intentHash: `0x${"ab".repeat(32)}`, outputNo: 1, tokenType: `0x${NIGHT}`, value: "400000", height: "3672993", txIndex: 0, blockTime: "2026-12-02T14:03:12Z", spentHeight: null, spentTxIndex: null };
     const read = readRow(row);
     expect(read).toBeDefined();
+    expect(read).not.toHaveProperty("registeredForDustGeneration");
     // True, false, and null (a server that does not run `core-dust-generations`).
-    for (const registeredForDustGeneration of [true, false, null]) expect(readRow({ ...row, registeredForDustGeneration })).toEqual(read);
+    for (const registeredForDustGeneration of [true, false]) expect(readRow({ ...row, registeredForDustGeneration })).toEqual({ ...read, registeredForDustGeneration });
+    expect(readRow({ ...row, registeredForDustGeneration: null })).toEqual(read);
+    expect(readRow({ ...row, registeredForDustGeneration: "yes" })).toBeUndefined();
     const change = { intentHash: `0x${"ab".repeat(32)}`, outputNo: 1, tokenType: `0x${NIGHT}`, value: "400000", txIndex: 0 };
     const changes = readChanges({ address: ADDRESS_TEXT, spent: [], created: [change] });
     expect(changes?.created).toHaveLength(1);
     for (const registeredForDustGeneration of [true, false, null]) {
-      expect(readChanges({ address: ADDRESS_TEXT, spent: [{ ...change, registeredForDustGeneration }], created: [{ ...change, registeredForDustGeneration }] })).toEqual({ ...changes, spent: changes!.created });
+      const kept = registeredForDustGeneration === null ? changes!.created : changes!.created.map((c) => ({ ...c, registeredForDustGeneration }));
+      expect(readChanges({ address: ADDRESS_TEXT, spent: [{ ...change, registeredForDustGeneration }], created: [{ ...change, registeredForDustGeneration }] })).toEqual({ ...changes, spent: kept, created: kept });
     }
+    expect(readChanges({ address: ADDRESS_TEXT, spent: [], created: [{ ...change, registeredForDustGeneration: 1 }] })).toBeUndefined();
+  });
+});
+
+describe("the block time and the Dust flag of rows that lack them (Decision 10)", () => {
+  it("reads them from changes above the height before the lowest such row, every page, and takes only those two fields; nothing is asked when no row lacks them", async () => {
+    const { mock, client, wallet } = alone(30);
+    const rows = [mock.create(3, 0, 10n), mock.create(12, 0, 20n), mock.create(14, 0, 30n), mock.create(20, 0, 40n), mock.create(25, 0, 50n)];
+    await readUnshielded(client, wallet);
+    // As a frame brings a row (no block time) and as a row stored before the flag was kept (a block time, no flag).
+    const [, framed, stored] = wallet.state.outputs;
+    wallet.state.outputs[1] = { ...framed!, blockTime: null, registeredForDustGeneration: false, spentHeight: 99 };
+    const { registeredForDustGeneration: _, ...unflagged } = stored!;
+    wallet.state.outputs[2] = unflagged;
+    const from = mock.requests.length;
+    expect(await readBlockTimes(client, wallet, [rows[1]!, rows[2]!, rows[4]!])).toBe(2);
+    // Above height 11, both pages; the row's other fields (its spent height here) are the wallet's.
+    expect(mock.requests.slice(from)).toEqual(["changes since=11 200", "changes since=11 cursor 200"]);
+    expect(wallet.state.outputs[1]).toEqual({ ...framed!, blockTime: blockTime(12), registeredForDustGeneration: false, spentHeight: 99 });
+    expect(wallet.state.outputs[2]).toEqual(stored);
+    // Nothing lacks them now: no request. A row created at 0 is read from the outputs.
+    expect(await readBlockTimes(client, wallet, [rows[1]!, rows[2]!, rows[4]!])).toBe(0);
+    expect(mock.requests.length).toBe(from + 2);
+    const genesis = mock.create(0, 0, 60n);
+    wallet.apply([{ intentHash: genesis.intentHash, outputNo: genesis.outputNo, tokenType: NIGHT, value: 60n, height: 0, txIndex: 0, blockTime: null, spentHeight: null, spentTxIndex: null }]);
+    expect(await readBlockTimes(client, wallet, [genesis])).toBe(1);
+    expect(mock.requests.slice(from + 2)).toEqual(["outputs 200", "outputs cursor 200", "outputs cursor 200"]);
   });
 });
 
@@ -321,8 +352,8 @@ describe("a frame of unshielded.changes", () => {
       {
         address: ADDRESS_TEXT,
         incompleteResponse: false,
-        spent: [{ intentHash: a.intentHash, outputNo: a.outputNo, tokenType: NIGHT, value: 100n, txIndex: 0, blockTime: null }],
-        created: [{ intentHash: mock.rows[1]!.intentHash, outputNo: mock.rows[1]!.outputNo, tokenType: NIGHT, value: 40n, txIndex: 0, blockTime: null }],
+        spent: [{ intentHash: a.intentHash, outputNo: a.outputNo, tokenType: NIGHT, value: 100n, txIndex: 0, blockTime: null, registeredForDustGeneration: false }],
+        created: [{ intentHash: mock.rows[1]!.intentHash, outputNo: mock.rows[1]!.outputNo, tokenType: NIGHT, value: 40n, txIndex: 0, blockTime: null, registeredForDustGeneration: false }],
       },
     ]);
     // A height with no change of the address: a frame with no message.
@@ -363,7 +394,7 @@ describe("a frame of unshielded.changes", () => {
     expect(wallet.state.hash).toBe(mock.hash(8));
     expect(wallet.state.outputs[0]).toMatchObject({ intentHash: a.intentHash, spentHeight: 8, spentTxIndex: 0, blockTime: blockTime(3) });
     // A row a frame brought: the frame's height, no block time.
-    expect(wallet.state.outputs[2]).toEqual({ intentHash: mock.rows[2]!.intentHash, outputNo: mock.rows[2]!.outputNo, tokenType: NIGHT, value: 60n, height: 8, txIndex: 0, blockTime: null, spentHeight: null, spentTxIndex: null });
+    expect(wallet.state.outputs[2]).toEqual({ intentHash: mock.rows[2]!.intentHash, outputNo: mock.rows[2]!.outputNo, tokenType: NIGHT, value: 60n, height: 8, txIndex: 0, blockTime: null, spentHeight: null, spentTxIndex: null, registeredForDustGeneration: false });
     expect(balancesOf(wallet)).toEqual({ [NIGHT]: 40n + 60n, [OTHER_TOKEN]: 3n });
     // The same frame again changes nothing; a height with no message moves the height alone.
     expect(apply(spending)).toEqual({ outcome: "already held", changed: 0 });
