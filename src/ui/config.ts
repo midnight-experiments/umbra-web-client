@@ -53,6 +53,10 @@ export interface Config {
 declare const __UMBRA_SERVER__: string;
 declare const __PROOF_SERVER__: string;
 declare const __MIDNIGHT_NODE__: string;
+/** The network a build was made for (`UMBRA_NETWORK`), empty for Preprod. */
+declare const __NETWORK__: string;
+/** A build for a host that only serves files (`npm run build:static`): it has no proxy paths for the addresses given. */
+declare const __STATIC__: boolean;
 /** This page's own paths to the three, which the dev server forwards: for a server that does not answer a page on another origin. */
 export const PROXY = {
   server: `${location.origin}/umbra`,
@@ -62,10 +66,13 @@ export const PROXY = {
 };
 
 const CONFIG_KEY = "umbra-wallet-config";
+/** The network a wallet starts on: the one the build names when the page knows it, else Preprod. */
+export const defaultNetwork = (named: string): string => (Object.hasOwn(NETWORKS, named) ? named : "preprod");
+
 export const defaultConfig = (): Config => ({
-  server: defaultAddress(__UMBRA_SERVER__, PROXY.server, PUBLIC_SERVER),
-  network: "preprod",
-  genesis: NETWORKS.preprod!.genesis,
+  server: defaultAddress(__UMBRA_SERVER__, PROXY.server, PUBLIC_SERVER, __STATIC__),
+  network: defaultNetwork(__NETWORK__),
+  genesis: NETWORKS[defaultNetwork(__NETWORK__)]!.genesis,
   startDate: "",
   padding: "pow2",
   scanner: "auto",
@@ -76,12 +83,12 @@ export const defaultConfig = (): Config => ({
   // A transfer is proved in this page. A proof server is a second choice: there is no public one, so its default is
   // the page's own path to the user's.
   proving: "page",
-  prover: defaultAddress(__PROOF_SERVER__, PROXY.prover),
+  prover: defaultAddress(__PROOF_SERVER__, PROXY.prover, undefined, __STATIC__),
   // The public source of the proving material answers no page on another origin: this page's own path to it.
   material: PROXY.material,
   threads: 0,
   pageRows: MAX_ROWS,
-  node: defaultAddress(__MIDNIGHT_NODE__, PROXY.node, PUBLIC_NODE),
+  node: defaultAddress(__MIDNIGHT_NODE__, PROXY.node, PUBLIC_NODE, __STATIC__),
 });
 
 export function loadConfig(): Config {

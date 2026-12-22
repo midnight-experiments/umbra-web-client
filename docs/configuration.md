@@ -24,7 +24,7 @@ secret.
 | Follow new heights | On | The server's WebSocket of new heights, while the page is open |
 | Blocks to wait before reading what the scan found | 0 | The delay before an update reads privately what it found; 0 reads it at once |
 
-A default is the address the dev server was started with (`UMBRA_SERVER`, `MIDNIGHT_NODE`, `PROOF_SERVER`) when one was
-given. Logout, in Config under "This wallet", asks first, stops what runs with no server waited for, and deletes the
+A default is the address the dev server or the build was started with (`UMBRA_SERVER`, `MIDNIGHT_NODE`,
+`PROOF_SERVER`) when one was given, and the network `UMBRA_NETWORK` names ([running.md](running.md)). Logout, in Config under "This wallet", asks first, stops what runs with no server waited for, and deletes the
 wallet's key from the page and everything synced for it from the browser; the settings stay. It waits while a transfer
 is being submitted.

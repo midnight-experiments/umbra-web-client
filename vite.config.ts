@@ -60,6 +60,12 @@ const define = {
   __UMBRA_SERVER__: JSON.stringify(process.env.UMBRA_SERVER ?? ""),
   __PROOF_SERVER__: JSON.stringify(process.env.PROOF_SERVER ?? ""),
   __MIDNIGHT_NODE__: JSON.stringify(process.env.MIDNIGHT_NODE ?? ""),
+  // The network Config starts on (preprod, preview, mainnet, undeployed); none named is Preprod. A network other
+  // than Preprod has no public server or node here: UMBRA_SERVER and MIDNIGHT_NODE name them.
+  __NETWORK__: JSON.stringify(process.env.UMBRA_NETWORK ?? ""),
+  // Set by `npm run build:static`: a host that only serves files forwards nothing, so the addresses given are
+  // Config's defaults as they are.
+  __STATIC__: JSON.stringify(process.env.UMBRA_STATIC === "1"),
 };
 
 const page = (name: string): string => fileURLToPath(new URL(name, import.meta.url));
