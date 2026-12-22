@@ -44,6 +44,8 @@ export class WorkerWallet implements ConnectorWallet {
   #syncing: Promise<void> | undefined;
   /** Why the last sync failed; empty when it passed or none ran. */
   #syncFailure = "";
+  #registering = false;
+  #registerProblem = "";
   /** Rises at each logout: what an earlier wallet's requests bring changes nothing. */
   #session = 0;
 
@@ -83,6 +85,66 @@ export class WorkerWallet implements ConnectorWallet {
   /** The Dust chains the open wallet holds as of its last state; null while none is open or without a Dust key. */
   get dustChains(): number | null {
     return this.#state?.view.dust?.chains.length ?? null;
+  }
+
+  /** The open wallet as its last state showed it; undefined while none is open. */
+  get shown(): WalletView | undefined {
+    return this.#state?.view;
+  }
+
+  /** A state the worker sent by itself, while it follows new heights: what the page shows moves with it. */
+  noteState(state: State): void {
+    if (this.#state === undefined || state.view.walletId !== this.#state.view.walletId) return;
+    this.#state = state;
+    this.#options.onChange?.();
+  }
+
+  /** Whether a registration of Night for Dust is under way, and why the last one ended before its submission. */
+  get registering(): boolean {
+    return this.#registering;
+  }
+
+  get registerProblem(): string {
+    return this.#registerProblem;
+  }
+
+  /**
+   * Registers the wallet's Night that generates no Dust, for whoever looks into the frame; the worker's
+   * `register-steps` follow it. A sync follows a registration the node took, to find the new Dust.
+   */
+  registerNight(): void {
+    if (!this.isOpen || this.#registering) return;
+    const session = this.#session;
+    this.#registering = true;
+    this.#registerProblem = "";
+    this.#options.onChange?.();
+    void (async () => {
+      let sent = false;
+      try {
+        if (this.#syncing !== undefined) await this.#syncing;
+        const state = (await this.#worker.ask({ method: "register-night" })).state;
+        if (session !== this.#session) return;
+        this.#state = state ?? this.#state;
+        const record = state?.view.send.sent.findLast((t) => t.registration === true);
+        if (record?.status === "refused" || record?.error !== undefined) this.#registerProblem = `The node did not take the registration: ${record.error ?? "refused"}.`;
+        else sent = true;
+      } catch (error) {
+        if (session === this.#session) this.#registerProblem = message(error);
+      } finally {
+        if (session === this.#session) {
+          this.#registering = false;
+          if (sent && this.#syncing === undefined) this.#startSync();
+          this.#options.onChange?.();
+        }
+      }
+    })();
+  }
+
+  /** Syncs again, unless a sync runs or no wallet is open. */
+  resync(): void {
+    if (!this.isOpen || this.#syncing !== undefined) return;
+    this.#startSync();
+    this.#options.onChange?.();
   }
 
   open(): Promise<void> {
@@ -265,6 +327,8 @@ export class WorkerWallet implements ConnectorWallet {
     this.#state = undefined;
     this.#syncing = undefined;
     this.#syncFailure = "";
+    this.#registering = false;
+    this.#registerProblem = "";
     this.#worker = this.#options.start();
     this.#options.onChange?.();
     if (walletId !== undefined) await deleteStoredWallet(walletId);

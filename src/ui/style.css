@@ -1369,3 +1369,59 @@ dialog.confirm .actions button {
   min-height: 1.4em;
   margin: var(--space-3) 0 0;
 }
+
+/* ── the connector page's view of an open wallet ─────────────────────────────────────────────────────────────── */
+/* Above the screen's own line about the sync, which comes first in the document. */
+.home {
+  display: grid;
+  gap: var(--space-4);
+  order: -1;
+}
+.home:empty {
+  display: none;
+}
+.home-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+.home-row + .home-row,
+.home-row + .home-none {
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+.home-none {
+  padding: var(--space-3) 0;
+}
+.home-address {
+  padding: var(--space-4) 0 0;
+}
+.home-address p {
+  margin: var(--space-1) 0 var(--space-2);
+}
+.home-address .actions {
+  margin-top: var(--space-2);
+}
+
+/* Under the Night balance: the button that registers Night for Dust, with what it says before and after. */
+.home-register {
+  display: grid;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+.home-register p {
+  margin: 0;
+}
+
+/* The steps of a registration of Night for Dust. */
+.home-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.home-steps .step-mark {
+  display: inline-block;
+  width: 1.2em;
+}

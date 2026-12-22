@@ -45,3 +45,14 @@ each file checked, and the page's three headers in `dist/_headers`, the form Clo
 and Netlify read. The page's prover then works there with nothing forwarded. A browser reads the material only when
 its user asks for it, in Send's review or in Details. The public server answers a page from that host only once its
 `apiCorsOrigins` allows the host's origin.
+
+**A build for another network or other servers** names them, and they become Config's defaults. A static build calls
+them as given, since its host forwards nothing:
+
+```sh
+UMBRA_NETWORK=preview UMBRA_SERVER=https://<umbradb> MIDNIGHT_NODE=wss://<node> PROOF_SERVER=https://<proof server> npm run build:static
+```
+
+`UMBRA_NETWORK` is `preprod` (the default), `preview`, `mainnet` or `undeployed`. The UmbraDB server must serve
+`mod-shielded`, `mod-dust` and `mod-unshielded` for that network and allow the page's origin. A browser that
+already holds settings keeps them: "Restore Default Settings" in Config takes the build's.

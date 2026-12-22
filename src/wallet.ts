@@ -49,11 +49,13 @@ import { dustLocalState, feeChains } from "./send/dust.js";
 import { Holds } from "./send/holds.js";
 import { checkWellFormed, type ProofCall, proofServer } from "./send/prove.js";
 import { chooseCoins, decodeShieldedAddress, spendable } from "./send/shielded.js";
+import { finishRegistration, generatedBy, idleNight, NIGHT, NightTooYoung, registration, REGISTRATION_INPUTS } from "./send/register.js";
 import { chooseOutputs, decodeUnshieldedAddress } from "./send/unshielded.js";
-import { expiredReason, NodeRefusal, type Submission, submitTransaction, withNode, WouldRefuse } from "./send/node.js";
+import { expiredReason, nodeVerdict, NodeRefusal, type Submission, submitTransaction, withNode, WouldRefuse } from "./send/node.js";
 import {
   draftTransfer,
   failureText,
+  INTENT_TTL_MS,
   type PreparedTransfer,
   stillGood,
   submitPrepared,
@@ -102,6 +104,8 @@ export interface SentTransfer {
   readonly at: string;
   /** Absent in a record of a shielded transfer. */
   readonly kind?: "shielded" | "unshielded";
+  /** A registration of Night for Dust: the Night it spends is paid back to this wallet, and no Dust chain pays its fee. */
+  readonly registration?: true;
   readonly type: string;
   readonly amount: string;
   readonly to: string;
@@ -139,6 +143,8 @@ interface SavedReports {
 
 /** How old the last sync may be for a transfer to be prepared from it without syncing again. */
 const SYNC_FRESH_MS = 3 * 60 * 1000;
+/** How old the last sync may be for a registration of Night to be dated at its time without syncing again. */
+const REGISTER_FRESH_MS = 15_000;
 /** How many times a transfer is built: once, and again after each of two expired roots. */
 const SEND_BUILDS = 3;
 /** Why a transfer whose Dust spend's time passed before its submission is built again, in the node's own reason's words. */
@@ -397,6 +403,13 @@ export interface WalletView {
     readonly inStep: boolean;
     readonly lastRead: (UnshieldedRead & { readonly at: string }) | null;
   } | null;
+  /**
+   * The wallet's Night that generates no Dust, which a registration would make generate it: how many outputs, their
+   * sum in base units, the specks the one that generated most would have generated at the last Dust sync's time (what
+   * a registration's fee is taken from), and how many more Night outputs the next sync has to settle. Null when it
+   * cannot be told: no unshielded or Dust key, or no sync of both yet.
+   */
+  readonly idleNight: { readonly outputs: number; readonly value: string; readonly generated: string; readonly later: number; readonly registering: boolean } | null;
   readonly parameters: Record<string, unknown> | null;
   /**
    * Sending: where it proves and submits, the transfer under review (its checks running, failed, or passed and
@@ -542,6 +555,8 @@ export class Wallet {
   #syncedAt: number | undefined;
   #prefix: string;
   #syncing: Promise<SyncReport> | undefined;
+  /** Whether a registration of Night for Dust is under way. */
+  #registering = false;
   /** The wallet's work on its files, one at a time: a sync, the topic's tail reads, a step. */
   #queue: Promise<unknown> = Promise.resolve();
   #follow: Follow | undefined;
@@ -1529,6 +1544,175 @@ export class Wallet {
     return record;
   }
 
+  /** The view's figures of the Night that generates no Dust. */
+  #idleNight(): WalletView["idleNight"] {
+    const { ledger } = this.platform;
+    if (this.unshielded === undefined || this.dust === undefined || this.keys.dustPublicKey === undefined) return null;
+    const idle = idleNight(ledger, this.unshielded, this.dust, this.filesAt.dust);
+    const manifest = this.dust.state.manifest;
+    if (idle === undefined || manifest === null) return null;
+    const at = new Date(manifest.blockTime);
+    const parameters = dustParameters(ledger, manifest);
+    const generated = idle.outputs.reduce((most, o) => {
+      const value = generatedBy(ledger, this.keys.dustPublicKey!, o, at, parameters);
+      return value > most ? value : most;
+    }, 0n);
+    return { outputs: idle.outputs.length, value: idle.outputs.reduce((sum, o) => sum + o.value, 0n).toString(), generated: generated.toString(), later: idle.later, registering: this.#registering };
+  }
+
+  /**
+   * Registers the wallet's Night that generates no Dust (`./send/register.ts`): a sync unless one just ended, the
+   * transaction built and signed, the node's verdict asked without submitting, then the submission,
+   * followed to finality. The outputs it spends are marked from the moment the node takes it. Its record is kept with
+   * the transfers'. Throws `TransferFailure`, whose message is the whole text, when it ends before the submission.
+   */
+  async registerNight(onStep?: (steps: readonly TransferStep[]) => void, onStatus?: (status: string) => void): Promise<SentTransfer> {
+    const { ledger } = this.platform;
+    const nodeUrl = this.node;
+    if (nodeUrl === undefined) throw new TransferFailure("No node is set: a registration cannot be submitted.");
+    if (this.#registering) throw new TransferFailure("A registration is already under way.");
+    this.#registering = true;
+    const steps: TransferStep[] = [];
+    const put = (entry: TransferStep): void => {
+      const at = steps.findIndex((s) => s.step === entry.step);
+      if (at < 0) steps.push(entry);
+      else steps[at] = entry;
+      onStep?.(steps.map((s) => ({ ...s })));
+    };
+    const step = async <T>(name: string, body: () => T | Promise<T>, note: (value: T) => string): Promise<T> => {
+      put({ step: name, state: "running", ms: 0, note: "" });
+      const started = this.platform.now();
+      try {
+        const value = await body();
+        put({ step: name, state: "done", ms: this.platform.now() - started, note: note(value) });
+        return value;
+      } catch (error) {
+        put({ step: name, state: "failed", ms: this.platform.now() - started, note: "" });
+        throw error;
+      }
+    };
+    const dustFigure = (specks: bigint): string => (Number(specks / 10n ** 9n) / 1e6).toFixed(6);
+    try {
+      if (this.#syncing !== undefined) await this.#syncing;
+      // The fee is taken from what the Night generated up to the last Dust sync's time: a sync first, unless one just ended.
+      if (this.#syncedAt === undefined || Date.now() - this.#syncedAt > REGISTER_FRESH_MS || typeof this.parameters?.parameters !== "string") {
+        await step(
+          "Sync",
+          async () => {
+            const report = await this.sync();
+            if (report.error !== undefined) throw new Error(report.error);
+          },
+          () => "the wallet's Night and the time its Dust is counted to",
+        );
+      }
+      const built = await step(
+        "Night and signature",
+        () => {
+          const unshielded = this.unshielded;
+          const dust = this.dust;
+          if (unshielded === undefined) throw new Error("the wallet has no unshielded key: it was opened from a Zswap seed");
+          if (dust === undefined) throw new Error("the wallet has no Dust key");
+          if (unshielded.problem != null) throw new Error(`the unshielded outputs could not be read: ${unshielded.problem}`);
+          const idle = idleNight(ledger, unshielded, dust, this.filesAt.dust);
+          const manifest = dust.state.manifest;
+          if (idle === undefined || manifest === null) throw new Error("the wallet's Night and Dust are not synced yet");
+          if (idle.outputs.length === 0) throw new Error(idle.later > 0 ? "the wallet's Dust sync has not reached its newest Night yet: sync again" : "all of the wallet's Night already generates Dust");
+          if (typeof this.parameters?.parameters !== "string") throw new Error("the server gave no ledger parameters: the fee cannot be priced");
+          const parameters = ledger.LedgerParameters.deserialize(fromHex(this.parameters.parameters.replace(/^0x/, "")));
+          const ctime = new Date(manifest.blockTime);
+          const ttl = new Date(Date.now() + INTENT_TTL_MS);
+          const graceEnd = ctime.getTime() + Number(parameters.dust.dustGracePeriodSeconds) * 1000;
+          // A minute in hand for the block.
+          if (Date.now() > graceEnd - 60_000) throw new Error(`the wallet's Dust sync is of ${ctime.toISOString()}, too old for the chain to take a registration dated then: sync again`);
+          const outputs = idle.outputs.slice(0, REGISTRATION_INPUTS);
+          return { ...registration(ledger, this.keys, { network: this.network, outputs, ttl, ctime, parameters }), outputs, goodUntil: new Date(Math.min(graceEnd, ttl.getTime())) };
+        },
+        (b) => `${b.outputs.length} output${b.outputs.length === 1 ? "" : "s"} paid back to this wallet; fee ${dustFigure(b.fee)} DUST of the ${dustFigure(b.generated)} the Night generated`,
+      );
+      const finished = await finishRegistration(ledger, built.transaction);
+      const bytes = finished.serialize();
+      const hash = finished.transactionHash();
+      await step(
+        "Node's verdict",
+        () =>
+          withNode(this.platform.openSocket, nodeUrl, async (node) => {
+            const refusal = await nodeVerdict(node, bytes);
+            if (refusal !== undefined) throw new WouldRefuse(refusal);
+          }),
+        () => "the node would take it now (asked without submitting)",
+      );
+
+      const record: SentTransfer = {
+        hash,
+        at: new Date().toISOString(),
+        kind: "unshielded",
+        registration: true,
+        type: NIGHT,
+        amount: built.total.toString(),
+        to: addressesOf(this.keys, this.network).unshielded ?? "",
+        fee: built.fee.toString(),
+        goodUntil: built.goodUntil.toISOString(),
+        status: "unknown",
+        positions: [],
+        outputs: built.outputs.map(outputKey),
+        change: null,
+      };
+      const spent = new Set(record.outputs);
+      const mark = (to: string | undefined): void => {
+        for (const output of this.unshielded?.state.outputs ?? []) if (spent.has(outputKey(output))) to === undefined ? delete output.sentIn : (output.sentIn = to);
+      };
+      const started = this.platform.now();
+      const submit = (state: TransferStep["state"], note: string): void => put({ step: "Submit", state, ms: state === "running" ? 0 : this.platform.now() - started, note });
+      submit("running", "");
+      let taken = false;
+      try {
+        const sent = await withNode(this.platform.openSocket, nodeUrl, (node, answered) =>
+          submitTransaction(node, bytes, {
+            now: this.platform.now,
+            onStatus: (status) => {
+              answered();
+              if (!taken) {
+                taken = true;
+                record.status = "submitted";
+                mark(hash);
+              }
+              submit("running", status);
+              onStatus?.(status);
+            },
+          }),
+        );
+        record.status = sent.finalized !== null ? "finalized" : sent.inBlock !== null ? "in block" : "submitted";
+        if (sent.inBlock !== null) record.inBlock = sent.inBlock;
+        if (sent.finalized !== null) record.finalized = sent.finalized;
+        if (sent.toInBlockMs !== null) record.toInBlockMs = sent.toInBlockMs;
+        if (sent.toFinalizedMs !== null) record.toFinalizedMs = sent.toFinalizedMs;
+        submit("done", sent.finalized !== null ? `finalized at height ${sent.finalized.height.toLocaleString("en-US")}` : sent.inBlock !== null ? `in block ${sent.inBlock.height.toLocaleString("en-US")}, not finalized yet` : "the node took it; no block yet");
+      } catch (e) {
+        record.error = e instanceof Error ? e.message : String(e);
+        // The node's own refusal, or its report that it dropped the transaction: nothing was spent.
+        if (e instanceof NodeRefusal || /reports the transaction as (invalid|dropped|usurped)/.test(record.error)) {
+          record.status = "refused";
+          mark(undefined);
+        }
+        submit("failed", "");
+      }
+      this.transfers.push(record);
+      await this.platform.storage.set(`${this.#prefix}/transfers`, this.transfers);
+      await this.unshielded?.save();
+      return record;
+    } catch (e) {
+      if (e instanceof TransferFailure) throw e;
+      if (e instanceof NightTooYoung) {
+        const wait = e.seconds === null ? "It can never generate that much: more Night is needed." : `Try again in about ${e.seconds < 90 ? `${e.seconds} seconds` : `${Math.ceil(e.seconds / 60)} minutes`}.`;
+        throw new TransferFailure(`This Night has generated ${dustFigure(e.generated)} DUST so far and the registration's fee is ${dustFigure(e.fee)} DUST. ${wait} Nothing was submitted.`);
+      }
+      if (e instanceof WouldRefuse) throw new TransferFailure(`The node would refuse the registration (${e.verdict}). Nothing was submitted.`);
+      throw new TransferFailure(`The registration could not be made: ${e instanceof Error ? e.message : String(e)}. Nothing was submitted.`);
+    } finally {
+      this.#registering = false;
+    }
+  }
+
   /**
    * After a sync: a sent transfer whose coins are spent is settled; one the chain can no longer take frees its coins.
    * What was found is written in the record, the first finding only (a chain still marked after its coins were seen
@@ -1686,6 +1870,7 @@ export class Wallet {
       },
       dust,
       unshielded,
+      idleNight: this.#idleNight(),
       parameters: this.parameters,
       send: {
         prover: this.prover ?? null,
@@ -2076,6 +2261,8 @@ class Follow {
       // change of this address is saved with the files.
       if (changed > 0) void this.wallet.unshieldedChanged().catch(() => undefined).finally(() => this.onChange());
       else this.#saveSoon();
+      // A frame's new output has no block time, which a registration of Night for Dust counts from: the routes give it.
+      if (half.timeless().length > 0 && !this.wallet.unshieldedBusy) void this.wallet.readUnshielded();
       return;
     }
     if (outcome === "already held") return;

@@ -23,5 +23,8 @@ describe("an address's default in Config", () => {
   it("is the page's proxy for a given address on another machine, or one that is no address", () => {
     expect(defaultAddress("ws://192.168.1.20:9944", proxy, PUBLIC_NODE)).toBe(proxy);
     expect(defaultAddress("not an address", proxy, PUBLIC_SERVER)).toBe(proxy);
+    // A build for a host that only serves files has no proxy: the address given is the default as it is.
+    expect(defaultAddress("https://preview.umbradb.example", proxy, PUBLIC_SERVER, true)).toBe("https://preview.umbradb.example");
+    expect(defaultAddress("", proxy, PUBLIC_SERVER, true)).toBe(PUBLIC_SERVER);
   });
 });
