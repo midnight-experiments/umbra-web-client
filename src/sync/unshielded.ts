@@ -57,7 +57,14 @@ export type FrameOutcome = "applied" | "already held" | "gap" | "incomplete" | "
 export const outputKey = (output: { readonly intentHash: string; readonly outputNo: number }): string => `${output.intentHash}/${output.outputNo}`;
 
 const sameRow = (a: UnshieldedRow, b: UnshieldedRow): boolean =>
-  a.tokenType === b.tokenType && a.value === b.value && a.height === b.height && a.txIndex === b.txIndex && a.blockTime === b.blockTime && a.spentHeight === b.spentHeight && a.spentTxIndex === b.spentTxIndex;
+  a.tokenType === b.tokenType &&
+  a.value === b.value &&
+  a.height === b.height &&
+  a.txIndex === b.txIndex &&
+  a.blockTime === b.blockTime &&
+  a.spentHeight === b.spentHeight &&
+  a.spentTxIndex === b.spentTxIndex &&
+  a.registeredForDustGeneration === b.registeredForDustGeneration;
 
 const emptyState = (address: string): UnshieldedState => ({ format: 1, address, height: null, hash: null, outputs: [] });
 
@@ -141,8 +148,14 @@ export class UnshieldedWallet {
       }
       const held = this.state.outputs[index]!;
       if (sameRow(held, row)) continue;
-      // A row a frame brought has no block time: a route's row never takes one away.
-      this.state.outputs[index] = { ...row, blockTime: row.blockTime ?? held.blockTime, ...(held.sentIn === undefined ? {} : { sentIn: held.sentIn }) };
+      // A row a frame brought has no block time: a route's row never takes one away, nor whether it generates Dust.
+      const generates = row.registeredForDustGeneration ?? held.registeredForDustGeneration;
+      this.state.outputs[index] = {
+        ...row,
+        blockTime: row.blockTime ?? held.blockTime,
+        ...(generates === undefined ? {} : { registeredForDustGeneration: generates }),
+        ...(held.sentIn === undefined ? {} : { sentIn: held.sentIn }),
+      };
       changed++;
     }
     // By the block and the transaction that created them; rows of one transaction stay in the order they came in.
@@ -168,7 +181,20 @@ export class UnshieldedWallet {
     if (message?.incompleteResponse === true) return { outcome: "incomplete", changed: 0 };
     let changed = 0;
     if (message !== undefined) {
-      const created = message.created.map((c): UnshieldedRow => ({ intentHash: c.intentHash, outputNo: c.outputNo, tokenType: c.tokenType, value: c.value, height, txIndex: c.txIndex, blockTime: c.blockTime, spentHeight: null, spentTxIndex: null }));
+      const created = message.created.map(
+        (c): UnshieldedRow => ({
+          intentHash: c.intentHash,
+          outputNo: c.outputNo,
+          tokenType: c.tokenType,
+          value: c.value,
+          height,
+          txIndex: c.txIndex,
+          blockTime: c.blockTime,
+          spentHeight: null,
+          spentTxIndex: null,
+          ...(c.registeredForDustGeneration === undefined ? {} : { registeredForDustGeneration: c.registeredForDustGeneration }),
+        }),
+      );
       const known = new Map([...this.state.outputs, ...created].map((o) => [outputKey(o), o]));
       const spent: UnshieldedRow[] = [];
       for (const s of message.spent) {
@@ -259,6 +285,35 @@ export async function readUnshielded(client: UnshieldedClient, wallet: Unshielde
   await wallet.save();
   wallet.lastRead = { ...read, at: new Date().toISOString() };
   return read;
+}
+
+/**
+ * The block times of `wanted` rows the wallet holds without one, and whether they generate Dust where it does not know:
+ * a topic's message carries no block time, a row stored before the wallet kept the flag has none, and the changes
+ * since the synced height do not give such rows again. Read from `changes` above the height before the lowest of them
+ * (every output from genesis when that is 0), every page; only those two fields are taken. Returns how many rows it
+ * filled.
+ */
+export async function readBlockTimes(client: UnshieldedClient, wallet: UnshieldedWallet, wanted: readonly { readonly intentHash: string; readonly outputNo: number }[]): Promise<number> {
+  const keys = new Set(wanted.map(outputKey));
+  const lacks = (o: UnshieldedOutput) => keys.has(outputKey(o)) && (o.blockTime === null || o.registeredForDustGeneration === undefined);
+  const missing = wallet.state.outputs.filter(lacks);
+  if (missing.length === 0) return 0;
+  const address = wallet.addressText;
+  const lowest = Math.min(...missing.map((o) => o.height));
+  const got = await everyPage((cursor) => (lowest === 0 ? client.outputs(address, cursor) : client.changes(address, lowest - 1, cursor)));
+  const given = new Map(got.rows.map((r) => [outputKey(r), r]));
+  let filled = 0;
+  wallet.state.outputs = wallet.state.outputs.map((o) => {
+    const row = lacks(o) ? given.get(outputKey(o)) : undefined;
+    const blockTime = o.blockTime ?? row?.blockTime ?? null;
+    const generates = o.registeredForDustGeneration ?? row?.registeredForDustGeneration;
+    if (blockTime === o.blockTime && generates === o.registeredForDustGeneration) return o;
+    filled++;
+    return { ...o, blockTime, ...(generates === undefined ? {} : { registeredForDustGeneration: generates }) };
+  });
+  if (filled > 0) await wallet.save();
+  return filled;
 }
 
 export { SinceAhead };

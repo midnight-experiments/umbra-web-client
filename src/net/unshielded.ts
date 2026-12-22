@@ -44,6 +44,11 @@ export interface UnshieldedRow {
   /** The block that spent it and the transaction's index in it; both null while unspent. */
   readonly spentHeight: number | null;
   readonly spentTxIndex: number | null;
+  /**
+   * Whether the output generates Dust (its nonce is in the ledger's generation index); left out where the server gives
+   * null (it does not run `core-dust-generations`) or nothing.
+   */
+  readonly registeredForDustGeneration?: boolean;
 }
 
 /** A row of a topic's message: the output, and the index of the transaction that created or spent it in the frame's block. */
@@ -55,6 +60,8 @@ export interface UnshieldedChange {
   readonly txIndex: number;
   /** Given only by a server whose messages carry whole rows. */
   readonly blockTime: string | null;
+  /** As a row's. */
+  readonly registeredForDustGeneration?: boolean;
 }
 
 /** A message of `unshielded.changes`: one address's changes of one block. */
@@ -120,6 +127,9 @@ function amount(value: unknown): bigint | undefined {
 
 const nullable = <T>(value: unknown, read: (value: unknown) => T | undefined): T | null | undefined => (value === null || value === undefined ? null : read(value));
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+/** `registeredForDustGeneration` as a row keeps it: a boolean, or nothing for null or no field; undefined for another value. */
+const generates = (value: unknown): { readonly registeredForDustGeneration?: boolean } | undefined =>
+  value === undefined || value === null ? {} : typeof value === "boolean" ? { registeredForDustGeneration: value } : undefined;
 
 /** A row of a route's answer; undefined for one that is not of the routes' shape. */
 export function readRow(value: unknown): UnshieldedRow | undefined {
@@ -136,18 +146,20 @@ export function readRow(value: unknown): UnshieldedRow | undefined {
     spentHeight: nullable(v.spentHeight, integer),
     spentTxIndex: nullable(v.spentTxIndex, integer),
   };
-  if (Object.values(row).some((field) => field === undefined)) return undefined;
+  const flag = generates(v.registeredForDustGeneration);
+  if (Object.values(row).some((field) => field === undefined) || flag === undefined) return undefined;
   // Spent at a height and at an index, or at neither; never before it was created.
   if ((row.spentHeight === null) !== (row.spentTxIndex === null)) return undefined;
   if (row.spentHeight !== null && row.spentHeight! < row.height!) return undefined;
-  return row as UnshieldedRow;
+  return { ...row, ...flag } as UnshieldedRow;
 }
 
 function readChange(value: unknown): UnshieldedChange | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const v = value as Record<string, unknown>;
   const change = { intentHash: hex32(v.intentHash), outputNo: integer(v.outputNo), tokenType: hex32(v.tokenType), value: amount(v.value), txIndex: integer(v.txIndex), blockTime: nullable(v.blockTime, text) };
-  return Object.values(change).some((field) => field === undefined) ? undefined : (change as UnshieldedChange);
+  const flag = generates(v.registeredForDustGeneration);
+  return Object.values(change).some((field) => field === undefined) || flag === undefined ? undefined : ({ ...change, ...flag } as UnshieldedChange);
 }
 
 /** A message's value of `unshielded.changes`; undefined for one that is not of the topic's shape. */

@@ -11,13 +11,14 @@
  *   its own, does not change it.
  */
 
-import type { UnprovenIntent, UnprovenTransaction, UtxoOutput, UtxoSpend } from "@midnightntwrk/ledger-v9";
+import type { LedgerParameters, UnprovenIntent, UnprovenTransaction, UtxoOutput, UtxoSpend } from "@midnightntwrk/ledger-v9";
 import { bech32m } from "@scure/base";
 
 import { unshieldedAddressPrefix, type WalletKeys } from "../keys.js";
 import { toHex } from "../lib/bytes.js";
 import type { Ledger } from "../platform/types.js";
 import type { UnshieldedOutput } from "../sync/unshielded.js";
+import { overTheDismissLimit } from "./dust.js";
 
 /** The segment of the intent that holds the unshielded offer: where `Transaction.fromParts` puts an intent. */
 export const UNSHIELDED_SEGMENT = 1;
@@ -110,4 +111,90 @@ export function signUnshielded(ledger: Ledger, keys: WalletKeys, transaction: Un
   intents.set(segment, intent);
   transaction.intents = intents;
   return transaction;
+}
+
+/**
+ * The time `whole` (an unproved transfer, with its fee's intent) takes to dismiss and the most its size allows, when it
+ * takes longer: the ledger's own check on the proof-erased transaction, priced as the fee is (the proofs counted at
+ * their size), as the Rust library's `over_the_dismiss_limit`. Undefined when within the limit.
+ */
+function overTheLimit(whole: UnprovenTransaction, parameters: LedgerParameters): { readonly took: string; readonly allowed: string } | undefined {
+  try {
+    return overTheDismissLimit(whole.eraseProofs(), parameters);
+  } catch (error) {
+    throw new Error(`the transfer's cost cannot be computed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** A trial transfer: how many outputs it spends, whether it returns change, and its whole with its fee's intent. */
+export interface TrialTransfer {
+  readonly spent: number;
+  readonly change: boolean;
+  readonly whole: UnprovenTransaction;
+}
+
+/**
+ * The refusal of a transfer whose whole (`whole`, spending `spent` outputs of token `type`) takes longer to dismiss than
+ * the ledger allows for its size, which the node refuses (Decision 13 of spec 00105): made at the draft, before the
+ * review and the proof, in the Rust library's words (`draft_unshielded_transfer`), with the most one transfer of the
+ * token can send from `outputs`, the outputs that can be spent now. `draft` drafts a transfer of `amount` from some of
+ * them, as the transfer was drafted. Undefined when the whole is within the limit.
+ */
+export function overTheDismissLimitRefusal(
+  whole: UnprovenTransaction,
+  parameters: LedgerParameters,
+  spent: number,
+  type: string,
+  outputs: readonly UnshieldedOutput[],
+  draft: (outputs: readonly UnshieldedOutput[], amount: bigint) => TrialTransfer,
+): string | undefined {
+  const over = overTheLimit(whole, parameters);
+  if (over === undefined) return undefined;
+  const most = mostOneTransferSends(outputs, spent, parameters, draft);
+  const can =
+    most === undefined
+      ? "under the ledger's parameters in force, one transfer cannot spend even one output of this token and return change"
+      : `one transfer can send any amount up to ${amountText(type, most)}`;
+  return `spending ${spent === 1 ? "1 output" : `${spent} outputs`}, this transfer would take ${over.took} to dismiss, more than the ${over.allowed} the ledger allows for its size: ${can}`;
+}
+
+/**
+ * The most one transfer of the token can send from `outputs`, any amount up to it, as the Rust library's
+ * `most_one_transfer_sends`: what the `k` largest outputs hold, for the largest `k` below `spent` (the outputs of the
+ * transfer refused) whose transfer with change, of all but one base unit of them, is drafted within the limit (a
+ * transfer of fewer outputs, or of the same ones with no change, costs less to dismiss). Undefined when no transfer of
+ * one output with change is.
+ */
+function mostOneTransferSends(
+  outputs: readonly UnshieldedOutput[],
+  spent: number,
+  parameters: LedgerParameters,
+  draft: (outputs: readonly UnshieldedOutput[], amount: bigint) => TrialTransfer,
+): bigint | undefined {
+  // Largest first, as `chooseOutputs` takes them.
+  const largest = [...outputs].sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : a.height - b.height || a.outputNo - b.outputNo)).reverse();
+  for (let k = Math.min(spent, largest.length + 1) - 1; k >= 1; k--) {
+    const taken = largest.slice(0, k);
+    const held = taken.reduce((sum, o) => sum + o.value, 0n);
+    if (held < 2n) continue;
+    let trial: TrialTransfer;
+    try {
+      trial = draft(taken, held - 1n);
+    } catch {
+      continue;
+    }
+    if (trial.spent === k && trial.change && overTheLimit(trial.whole, parameters) === undefined) return held;
+  }
+  return undefined;
+}
+
+/**
+ * An amount as a refusal names it, as the Rust library's `amount_text`: NIGHT (the token type of 32 zero bytes) in
+ * NIGHT, with its 6 decimals; another token in base units.
+ */
+export function amountText(type: string, value: bigint): string {
+  if (!/^0+$/.test(type)) return `${value} base units`;
+  const whole = value / 1_000_000n;
+  const fraction = (value % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return fraction === "" ? `${whole} NIGHT` : `${whole}.${fraction} NIGHT`;
 }

@@ -10,10 +10,11 @@
  * - **Binding**: the proven transaction is bound, after which nothing in it can change.
  * - **The check** (as the SDK's `validateTransaction`): well-formed against a blank ledger state holding the ledger
  *   parameters in force, with balancing, signatures and limits enforced. A blank state holds no roots, so the roots
- *   the inputs state are checked only by the chain.
+ *   the inputs state are checked only by the chain. A dApp's balanced transaction is checked against a blank state
+ *   that holds the NIGHT its Dust registrations let pay a fee, at its creation times (`./balance.ts` `checkHandBack`).
  */
 
-import type { FinalizedTransaction, LedgerParameters, ProvingKeyMaterial, ProvingProvider, UnprovenTransaction } from "@midnightntwrk/ledger-v9";
+import type { FinalizedTransaction, LedgerParameters, LedgerState, ProvingKeyMaterial, ProvingProvider, UnprovenTransaction } from "@midnightntwrk/ledger-v9";
 
 import type { Ledger } from "../platform/types.js";
 
@@ -92,9 +93,18 @@ export async function proveAndBind(ledger: Ledger, provider: ProvingProvider, tr
 /**
  * The wallet SDK's own check of a finished transaction; throws the ledger's refusal. `contractProofs: false` leaves
  * contract proofs unverified: their verifier keys are in the contracts' states, which a blank state does not hold.
+ * `state` is the reference state, a blank one of `network` when none is given (`./ledger-state.ts` gives one holding
+ * unshielded outputs); its parameters are set to `parameters`.
  */
-export function checkWellFormed(ledger: Ledger, transaction: FinalizedTransaction, network: string, parameters: LedgerParameters, now: Date, options: { readonly contractProofs?: boolean } = {}): void {
-  const state = ledger.LedgerState.blank(network);
+export function checkWellFormed(
+  ledger: Ledger,
+  transaction: FinalizedTransaction,
+  network: string,
+  parameters: LedgerParameters,
+  now: Date,
+  options: { readonly contractProofs?: boolean; readonly state?: LedgerState } = {},
+): void {
+  const state = options.state ?? ledger.LedgerState.blank(network);
   state.parameters = parameters;
   const strictness = new ledger.WellFormedStrictness();
   strictness.enforceBalancing = true;

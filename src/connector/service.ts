@@ -364,9 +364,19 @@ export const makeTransfer: ConnectedHandler = async ([outputs, options], { conte
   return { tx };
 };
 
+/** The approval's fee: what the Dust the transaction carries pays of it, and what this wallet pays. */
+function feeText(review: BalanceReview): string {
+  const fee = BigInt(review.fee);
+  const carried = BigInt(review.carried);
+  if (carried === 0n) return `The fee is ${dustText(fee)} DUST, paid from this wallet.`;
+  if (carried >= fee) return `The fee is ${dustText(fee)} DUST, paid by the Dust the transaction carries: none from this wallet.`;
+  return `The fee is ${dustText(fee)} DUST: ${dustText(carried)} DUST paid by the Dust the transaction carries, ${dustText(fee - carried)} DUST from this wallet.`;
+}
+
 /**
  * A dApp's proven, unbound transaction with its Dust fee paid by an intent of its own, bound, returned unsubmitted as
- * hex without `0x` after an approval that shows what it does and costs. A refusal of the approval frees the Dust.
+ * hex without `0x` after an approval that shows what it does and costs. A refusal of the approval frees the Dust. When
+ * the Dust the transaction carries pays the whole fee, no intent is added: it is bound as it is.
  */
 export const balanceUnsealedTransaction: ConnectedHandler = async ([tx, options], { context, connection, wallet, approve }) => {
   if (typeof tx !== "string" || !/^(0x)?([0-9a-fA-F]{2})+$/.test(tx)) throw new ConnectorError("InvalidRequest", "balanceUnsealedTransaction takes a serialized transaction as hex");
@@ -376,10 +386,12 @@ export const balanceUnsealedTransaction: ConnectedHandler = async ([tx, options]
   const review = await wallet.draftBalance(fromHex(normalHex(tx)));
   try {
     await approve("Balance a transaction", [
-      `${context.origin} asks this wallet to pay the fee of a transaction it built, and to hand it back unsubmitted.`,
+      BigInt(review.carried) < BigInt(review.fee)
+        ? `${context.origin} asks this wallet to pay the fee of a transaction it built, and to hand it back unsubmitted.`
+        : `${context.origin} asks this wallet to complete a transaction it built, and to hand it back unsubmitted.`,
       ...review.deploys.map((address) => `Deploys the contract ${address}.`),
       ...review.calls.map((call) => `Calls ${call.entryPoint} on the contract ${call.address}.`),
-      `The fee is ${dustText(BigInt(review.fee))} DUST, paid from this wallet. No other token leaves this wallet or comes back to it.`,
+      `${feeText(review)} No other token leaves this wallet or comes back to it.`,
     ]);
   } catch (error) {
     await wallet.dropBalance(review.id).catch(() => undefined);

@@ -581,7 +581,7 @@ function balancingWorker(worker: StandInWorker, world: LedgerWorld): Balances {
       throw error instanceof BalanceRefusal ? new WorkerError(error.message, error.code) : error;
     }
   };
-  const source = { ledger: L, keys: world.keys, network: NETWORK, chains: (held: ReadonlySet<number>) => world.feeChains(held), localFor: () => world.dust, parameters: world.parameters, graceSeconds: world.parameters.dust.dustGracePeriodSeconds };
+  const source = { ledger: L, keys: world.keys, network: NETWORK, chains: (held: ReadonlySet<number>) => world.feeChains(held), localFor: () => world.dust, parameters: world.parameters, graceSeconds: world.parameters.dust.dustGracePeriodSeconds, outputs: [] };
   worker.answers["balance-draft"] = (request) =>
     coded(() => {
       // As the wallet does before it selects: holds whose transaction the chain took end.
@@ -634,6 +634,34 @@ describe("balanceUnsealedTransaction", () => {
     const sealedCall = L.Transaction.deserialize("signature", "proof", "binding", fromHex(balancedCall));
     expect(sealedCall.intents!.get(1)!.dustActions!.spends).toHaveLength(1);
     expect(world.apply(sealedCall).type).toBe("success");
+  });
+
+  it("says what the Dust the transaction carries pays of the fee and what this wallet pays, and adds no intent when it pays the whole fee", async () => {
+    const { api, worker, approvals } = connector();
+    const scripted = approvals as ScriptedApprovals;
+    // This wallet's Dust, and another wallet's, which the dApp's deploys spend toward their fees.
+    const world = LedgerWorld.withDust([5_000_000_000n], [5_000_000_000n]);
+    balancingWorker(worker(), world);
+    const connected = await api.connect("preprod");
+    const specks = 10n ** 15n;
+    const feeLine = () => scripted.asked.at(-1)!.lines.at(-1)!;
+
+    // A part: 0.2 DUST carried, the rest from this wallet's intent at segment 2.
+    const part = toHex((await prove(world.deploy(specks / 5n).tx)).serialize());
+    const sealed = L.Transaction.deserialize("signature", "proof", "binding", fromHex((await connected.balanceUnsealedTransaction(part)).tx));
+    const ours = sealed.intents!.get(2)!.dustActions!.spends[0]!.vFee;
+    expect(scripted.asked.at(-1)!.lines[0]).toBe(`${DAPP} asks this wallet to pay the fee of a transaction it built, and to hand it back unsubmitted.`);
+    expect(feeLine()).toBe(`The fee is ${dustText(specks / 5n + ours)} DUST: 0.2 DUST paid by the Dust the transaction carries, ${dustText(ours)} DUST from this wallet. No other token leaves this wallet or comes back to it.`);
+    expect(world.apply(sealed).type).toBe("success");
+
+    // The whole: 3 DUST carried, the deploy bound as it is.
+    const whole = toHex((await prove(world.deploy(3n * specks).tx)).serialize());
+    const alone = L.Transaction.deserialize("signature", "proof", "binding", fromHex((await connected.balanceUnsealedTransaction(whole)).tx));
+    expect([...alone.intents!.keys()]).toEqual([1]);
+    // Nothing of this wallet's pays: the request is not called a payment.
+    expect(scripted.asked.at(-1)!.lines[0]).toBe(`${DAPP} asks this wallet to complete a transaction it built, and to hand it back unsubmitted.`);
+    expect(feeLine()).toMatch(/^The fee is 1\.\d+ DUST, paid by the Dust the transaction carries: none from this wallet\. No other token leaves this wallet or comes back to it\.$/);
+    expect(world.apply(alone).type).toBe("success");
   });
 
   it("fails Rejected when the approval is refused, proves nothing and frees the Dust for the next balance", async () => {
@@ -704,7 +732,7 @@ describe("balanceUnsealedTransaction", () => {
     const { api, worker } = connector();
     const sync = deferred<Answer>();
     worker().answers.sync = () => sync.promise;
-    worker().answers["balance-draft"] = () => ({ balance: { id: "balance 1", fee: "1000000000000000", segment: 2, deploys: [], calls: [] } });
+    worker().answers["balance-draft"] = () => ({ balance: { id: "balance 1", fee: "1000000000000000", carried: "0", segment: 2, deploys: [], calls: [] } });
     worker().answers["balance-finish"] = () => ({ transaction: Uint8Array.of(0xab) });
     const connected = await api.connect("preprod");
     const balancing = connected.balanceUnsealedTransaction("00");

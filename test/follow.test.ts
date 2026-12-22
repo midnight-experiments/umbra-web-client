@@ -1,15 +1,34 @@
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+
+import * as L from "@midnightntwrk/ledger-v9";
+import { describe, expect, it, vi } from "vitest";
 
 import { fromHex, toHex } from "../src/lib/bytes.js";
 import { etagOfBytes } from "../src/lib/etag.js";
 import { parseManifest } from "../src/lib/umbradb.js";
+import { readChanges } from "../src/net/unshielded.js";
 import { nodePlatform } from "../src/platform/node.js";
 import type { Platform, SocketLike } from "../src/platform/types.js";
 import { MemoryStorage } from "../src/storage/storage.js";
+import type { Submission } from "../src/send/node.js";
+import type { PreparedTransfer, TransferReview } from "../src/send/transfer.js";
+import type { DustChain } from "../src/sync/dust.js";
+import type { UnshieldedOutput } from "../src/sync/unshielded.js";
 import { isSpent } from "../src/sync/shielded.js";
 import { readFrame, type SentTransfer, type SyncReport, Wallet } from "../src/wallet.js";
 import { vectorJson } from "./helpers.js";
+import { LedgerWorld, prove } from "./ledger-world.js";
 import { drawn, shieldedManifest, StandInModule, zeroDecodes } from "./stand-in.js";
+
+/** A node for `submitSend`: the test sets the answer; unset, the submission goes to the node as it would. */
+const node = vi.hoisted(() => ({ answer: undefined as undefined | ((onStatus?: (status: string) => void) => Promise<Submission>) }));
+vi.mock("../src/send/transfer.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/send/transfer.js")>();
+  return {
+    ...actual,
+    submitPrepared: (...args: Parameters<typeof actual.submitPrepared>) => node.answer?.(args[3]) ?? actual.submitPrepared(...args),
+  };
+});
 
 const GENESIS = "a1".repeat(32);
 
@@ -586,6 +605,62 @@ describe("one update path: what the scan finds is read after the delay, whatever
   });
 });
 
+describe("a transfer whose fee two Dust chains paid", () => {
+  const phrase = `${"abandon ".repeat(23)}art`;
+  const dustChain = (index: number): DustChain => {
+    const last = { initialValue: 1n, nonce: BigInt(70 + index), seq: 0, ctime: Date.parse("2026-12-01T00:00:00Z"), backingNight: "00".repeat(32), mtIndex: index };
+    return { index, record: new Uint8Array(64), first: last, last, steps: 0, status: "checked" };
+  };
+
+  it("marks each chain that paid once the node takes it, keeps them in the record, and a sync after the chain stopped taking it frees each", async () => {
+    const { wallet, storage } = await setup(9, 9, 0, { secret: phrase, dust: true });
+    try {
+      // A proof server is set: the in-page prover's material is not needed to submit.
+      Object.assign(wallet, { prover: "http://127.0.0.1:1" });
+      wallet.dust!.state.chains = [dustChain(3), dustChain(5), dustChain(8)];
+      const goodUntil = new Date(Date.now() + 3_600_000).toISOString();
+      const review = { kind: "shielded", type: "00".repeat(32), amount: "1", to: "mn_shield-addr_test1", fee: "1", change: null, goodUntil, steps: [] } as unknown as TransferReview;
+      wallet.prepared = { review, hash: "dd".repeat(32), bytes: new Uint8Array(0), positions: [], outputs: [], chains: [3, 5] } satisfies PreparedTransfer;
+      const marked: (string | undefined)[][] = [];
+      node.answer = async (onStatus) => {
+        onStatus?.("ready");
+        marked.push(wallet.dust!.state.chains.map((c) => c.sentIn));
+        return { inBlock: null, finalized: { hash: "ee".repeat(32), height: 10 }, toInBlockMs: null, toFinalizedMs: 1 };
+      };
+      const record = await wallet.submitSend();
+      // From the node's first status: both chains that paid, and not the third.
+      expect(marked).toEqual([["dd".repeat(32), "dd".repeat(32), undefined]]);
+      expect(record.feeChains).toEqual([3, 5]);
+      const key = (await storage.keys("wallet/")).find((k) => k.endsWith("/transfers"))!;
+      expect((await storage.get<SentTransfer[]>(key))!.map((t) => t.feeChains)).toEqual([[3, 5]]);
+
+      // A sync after the chain stopped taking it: no coin of it was seen spent, and both chains are free again.
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(goodUntil) + 1000 });
+      expect((await wallet.sync()).error).toBeUndefined();
+      expect(wallet.dust!.state.chains.map((c) => c.sentIn)).toEqual([undefined, undefined, undefined]);
+      expect(wallet.transfers.map((t) => t.settled)).toEqual(["expired"]);
+    } finally {
+      vi.useRealTimers();
+      node.answer = undefined;
+      wallet.close();
+    }
+  });
+
+  it("reads a record stored when a fee took one chain as a list of one", async () => {
+    const { wallet, storage, platform } = await setup(9, 9, 0);
+    try {
+      const prefix = `wallet/${wallet.keys.walletId}/${createHash("sha256").update("http://stand-in").digest("hex").slice(0, 12)}`;
+      const stored = { hash: "aa", at: "2026-12-01T00:00:00.000Z", type: "00".repeat(32), amount: "1", to: "mn_shield-addr_test1", fee: "1", feeChain: 7, goodUntil: "2026-12-01T01:00:00.000Z", status: "finalized", positions: [1], change: null };
+      await storage.set(`${prefix}/transfers`, [stored, { ...stored, hash: "bb", feeChains: [4, 2] }, { ...stored, hash: "cc", feeChain: undefined }]);
+      const again = await Wallet.withKeys(platform, "http://stand-in", wallet.keys, { expectedGenesis: GENESIS });
+      expect(again.transfers.map((t) => t.feeChains)).toEqual([[7], [4, 2], undefined]);
+      expect(again.transfers.some((t) => "feeChain" in t)).toBe(false);
+    } finally {
+      wallet.close();
+    }
+  });
+});
+
 describe("the names a wallet sends: its topics and the ledger parameters' route", () => {
   const phrase = `${"abandon ".repeat(23)}art`;
 
@@ -633,3 +708,281 @@ describe("the names a wallet sends: its topics and the ledger parameters' route"
   });
 });
 
+/** The stand-in's fetch, answering `/chain/parameters` with Preprod's answer as recorded. */
+const withParameters = (inner: typeof fetch) => {
+  const answer = (vectorJson("parameters/parameters.json") as { answers: { network: string; ledger: string; answer: Record<string, unknown> }[] }).answers.find((a) => a.network === "preprod" && a.ledger === "v9")!.answer;
+  return (async (input: RequestInfo | URL, init?: RequestInit) =>
+    new URL(String(input)).pathname === "/chain/parameters" ? new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } }) : inner(input, init)) as typeof fetch;
+};
+
+describe("a dApp's transaction whose own Dust pays its fee, through the wallet", () => {
+  it("is balanced by a wallet with no Dust and no prover of its own: no chain taken, nothing proved, the transaction bound as it is; one that needs a chain is refused as before", async () => {
+    const { wallet, platform } = await setup(9, 9, 0, { wrap: withParameters });
+    // Another wallet's Dust, which the dApp's deploy spends toward its fee.
+    const world = LedgerWorld.withDust([], [5_000_000_000n]);
+    // The finished transaction is checked at the clock's time: the clock is the world's.
+    vi.useFakeTimers({ toFake: ["Date"], now: world.time });
+    try {
+      expect({ dust: wallet.dust, prover: platform.prover }).toEqual({ dust: undefined, prover: undefined });
+      expect((await wallet.sync()).error).toBeUndefined();
+      const carries = 50n * 10n ** 15n;
+      const review = await wallet.draftBalance((await prove(world.deploy(carries).tx)).serialize());
+      expect({ carried: review.carried, segment: review.segment }).toEqual({ carried: review.fee, segment: undefined });
+      const back = L.Transaction.deserialize("signature", "proof", "binding", await wallet.finishBalance(review.id));
+      expect([...back.intents!.keys()]).toEqual([1]);
+      expect(back.intents!.get(1)!.dustActions!.spends.map((s) => s.vFee)).toEqual([carries]);
+      expect(world.apply(back).type).toBe("success");
+
+      const bare = (await prove(world.deploy().tx)).serialize();
+      await expect(wallet.draftBalance(bare)).rejects.toMatchObject({ code: "InternalError", message: "the wallet has no Dust key: it cannot pay a fee" });
+    } finally {
+      vi.useRealTimers();
+      wallet.close();
+    }
+  });
+});
+
+describe("a dApp's transaction registering this wallet's NIGHT with a fee allowance, on a server that may not say which NIGHT generates Dust (Decision 11)", () => {
+  it("is refused InvalidRequest at the draft when the server's rows give no flag, with nothing held, proved or asked for, InternalError when the read for the flag fails; with the flag it drafts and goes back; a row that loses its flag after the draft is counted 0 by the check", async () => {
+    const server = { height: 0, rows: [] as UnshieldedOutput[] };
+    const asked: string[] = [];
+    let failChanges = false;
+    const json = (r: UnshieldedOutput) => ({ ...r, intentHash: `0x${r.intentHash}`, tokenType: `0x${r.tokenType}`, value: r.value.toString() });
+    const page = (rows: UnshieldedOutput[]) =>
+      new Response(JSON.stringify({ height: server.height, hash: `0x${"22".repeat(32)}`, outputs: rows.map(json), nextCursor: null }), { status: 200, headers: { "content-type": "application/json" } });
+    const withRoutes = (inner: typeof fetch) =>
+      (async (request: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(request));
+        if (url.pathname === "/unshielded/outputs") {
+          asked.push("outputs");
+          return page(server.rows);
+        }
+        if (url.pathname !== "/unshielded/changes") return inner(request, init);
+        asked.push(`changes since=${url.searchParams.get("since")}`);
+        if (failChanges) return new Response(JSON.stringify({ code: "internal", message: "the stand-in fails this call" }), { status: 500, headers: { "content-type": "application/json" } });
+        return page(server.rows.filter((r) => r.height > Number(url.searchParams.get("since"))));
+      }) as typeof fetch;
+    const { wallet, platform } = await setup(9, 9, 0, { secret: `${"abandon ".repeat(23)}art`, wrap: (inner) => withRoutes(withParameters(inner)) });
+    const world = LedgerWorld.withDust([]);
+    vi.useFakeTimers({ toFake: ["Date"], now: world.time });
+    try {
+      const own = { tag: "schnorr", value: toHex(wallet.keys.unshieldedSigningKey!) } as L.SigningKey;
+      world.time = new Date(world.time.getTime() + 700);
+      const received = world.receiveNight(L.signatureVerifyingKey(own), 5_000_000_000n);
+      // The server has the NIGHT's block, and no `core-dust-generations`: its rows carry no flag.
+      server.height = 1;
+      server.rows = [received.row];
+      expect(received.row.registeredForDustGeneration).toBeUndefined();
+      expect((await wallet.sync()).error).toBeUndefined();
+      expect(wallet.unshielded!.state.outputs.map((o) => o.registeredForDustGeneration)).toEqual([undefined]);
+      world.step(3600);
+      vi.setSystemTime(world.time);
+      const allowance = world.generated([{ value: 5_000_000_000n, ctime: new Date(received.row.blockTime!) }], world.time);
+      const deploy = (await prove(world.registeringDeploy(own, [received.spend], allowance).tx)).serialize();
+
+      // The sync before the draft (the last is an hour old), then the rows read again for the flag; the server still
+      // gives none: refused, before anything is held.
+      const from = asked.length;
+      await expect(wallet.draftBalance(deploy)).rejects.toThrow(
+        expect.objectContaining({ code: "InvalidRequest", message: "the server does not say which NIGHT already generates Dust, so this transaction's fee allowance cannot be checked" }),
+      );
+      expect(asked.slice(from).at(-1)).toBe("changes since=0");
+      expect({ chains: [...wallet.holds.chains()], positions: [...wallet.holds.positions()], prover: platform.prover }).toEqual({ chains: [], positions: [], prover: undefined });
+
+      // When the read for the flag fails, whether the server would give one is not known: refused with the failure.
+      failChanges = true;
+      await expect(wallet.draftBalance(deploy)).rejects.toThrow(
+        expect.objectContaining({ code: "InternalError", message: expect.stringMatching(/^whether this wallet's NIGHT the transaction registers already generates Dust could not be read: .*the stand-in fails this call/) }),
+      );
+      failChanges = false;
+
+      // The same transaction on a server that gives the flag (false: the NIGHT does not generate yet) drafts and goes back.
+      server.rows = [{ ...received.row, registeredForDustGeneration: false }];
+      const review = await wallet.draftBalance(deploy);
+      expect(wallet.unshielded!.state.outputs.map((o) => o.registeredForDustGeneration)).toEqual([false]);
+      const back = L.Transaction.deserialize("signature", "proof", "binding", await wallet.finishBalance(review.id));
+      expect(back.intents!.get(1)!.dustActions!.registrations.map((r) => r.allowFeePayment)).toEqual([allowance]);
+      expect(world.apply(back).type).toBe("success");
+
+      // NIGHT the server's rows do not hold at the draft counts 0: its allowance is more than it generated, refused at the
+      // draft, before anything is held (Decision 10).
+      const later = world.receiveNight(L.signatureVerifyingKey(own), 5_000_000_000n);
+      world.step(3600);
+      vi.setSystemTime(world.time);
+      const laterAllowance = world.generated([{ value: 5_000_000_000n, ctime: new Date(later.row.blockTime!) }], world.time);
+      const laterDeploy = (await prove(world.registeringDeploy(own, [later.spend], laterAllowance).tx)).serialize();
+      await expect(wallet.draftBalance(laterDeploy)).rejects.toThrow(
+        expect.objectContaining({
+          code: "InvalidRequest",
+          message: `this transaction's fee allowance is more than its NIGHT has generated: its Dust registration in segment 1 lets ${laterAllowance} specks of the fee be paid, and the NIGHT of this wallet it counts has generated 0`,
+        }),
+      );
+      // Its row held with the flag, the draft passes. A row that then loses the flag (the rows read again from a server
+      // without `core-dust-generations` before the finish) counts 0 in the check before the hand-back, which refuses.
+      const half = wallet.unshielded!;
+      half.apply([{ ...later.row, registeredForDustGeneration: false }]);
+      const laterReview = await wallet.draftBalance(laterDeploy);
+      half.state.outputs = half.state.outputs.map(({ registeredForDustGeneration, ...row }) => (row.intentHash === later.row.intentHash ? row : { ...row, ...(registeredForDustGeneration === undefined ? {} : { registeredForDustGeneration }) }));
+      await expect(wallet.finishBalance(laterReview.id)).rejects.toThrow(`insufficient dust to cover registration fee allowance: 0 available, ${laterAllowance} requested`);
+    } finally {
+      vi.useRealTimers();
+      wallet.close();
+    }
+  });
+});
+
+describe("a dApp's transaction registering this wallet's NIGHT with a fee allowance, through the wallet (Decision 10)", () => {
+  it("goes back checked with the NIGHT's creation time from the wallet's unshielded rows, the allowance paying the whole fee; NIGHT another key owns is refused at the draft", async () => {
+    const { wallet, platform } = await setup(9, 9, 0, { secret: `${"abandon ".repeat(23)}art`, wrap: withParameters });
+    const world = LedgerWorld.withDust([]);
+    vi.useFakeTimers({ toFake: ["Date"], now: world.time });
+    try {
+      expect({ dust: wallet.dust, prover: platform.prover }).toEqual({ dust: undefined, prover: undefined });
+      expect((await wallet.sync()).error).toBeUndefined();
+      // This wallet's Night key, not registered, receives NIGHT in a block 0.7 s past a second; its row is kept as the
+      // sync keeps rows. An hour on, a dApp's deploy registers the key with an allowance of the Dust it generated since.
+      const own = { tag: "schnorr", value: toHex(wallet.keys.unshieldedSigningKey!) } as L.SigningKey;
+      const verifying = L.signatureVerifyingKey(own);
+      expect(verifying.value).toBe(wallet.keys.unshieldedVerifyingKey);
+      world.time = new Date(world.time.getTime() + 700);
+      const received = world.receiveNight(verifying, 5_000_000_000n);
+      wallet.unshielded!.apply([{ ...received.row, registeredForDustGeneration: false }]);
+      world.step(3600);
+      vi.setSystemTime(world.time);
+      const allowance = world.generated([{ value: 5_000_000_000n, ctime: new Date(received.row.blockTime!) }], world.time);
+      const review = await wallet.draftBalance((await prove(world.registeringDeploy(own, [received.spend], allowance).tx)).serialize());
+      expect({ carried: review.carried, segment: review.segment }).toEqual({ carried: review.fee, segment: undefined });
+      expect(allowance).toBeGreaterThan(BigInt(review.fee));
+      const back = L.Transaction.deserialize("signature", "proof", "binding", await wallet.finishBalance(review.id));
+      expect(back.intents!.get(1)!.dustActions!.registrations.map((r) => r.allowFeePayment)).toEqual([allowance]);
+      expect(world.apply(back).type).toBe("success");
+
+      const foreign = L.sampleSigningKey();
+      const theirs = world.receiveNight(L.signatureVerifyingKey(foreign), 5_000_000_000n);
+      world.step(60);
+      vi.setSystemTime(world.time);
+      const theirDeploy = (await prove(world.registeringDeploy(foreign, [theirs.spend], 1n).tx)).serialize();
+      await expect(wallet.draftBalance(theirDeploy)).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringMatching(/^this transaction registers NIGHT this wallet does not hold for a fee allowance: /) });
+    } finally {
+      vi.useRealTimers();
+      wallet.close();
+    }
+  });
+
+  it("reads NIGHT its rows do not hold yet (its frame missed), within the minutes a sync stays fresh, before the draft, and the transaction goes back", async () => {
+    const server = { height: 0, rows: [] as UnshieldedOutput[] };
+    const asked: string[] = [];
+    const json = (r: UnshieldedOutput) => ({ ...r, intentHash: `0x${r.intentHash}`, tokenType: `0x${r.tokenType}`, value: r.value.toString() });
+    const page = (rows: UnshieldedOutput[]) =>
+      new Response(JSON.stringify({ height: server.height, hash: `0x${"22".repeat(32)}`, outputs: rows.map(json), nextCursor: null }), { status: 200, headers: { "content-type": "application/json" } });
+    // The two routes of a server at `server.height` holding `server.rows`.
+    const withRoutes = (inner: typeof fetch) =>
+      (async (request: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(request));
+        if (url.pathname === "/unshielded/outputs") {
+          asked.push("outputs");
+          return page(server.rows);
+        }
+        if (url.pathname !== "/unshielded/changes") return inner(request, init);
+        const since = Number(url.searchParams.get("since"));
+        asked.push(`changes since=${since}`);
+        return page(server.rows.filter((r) => r.height > since));
+      }) as typeof fetch;
+    const { wallet } = await setup(9, 9, 0, { secret: `${"abandon ".repeat(23)}art`, wrap: (inner) => withRoutes(withParameters(inner)) });
+    const world = LedgerWorld.withDust([]);
+    vi.useFakeTimers({ toFake: ["Date"], now: world.time });
+    try {
+      const own = { tag: "schnorr", value: toHex(wallet.keys.unshieldedSigningKey!) } as L.SigningKey;
+      world.time = new Date(world.time.getTime() + 700);
+      const received = world.receiveNight(L.signatureVerifyingKey(own), 5_000_000_000n);
+      world.step(3600);
+      vi.setSystemTime(world.time);
+      // A sync before the server has the NIGHT's block: no row.
+      expect((await wallet.sync()).error).toBeUndefined();
+      expect(wallet.unshielded!.state).toMatchObject({ height: 0, outputs: [] });
+      // Block 1 brings it and its frame is missed; the draft comes while the sync is fresh.
+      server.height = 1;
+      server.rows = [{ ...received.row, registeredForDustGeneration: false }];
+      const allowance = world.generated([{ value: 5_000_000_000n, ctime: new Date(received.row.blockTime!) }], world.time);
+      const from = asked.length;
+      const review = await wallet.draftBalance((await prove(world.registeringDeploy(own, [received.spend], allowance).tx)).serialize());
+      expect(asked.slice(from)).toEqual(["changes since=0"]);
+      const back = L.Transaction.deserialize("signature", "proof", "binding", await wallet.finishBalance(review.id));
+      expect(world.apply(back).type).toBe("success");
+    } finally {
+      vi.useRealTimers();
+      wallet.close();
+    }
+  });
+
+  it("refuses NIGHT another key owns, InvalidRequest, before reading anything for this wallet's own NIGHT in the same transaction", async () => {
+    const failing = (inner: typeof fetch) =>
+      (async (request: RequestInfo | URL, init?: RequestInit) =>
+        new URL(String(request)).pathname.startsWith("/unshielded/") ? new Response(JSON.stringify({ error: { code: "unavailable", message: "a failure of the test" } }), { status: 503 }) : inner(request, init)) as typeof fetch;
+    const { wallet } = await setup(9, 9, 0, { secret: `${"abandon ".repeat(23)}art`, wrap: (inner) => failing(withParameters(inner)) });
+    const world = LedgerWorld.withDust([]);
+    vi.useFakeTimers({ toFake: ["Date"], now: world.time });
+    try {
+      const own = { tag: "schnorr", value: toHex(wallet.keys.unshieldedSigningKey!) } as L.SigningKey;
+      const mine = world.receiveNight(L.signatureVerifyingKey(own), 5_000_000_000n);
+      const foreign = L.sampleSigningKey();
+      const theirs = world.receiveNight(L.signatureVerifyingKey(foreign), 5_000_000_000n);
+      world.step(60);
+      vi.setSystemTime(world.time);
+      expect((await wallet.sync()).error).toBeUndefined();
+      // This wallet's row as a frame brings it: no block time, which a read would ask for, and the routes fail.
+      wallet.unshielded!.apply([{ ...mine.row, blockTime: null }]);
+      const both = (await prove(world.registeringDeploy(own, [mine.spend], 1n, [{ key: foreign, night: [theirs.spend], allowance: 1n }]).tx)).serialize();
+      await expect(wallet.draftBalance(both)).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringMatching(/^this transaction registers NIGHT this wallet does not hold for a fee allowance: /) });
+      // The same with another key's registration that has no NIGHT input of that key.
+      const bare = (await prove(world.registeringDeploy(own, [mine.spend], 1n, [{ key: foreign, night: [], allowance: 1n }]).tx)).serialize();
+      await expect(wallet.draftBalance(bare)).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringMatching(/^this transaction registers NIGHT this wallet does not hold for a fee allowance: /) });
+    } finally {
+      vi.useRealTimers();
+      wallet.close();
+    }
+  });
+
+  it("reads the block time of NIGHT a topic's message brought, which carries none, from the changes route before the draft, and the transaction goes back", async () => {
+    let world: LedgerWorld | undefined;
+    let received: { readonly spend: L.UtxoSpend; readonly row: UnshieldedOutput } | undefined;
+    const asked: string[] = [];
+    const hash = `0x${"11".repeat(32)}`;
+    const row = (r: UnshieldedOutput) => ({ ...r, intentHash: `0x${r.intentHash}`, tokenType: `0x${r.tokenType}`, value: r.value.toString(), registeredForDustGeneration: false });
+    // The changes route answers the row, with its block time, above the height before it; nothing above it.
+    const withChanges = (inner: typeof fetch) =>
+      (async (request: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(request));
+        if (url.pathname !== "/unshielded/changes" || received === undefined) return inner(request, init);
+        asked.push(url.searchParams.get("since")!);
+        const outputs = url.searchParams.get("since") === "0" ? [row(received.row)] : [];
+        return new Response(JSON.stringify({ height: 1, hash, outputs, nextCursor: null }), { status: 200, headers: { "content-type": "application/json" } });
+      }) as typeof fetch;
+    const { wallet } = await setup(9, 9, 0, { secret: `${"abandon ".repeat(23)}art`, wrap: (inner) => withChanges(withParameters(inner)) });
+    world = LedgerWorld.withDust([]);
+    vi.useFakeTimers({ toFake: ["Date"], now: world.time });
+    try {
+      expect((await wallet.sync()).error).toBeUndefined();
+      const own = { tag: "schnorr", value: toHex(wallet.keys.unshieldedSigningKey!) } as L.SigningKey;
+      world.time = new Date(world.time.getTime() + 700);
+      received = world.receiveNight(L.signatureVerifyingKey(own), 5_000_000_000n);
+      // The NIGHT comes in a topic's message at height 1: its row has no block time.
+      const half = wallet.unshielded!;
+      half.state.height = 0;
+      const message = readChanges({ address: half.addressText, spent: [], created: [{ ...row(received.row), height: undefined, blockTime: undefined, spentHeight: undefined, spentTxIndex: undefined }] })!;
+      expect(half.applyFrame(1, hash.slice(2), message).outcome).toBe("applied");
+      expect(half.state.outputs.map((o) => [o.blockTime, o.registeredForDustGeneration])).toEqual([[null, false]]);
+      world.step(3600);
+      vi.setSystemTime(world.time);
+      const allowance = world.generated([{ value: 5_000_000_000n, ctime: new Date(received.row.blockTime!) }], world.time);
+      const review = await wallet.draftBalance((await prove(world.registeringDeploy(own, [received.spend], allowance).tx)).serialize());
+      expect(asked).toContain("0");
+      expect(half.state.outputs.map((o) => o.blockTime)).toEqual([received.row.blockTime]);
+      const back = L.Transaction.deserialize("signature", "proof", "binding", await wallet.finishBalance(review.id));
+      expect(world.apply(back).type).toBe("success");
+    } finally {
+      vi.useRealTimers();
+      wallet.close();
+    }
+  });
+});
