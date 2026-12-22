@@ -39,6 +39,23 @@ at a time; in Chromium their buttons work only once the frame has been visible a
 out" on an approval logs the wallet out as the standalone page's Logout does, and fails every call waiting, and every
 later call of the connection, `Disconnected`.
 
+## The wallet's own screens in the frame
+
+Besides the approvals, the frame draws three screens of the wallet's own:
+
+- **Open your wallet**: the words field `connect` waits for. "Create new wallet" under it makes 24 words in the frame,
+  shows them once to be written down, and opens the wallet with them.
+- **The open wallet**: its Dust, Night and shielded balances with "Sync now", and its unshielded, shielded and Dust
+  addresses, each with a Copy button. The frame is hidden while no call needs a screen, so this shows only in a dApp
+  page that keeps the frame on screen. Copy needs `clipboard-write` in the frame's `allow`; without it the address is
+  selected instead.
+- **Register for Dust**: a button under the Night balance when the wallet holds Night that generates no Dust, as a
+  new wallet's Night from a faucet does. It sends one transaction that registers the wallet's Night key
+  to its Dust address and pays that Night back to the wallet (`src/send/register.ts`). Its fee is taken from the Dust
+  the Night would have generated since it arrived, so Night that arrived moments ago has to wait: the screen says how
+  long. On Preprod, 1,000 NIGHT covers the fee after about 45 seconds. The registration needs Config's node; it has
+  no proof.
+
 **The wallet's origin must send** `Cross-Origin-Embedder-Policy: require-corp` and `Cross-Origin-Resource-Policy:
 cross-origin` on every answer, so the frame is cross-origin isolated inside a dApp's page that is (that page sends
 `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and frames the wallet with

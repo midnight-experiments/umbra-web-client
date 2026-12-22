@@ -80,6 +80,11 @@ export type Request =
   | { readonly method: "circuit-prove"; readonly key: string; readonly location: string; readonly preimage: Uint8Array; readonly overwriteBindingInput?: bigint | undefined; readonly settings: CircuitSettings }
   /** Every dApp's key material dropped: the connection ended. */
   | { readonly method: "circuit-forget" }
+  /**
+   * Registers the wallet's Night that generates no Dust: built, signed, checked with the node and submitted;
+   * `register-steps` follows it. An end before the submission is the answer's `error`, the whole text.
+   */
+  | { readonly method: "register-night" }
   /** Stops the transfer being sent before its next step, and the proof under way in the page. A submission that started goes on. */
   | { readonly method: "cancel-send" }
   /** Downloads what is missing of the proving material from `source` (a base URL); `proving` follows it. */
@@ -136,6 +141,8 @@ export type Reply =
    * is built (`review`). With the state when the figures changed (a build after an expired root).
    */
   | { readonly event: "send-steps"; readonly steps: readonly TransferStep[]; readonly notes: readonly string[]; readonly review: TransferReview | null; readonly state?: State }
+  /** A registration of Night for Dust under way: its steps, each with its state. */
+  | { readonly event: "register-steps"; readonly steps: readonly TransferStep[] }
   /** A transfer being submitted: what the node last reported. */
   | { readonly event: "send-status"; readonly status: string }
   /** The checks of the transfer under review ended, passed or failed: the state holds the review. */
@@ -309,6 +316,9 @@ async function answer(request: Request): Promise<State | Exclude<Answer, undefin
     case "circuit-forget":
       circuits.forget();
       return undefined;
+    case "register-night":
+      await wallet!.registerNight((steps) => post({ event: "register-steps", steps }));
+      return state();
     case "cancel-send":
       wallet!.cancelSend();
       return state();

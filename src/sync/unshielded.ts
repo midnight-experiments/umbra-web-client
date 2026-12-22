@@ -106,6 +106,17 @@ export class UnshieldedWallet {
     return out;
   }
 
+  /** The keys of the outputs whose block time the outputs route was asked for and did not give: not asked again. */
+  readonly timeAsked = new Set<string>();
+
+  /**
+   * The unspent outputs with no block time: a topic's frame brought them, and `changes` does not give a row again
+   * once the synced height is past it. The Dust an output would have generated is counted from that time.
+   */
+  timeless(): UnshieldedOutput[] {
+    return this.state.outputs.filter((o) => o.blockTime === null && o.spentHeight === null && !this.timeAsked.has(outputKey(o)));
+  }
+
   /** The outputs of `type` a transfer may spend: unspent, and not in a transfer this wallet already sent. */
   spendable(type: string): UnshieldedOutput[] {
     return this.state.outputs.filter((o) => o.tokenType === type && o.spentHeight === null && o.sentIn === undefined);
@@ -219,12 +230,31 @@ export async function readUnshielded(client: UnshieldedClient, wallet: Unshielde
   } else {
     const got = await everyPage((cursor) => client.changes(address, since, cursor));
     // A frame may have moved the synced height past this answer's while it was read: its rows are still applied.
-    const changed = wallet.apply(got.rows);
+    let changed = wallet.apply(got.rows);
     if (got.height >= (wallet.state.height ?? 0)) {
       wallet.state.height = got.height;
       wallet.state.hash = got.hash;
     }
-    read = { kind: "changes", pages: got.pages, rows: got.rows.length, changed, height: got.height };
+    let pages = got.pages;
+    // The block times a frame's rows came without: only the outputs route gives them. Nothing else of its rows is taken.
+    const timeless = wallet.timeless();
+    if (timeless.length > 0) {
+      const all = await everyPage((cursor) => client.outputs(address, cursor));
+      pages += all.pages;
+      const times = new Map(all.rows.map((row) => [outputKey(row), row.blockTime]));
+      const wanted = new Set(timeless.map(outputKey));
+      wallet.state.outputs = wallet.state.outputs.map((o) => {
+        if (!wanted.has(outputKey(o))) return o;
+        const time = times.get(outputKey(o)) ?? null;
+        if (time === null) {
+          wallet.timeAsked.add(outputKey(o));
+          return o;
+        }
+        changed++;
+        return { ...o, blockTime: time };
+      });
+    }
+    read = { kind: "changes", pages, rows: got.rows.length, changed, height: got.height };
   }
   await wallet.save();
   wallet.lastRead = { ...read, at: new Date().toISOString() };

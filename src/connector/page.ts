@@ -1,8 +1,12 @@
 /**
  * The connector page: the wallet as a dApp's page sees it, framed on the wallet's origin. It answers the shim's calls
  * (`./bridge.ts`, `./service.ts`) and draws the wallet's own screens in `#connector` when a call needs one: the words
- * field that opens the wallet, and the approvals. Opened outside a frame it only says what it is for.
+ * field that opens the wallet, a new wallet's words for someone who has none, and the approvals. Opened outside a
+ * frame it only says what it is for.
  */
+
+import { generateMnemonic } from "@scure/bip39";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 import "@fontsource/outfit/latin-300.css";
 import "@fontsource/outfit/latin-400.css";
@@ -11,9 +15,11 @@ import "@fontsource/outfit/latin-600.css";
 
 import { loadConfig, NETWORKS } from "../ui/config.js";
 import type { PhaseCost } from "../net/meter.js";
+import type { TransferStep } from "../send/transfer.js";
 import { startWalletWorker } from "../ui/worker-client.js";
 import { ApprovalQueue, browserVisibility, type Shown } from "./approvals.js";
 import { startBridge } from "./bridge.js";
+import { walletHome } from "./home.js";
 import { connectorMethods } from "./methods.js";
 import { type ConnectorConfig, ConnectorService } from "./service.js";
 import { walletStatus } from "./status.js";
@@ -48,18 +54,26 @@ function start(): void {
   const screen = document.createElement("section");
   screen.className = "card";
   screen.hidden = true;
-  main.append(screen);
+  /** The open wallet's balances and addresses, shown above the screen's line (style.css); empty while the words field or an approval is on it. */
+  const home = document.createElement("div");
+  home.className = "home";
+  main.append(screen, home);
   root.append(main);
 
   /** The words field, while `connect` waits for it. */
   let words: { problem: string; resolve: (secret: string | undefined) => void } | undefined;
+  /** A new wallet's words, made here and shown until they are saved or given up; the wallet opens with them after. */
+  let created: string | undefined;
   let shown: Shown | undefined;
   /** What `screen` holds now, so that a redraw keeps the words typed. */
   let drawn = "";
   /** The phases of the sync under way, as the worker reports them; emptied when no sync runs. */
   let phases: readonly PhaseCost[] = [];
+  /** The steps of the registration of Night for Dust under way, or of the last one. */
+  let registerSteps: readonly TransferStep[] = [];
 
   const draw = (): void => {
+    if (shown !== undefined || words !== undefined) home.innerHTML = "";
     if (shown !== undefined) {
       const { request, armed, behind } = shown;
       drawn = "approval";
@@ -73,6 +87,20 @@ function start(): void {
           <button type="button" data-action="refuse" ${armed ? "" : "disabled"}>Refuse</button>
         </div>
         <p class="dim small">Umbra web client on ${esc(location.host)}, ${esc(config.network)}. <button class="link small" type="button" data-action="logout">Log out</button></p>`;
+      return;
+    }
+    if (words !== undefined && created !== undefined) {
+      if (drawn === "new-words") return;
+      drawn = "new-words";
+      screen.hidden = false;
+      screen.innerHTML = `<h2>Your new wallet's 24 words</h2>
+        <p class="small">Write them down now. They are kept nowhere: without them this wallet cannot be opened again.</p>
+        <div class="words mono" id="new-words">${esc(created)}</div>
+        <div class="actions">
+          <button class="primary" type="button" data-action="new-open">I saved them</button>
+          <button type="button" data-action="new-back">Back</button>
+        </div>
+        <p class="dim small">A new wallet holds nothing: it needs Night, and the Dust that Night generates, before it can pay a fee.</p>`;
       return;
     }
     if (words !== undefined) {
@@ -93,21 +121,37 @@ function start(): void {
           <button type="button" data-action="words-cancel">Cancel</button>
         </div>
         ${words.problem === "" ? "" : `<p class="bad">${esc(words.problem)}</p>`}
+        <p class="dim small">No wallet yet? <button class="link small" type="button" data-action="words-new">Create new wallet</button></p>
         <p class="dim small">Server ${esc(config.server)} on ${esc(config.network)}.</p>`;
       (document.getElementById("secret") as HTMLTextAreaElement).value = typed;
       document.getElementById("secret")?.focus();
       return;
     }
     const busy = walletStatus({ opening: wallet.opening, syncing: wallet.syncing, phases, dust: wallet.hasDust, failure: wallet.syncFailure, last: wallet.lastSync, dustChains: wallet.dustChains });
-    if (drawn === `busy:${busy}`) return;
-    drawn = `busy:${busy}`;
-    screen.hidden = busy === "";
-    screen.innerHTML = busy === "" ? "" : `<p class="small" id="wallet-status">${esc(busy)}</p>`;
+    // An open wallet shows what it holds and its addresses under the line: the dApp's page may keep the frame on screen.
+    const view = wallet.shown;
+    const html =
+      (busy === "" ? "" : `<p class="small" id="wallet-status">${esc(busy)}</p>`) +
+      (view === undefined
+        ? ""
+        : `<p class="dim small">Umbra web client on ${esc(location.host)}, ${esc(config.network)}. <button class="link small" type="button" data-action="logout">Log out</button></p>`);
+    const cards = view === undefined ? "" : walletHome(view, { running: wallet.registering, steps: registerSteps, problem: wallet.registerProblem });
+    const key = `idle:${html}:${cards}`;
+    if (drawn === key) return;
+    drawn = key;
+    screen.hidden = html === "";
+    screen.innerHTML = html;
+    home.innerHTML = cards;
   };
 
   const wallet = new WorkerWallet({
     start: () =>
       startWalletWorker((event) => {
+        if (event.event === "change") wallet.noteState(event.state);
+        if (event.event === "register-steps") {
+          registerSteps = event.steps;
+          draw();
+        }
         if (event.event !== "phases") return;
         phases = event.phases;
         draw();
@@ -138,6 +182,7 @@ function start(): void {
   const takeWords = (secret: string | undefined): void => {
     const waiting = words;
     words = undefined;
+    created = undefined;
     drawn = "";
     const field = document.getElementById("secret") as HTMLTextAreaElement | null;
     // The field is emptied as soon as the words are taken.
@@ -146,9 +191,40 @@ function start(): void {
     draw();
   };
 
-  screen.addEventListener("click", (event) => {
+  /**
+   * Copies an address. A frame the dApp's page gave no clipboard to selects the text and copies the selection; where
+   * that is refused too, the text stays selected, ready for the keyboard.
+   */
+  const copy = async (button: HTMLElement): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy ?? "");
+      button.textContent = "Copied";
+    } catch {
+      const text = button.closest(".home-address")?.querySelector(".address-text");
+      if (text !== null && text !== undefined) getSelection()?.selectAllChildren(text);
+      let copied = false;
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        // Not copied: the selection stays.
+      }
+      button.textContent = copied ? "Copied" : "Selected: copy it with the keyboard";
+    }
+  };
+
+  main.addEventListener("click", (event) => {
     const target = (event.target as Element).closest<HTMLElement>("[data-action]");
     switch (target?.dataset.action) {
+      case "copy":
+        void copy(target);
+        break;
+      case "home-sync":
+        wallet.resync();
+        break;
+      case "register-night":
+        registerSteps = [];
+        wallet.registerNight();
+        break;
       case "approve":
         shown?.decide(true);
         break;
@@ -168,6 +244,21 @@ function start(): void {
       }
       case "words-cancel":
         takeWords(undefined);
+        break;
+      case "words-new":
+        if (words === undefined) return;
+        // 24 words, as the wallet's own page makes them. A problem shown for typed words is not carried over.
+        created = generateMnemonic(wordlist, 256);
+        words.problem = "";
+        draw();
+        break;
+      case "new-open":
+        if (created !== undefined) takeWords(created);
+        break;
+      case "new-back":
+        created = undefined;
+        drawn = "";
+        draw();
         break;
       case "words-eye": {
         const field = document.getElementById("secret");

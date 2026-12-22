@@ -385,6 +385,20 @@ describe("a frame of unshielded.changes", () => {
     expect(wallet.state.outputs.map((o) => ({ ...o, blockTime: null }))).toEqual(fresh.state.outputs.map((o) => ({ ...o, blockTime: null })));
     expect(wallet.state.height).toBe(fresh.state.height);
     expect(b.spentHeight).toBeNull();
+    // The unspent rows the frames brought have no block time, and `changes` does not give them again: the next read
+    // asks the outputs route for the times, and takes nothing else of its rows.
+    expect(wallet.timeless().map((o) => o.value)).toEqual([60n, 3n]);
+    const before = wallet.state.outputs.map((o) => ({ ...o, blockTime: null }));
+    const filling = mock.requests.length;
+    expect(await readUnshielded(client, wallet)).toMatchObject({ kind: "changes", rows: 0, changed: 2 });
+    expect([...new Set(mock.requests.slice(filling).map((r) => r.split(" ")[0]))]).toEqual(["changes", "outputs"]);
+    expect(wallet.timeless()).toEqual([]);
+    expect(wallet.state.outputs.filter((o) => o.spentHeight === null).map((o) => o.blockTime)).toEqual([blockTime(5), blockTime(8), blockTime(8)]);
+    expect(wallet.state.outputs.map((o) => ({ ...o, blockTime: null }))).toEqual(before);
+    // With every time held, a read is the changes alone again.
+    const asked = mock.requests.length;
+    await readUnshielded(client, wallet);
+    expect(mock.requests.slice(asked).map((r) => r.split(" ")[0])).toEqual(["changes"]);
   });
 
   it("that misses a height, is incomplete, or spends an output the wallet does not hold applies nothing: changes is read", async () => {
@@ -592,17 +606,26 @@ describe("a wallet's unshielded half", () => {
       expect(view().balances).toEqual([{ type: NIGHT, value: "147", spendable: "147" }]);
       expect(wallet.view().socket).toMatchObject({ unshieldedTopic: "subscribed", unshieldedHeight: 7 });
 
-      // A frame that spends and creates: applied with no request.
+      // A frame that spends and creates: applied at once. Its new output has no block time, so the routes are read
+      // once for it, and the next frame waits for that read.
       const settled = mock.requests.length;
       socket.deliver(mock.block({ created: [[60n]], spent: [a] }));
       expect(half.state.height).toBe(8);
       expect(view().balances).toEqual([{ type: NIGHT, value: "107", spendable: "107" }]);
       socket.deliver(mock.block());
-      expect(half.state.height).toBe(9);
+      await until(() => half.state.height === 9);
       await idle();
-      expect(mock.requests.length).toBe(settled);
+      expect([...new Set(mock.requests.slice(settled).map((r) => r.split(" ")[0]))]).toEqual(["changes", "outputs"]);
+      expect(half.state.outputs.at(-1)).toMatchObject({ value: 60n, height: 8, blockTime: blockTime(8) });
+      expect(half.timeless()).toEqual([]);
+      // A frame with nothing new of the address: no request.
+      const unasked = mock.requests.length;
+      socket.deliver(mock.block());
+      expect(half.state.height).toBe(10);
+      await idle();
+      expect(mock.requests.length).toBe(unasked);
       expect(view().inStep).toBe(true);
-      const last = wallet.view().socket!.log.at(-2)!;
+      const last = wallet.view().socket!.log.at(-3)!;
       expect(last.messages).toEqual([{ topic: UNSHIELDED_TOPIC, height: 8, entries: { created: 1, spent: 1 }, outcome: "applied" }]);
       // The rows and the height the frames moved them to are stored.
       const stored = new UnshieldedWallet(storage, half.prefix, half.address, half.addressText);
@@ -610,27 +633,29 @@ describe("a wallet's unshielded half", () => {
       await sleep(400);
       await stored.load();
       expect(stored.state.outputs.map((o) => o.spentHeight)).toEqual([8, null, null, null]);
+      expect(stored.state.outputs.map((o) => o.blockTime !== null)).toEqual([true, true, true, true]);
 
       // An incomplete message (its rows are not in it): the route is read from the synced height.
       socket.deliver(mock.block({ created: [[1n], [2n]], incomplete: true }));
       expect(view().inStep).toBe(false);
       await until(() => view().inStep);
       await idle();
-      const afterIncomplete = mock.requests.slice(settled);
-      expect(afterIncomplete[0]).toBe("changes since=9 200");
+      // The route's rows carry their block time: the outputs route is not asked.
+      const afterIncomplete = mock.requests.slice(unasked);
+      expect(afterIncomplete[0]).toBe("changes since=10 200");
       expect(afterIncomplete.every((r) => r.startsWith("changes since="))).toBe(true);
-      expect(half.state.height).toBe(10);
+      expect(half.state.height).toBe(11);
       expect(view().balances).toEqual([{ type: NIGHT, value: "110", spendable: "110" }]);
 
       // A frame that is not the next height: nothing of it is applied, the route is read.
       const beforeGap = mock.requests.length;
       mock.block({ created: [[5n]] });
       socket.deliver(mock.block({ spent: [c] }));
-      expect(half.state.height).toBe(10);
+      expect(half.state.height).toBe(11);
       await until(() => view().inStep);
       await idle();
-      expect(mock.requests[beforeGap]).toBe("changes since=10 200");
-      expect(half.state.height).toBe(12);
+      expect(mock.requests[beforeGap]).toBe("changes since=11 200");
+      expect(half.state.height).toBe(13);
       expect(view().balances).toEqual([{ type: NIGHT, value: "108", spendable: "108" }]);
       expect(wallet.view().socket!.gaps).toBeGreaterThanOrEqual(2);
 
@@ -643,17 +668,16 @@ describe("a wallet's unshielded half", () => {
       await until(() => sockets.length > 1);
       const second = open("subscribed");
       expect(JSON.parse(second.sent[1]!)).toEqual({ type: "subscribe", topics: { [UNSHIELDED_TOPIC]: { address: [half.addressText] } } });
-      await until(() => view().inStep && half.state.height === 13);
+      await until(() => view().inStep && half.state.height === 14);
       await idle();
       const afterClose = mock.requests.slice(beforeClose);
-      expect(afterClose[0]).toBe("changes since=12 200");
+      expect(afterClose[0]).toBe("changes since=13 200");
       expect(afterClose.every((r) => r.startsWith("changes since="))).toBe(true);
-      expect(mock.requests.filter((r) => r.startsWith("outputs"))).toHaveLength(2);
       expect(view().balances).toEqual([{ type: NIGHT, value: "1108", spendable: "1108" }]);
       // In step again: the next frame applies with no request.
       const quiet = mock.requests.length;
-      second.deliver(mock.block({ created: [[2n]] }));
-      expect(half.state.height).toBe(14);
+      second.deliver(mock.block());
+      expect(half.state.height).toBe(15);
       await idle();
       expect(mock.requests.length).toBe(quiet);
     } finally {
@@ -698,7 +722,8 @@ describe("a wallet's unshielded half", () => {
       half.state.height = null;
       await wallet.readUnshielded();
       expect(half.state.outputs.map((o) => o.sentIn)).toEqual([undefined, undefined, "cc"]);
-      // The third transfer's output is spent by a frame of the topic: settled with no request.
+      // The third transfer's output is spent by a frame of the topic: settled by the frame. The one read after it is
+      // for the block time of the output the frame created.
       wallet.follow(() => undefined, { tailReadMs: 60, reconnectMs: 15 });
       const socket = open("subscribed");
       await until(() => view().inStep);
@@ -708,7 +733,8 @@ describe("a wallet's unshielded half", () => {
       await until(() => wallet.transfers[2]!.settled === "spent");
       expect(half.state.outputs.map((o) => o.sentIn)).toEqual([undefined, undefined, undefined, undefined]);
       expect(view().balances).toEqual([{ type: NIGHT, value: "43", spendable: "43" }]);
-      expect(mock.requests.length).toBe(requests);
+      await until(() => half.timeless().length === 0);
+      expect([...new Set(mock.requests.slice(requests).map((r) => r.split(" ")[0]))]).toEqual(["changes", "outputs"]);
     } finally {
       wallet.close();
     }
@@ -801,11 +827,13 @@ describe("a wallet's unshielded half", () => {
       expect(wallet.view().socket).toMatchObject({ state: "connected" });
       socket.deliver(JSON.stringify({ type: "subscribed", topics: [UNSHIELDED_TOPIC], height: "7" }));
       await until(() => wallet.view().unshielded!.inStep);
-      // A frame of the next height that pays the address is applied with no request.
+      // A frame of the next height that pays the address is applied at once; the routes are then read once for the
+      // new output's block time.
       const before = mock.requests.length;
       socket.deliver(mock.block({ created: [[2n]] }));
-      await until(() => wallet.view().unshielded!.height === 8);
-      expect(mock.requests.length).toBe(before);
+      expect(wallet.view().unshielded!.height).toBe(8);
+      await until(() => wallet.unshielded!.timeless().length === 0);
+      expect([...new Set(mock.requests.slice(before).map((r) => r.split(" ")[0]))]).toEqual(["changes", "outputs"]);
       expect(wallet.view().unshielded!.balances).toEqual([{ type: NIGHT, value: "7", spendable: "7" }]);
       expect(asked.filter((p) => !p.startsWith("/unshielded/"))).toEqual([]);
     } finally {

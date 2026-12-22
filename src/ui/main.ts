@@ -35,19 +35,8 @@ import type { Request, State } from "../worker.js";
 import { deleteStoredWallet } from "../storage/indexeddb.js";
 import { type Config, defaultConfig, loadConfig, NETWORKS, PROXY, type ScannerChoice, storeConfig, walletOptions } from "./config.js";
 import { syncProgress } from "./progress.js";
+import { tokenOf, units, unshieldedTokenOf } from "./tokens.js";
 import { type Answer, startWalletWorker, type WalletWorker, type WorkerEvent } from "./worker-client.js";
-
-/** The shielded test tokens of Preprod the page names; any other token type is shown by its first bytes, in base units. */
-const TOKENS: Record<string, { symbol: string; decimals: number }> = {
-  "087d1d5d35316e7e25a1b069ac302742547d784f46410deb4d20266fd3ea9f1f": { symbol: "twETH", decimals: 18 },
-  a5c902be8fff1a0c3f10a926b24c3eaa8a93215535915b5af47d2c6a59febab5: { symbol: "twUSDC", decimals: 6 },
-  ccfdc19774aea0e419bc53a6e65e0d13792e858dde64c7383ca4586aebb96975: { symbol: "pssUSD", decimals: 6 },
-};
-
-/** The unshielded tokens the page names: Night, the ledger's native token, whose type is 32 zero bytes. */
-const UNSHIELDED_TOKENS: Record<string, { symbol: string; decimals: number }> = {
-  [`${"0".repeat(64)}`]: { symbol: "NIGHT", decimals: 6 },
-};
 
 function saveConfig(): void {
   storeConfig(ui.config);
@@ -172,7 +161,8 @@ const ui = {
 
 /** What the worker says on its own. */
 function onReply(reply: WorkerEvent): void {
-  if (reply.event === "ready") return;
+  // A registration of Night for Dust is started and followed in the connector page only.
+  if (reply.event === "ready" || reply.event === "register-steps") return;
   if (reply.event === "send-steps") {
     ui.send.steps = reply.steps;
     ui.send.notes = reply.notes;
@@ -274,14 +264,6 @@ async function openWallet(secret: string): Promise<void> {
 const esc = (text: unknown): string => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const int = (n: number): string => n.toLocaleString("en-US");
 
-function units(value: string, decimals: number): string {
-  if (decimals === 0) return BigInt(value).toLocaleString("en-US");
-  const digits = value.padStart(decimals + 1, "0");
-  const whole = BigInt(digits.slice(0, -decimals)).toLocaleString("en-US");
-  const fraction = digits.slice(-decimals).replace(/0+$/, "");
-  return fraction === "" ? whole : `${whole}.${fraction.slice(0, 8)}`;
-}
-
 /** A balance in base units with a fixed count of decimals, cut and not rounded: the whole part and the fraction apart. */
 function fixedUnits(value: bigint, decimals: number, shown: number): [string, string] {
   const digits = value.toString().padStart(decimals + 1, "0");
@@ -296,8 +278,6 @@ function exactUnits(value: string, decimals: number): string {
   return digits.slice(0, -decimals) + (fraction === "" ? "" : `.${fraction}`);
 }
 
-const tokenOf = (type: string): { symbol: string; decimals: number } => TOKENS[type] ?? { symbol: `${type.slice(0, 8)}…`, decimals: 0 };
-const unshieldedTokenOf = (type: string): { symbol: string; decimals: number } => UNSHIELDED_TOKENS[type] ?? { symbol: `${type.slice(0, 8)}…`, decimals: 0 };
 /** A transfer's token: an unshielded token for an unshielded transfer, a shielded one otherwise. */
 const transferToken = (transfer: { readonly kind?: string; readonly type: string }): { symbol: string; decimals: number } => (transfer.kind === "unshielded" ? unshieldedTokenOf(transfer.type) : tokenOf(transfer.type));
 /**
@@ -1047,6 +1027,7 @@ function transfersSection(s: State): string {
             const [state, tone] = TRANSFER_STATE[r.status];
             const height = r.finalized ?? r.inBlock;
             const rows: [string, string][] = [
+              ...(r.registration === true ? ([["What", "Night registered for Dust: paid back to this wallet, the fee taken from the Dust it had generated"]] as [string, string][]) : []),
               ["To", `<span class="mono break">${esc(shortAddress(r.to))}</span>`],
               ["Fee", `${units(r.fee, 15)} DUST`],
               ["Height", height === undefined ? "none" : `${int(height.height)}${r.toInBlockMs === undefined ? "" : `, in a block after ${ms(r.toInBlockMs)}`}${r.toFinalizedMs === undefined ? "" : `, final after ${ms(r.toFinalizedMs)}`}`],
