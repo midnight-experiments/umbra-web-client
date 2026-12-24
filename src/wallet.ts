@@ -809,13 +809,14 @@ export class Wallet {
   }
 
   #context(module: "mod-shielded" | "mod-dust", meter: Meter, log: string[], waitsBeyondCommitted = true): SyncContext {
+    const note = (text: string): void => void log.push(`${module}: ${text}`);
     return {
       platform: this.platform,
-      client: new ModuleClient(this.server, module, this.platform.fetch, meter, { waitsBeyondCommitted }),
+      client: new ModuleClient(this.server, module, this.platform.fetch, meter, { waitsBeyondCommitted, onBusy: note }),
       meter,
       keys: this.keys,
       options: this.options,
-      log: (text) => log.push(`${module}: ${text}`),
+      log: note,
     };
   }
 

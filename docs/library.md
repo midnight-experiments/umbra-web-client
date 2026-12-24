@@ -189,6 +189,9 @@ own; a **sync** runs it with its PIR calls forced, on the user's request (openin
    candidate no call has read; Dust, such a candidate, a chain whose last coin a new spend entry names, or a change to
    one of its own Night records. Each file held from byte 0 is checked against the manifest's `etag` before the calls.
    `generation-paths`, changed in place, is read as of T with the manifest's `etag` in `If-Match`.
+   A PIR call refused `503 server-busy` is sent again as it was, at T, after the answer's `Retry-After` (2 seconds
+   without one, 10 at most) and up to as much again at random; refused 11 times, the module's pass fails and the report
+   says the server is busy. `503 height-busy` sends both modules to a newer T, as `410` does.
    An update with nothing to read sends no manifest, no masks and no call. The server then sees calls after some
    updates and not others, and learns that the wallet found something since its last update.
    A module makes these calls once a run: when the other module's refusal moves T after it made them, its files move

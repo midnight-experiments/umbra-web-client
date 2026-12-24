@@ -89,6 +89,30 @@ export const HEIGHT_AHEAD_STEPS: readonly number[] = [1, 2, 4, 8, 10];
 /** The wait before the `waits`-th asking again (from 0) of a read refused `409 height-ahead`, in ms. */
 export const heightAheadWait = (firstMs: number, waits: number): number => firstMs * HEIGHT_AHEAD_STEPS[Math.min(waits, HEIGHT_AHEAD_STEPS.length - 1)]!;
 
+/**
+ * A call the server refused `503 server-busy` every time it was sent: once, then {@link BUSY_RETRIES} times more. No
+ * other height would be answered sooner, so nothing is read again for it: the update ends with it.
+ */
+export class ServerBusy extends Error {
+  override readonly name = "ServerBusy";
+  constructor(
+    /** What was asked: "a call to commitments". */
+    readonly what: string,
+    readonly refusals: number,
+  ) {
+    super(`the server is busy: it refused ${what} ${refusals} times (503 server-busy); try again later`);
+  }
+}
+
+/** The times a call refused `503 server-busy` is sent again: 20 to 40 seconds of waits at the server's 2 seconds. */
+export const BUSY_RETRIES = 10;
+
+/**
+ * The wait before a call refused `503 server-busy` is sent again, in ms: the answer's `Retry-After` (2 seconds without
+ * one, 10 at most) and up to as much again at random, so wallets refused at one moment do not all come back at one.
+ */
+export const busyWait = (retryAfterSeconds: number | undefined, random: () => number = Math.random): number => Math.min(10, retryAfterSeconds ?? 2) * 1000 * (1 + random());
+
 /** A read as of a height: the height, and how it waits while the server has not reached it. */
 export interface AsOf {
   readonly height: number;
@@ -105,6 +129,8 @@ export interface ModuleClientOptions {
    * {@link TargetAhead} at once.
    */
   readonly waitsBeyondCommitted?: boolean;
+  /** Told of each wait of a call the server refused `503 server-busy`, for the sync's log. */
+  readonly onBusy?: (text: string) => void;
 }
 
 /** An error of UmbraDB's own, `{ error: { code, message } }`, or an answer the wallet cannot read. */
@@ -218,6 +244,7 @@ export class ModuleClient {
   readonly #base: string;
   readonly #fetch: typeof fetch;
   readonly #meter: Meter;
+  readonly #onBusy: ((text: string) => void) | undefined;
   /** Whether a read as of a height above the server's committed height is waited for ({@link ModuleClientOptions}). */
   readonly waitsBeyondCommitted: boolean;
   /** The area the module's routes are served under: the first part of every path but the ledger parameters'. */
@@ -235,6 +262,7 @@ export class ModuleClient {
     this.#meter = meter;
     this.area = SYNC_AREA[module];
     this.waitsBeyondCommitted = options.waitsBeyondCommitted ?? true;
+    this.#onBusy = options.onBusy;
   }
 
   async #send(method: "GET" | "POST", path: string, init: { headers?: Record<string, string>; body?: Uint8Array } = {}): Promise<{ response: Response; started: number }> {
@@ -462,10 +490,26 @@ export class ModuleClient {
     return this.#bytes("GET", `${this.area}/${height}/masks/${name}/${table}/${block}?genesis=${genesis}`, {}, [200], `masks of ${name} ${table}/${block}`);
   }
 
-  /** A call to a name's tables at a height: the body is the requests, the answer one answer a request. */
-  query(height: number, name: string, genesis: string, body: Uint8Array, counts?: string): Promise<Uint8Array> {
+  /**
+   * A call to a name's tables at a height: the body is the requests, the answer one answer a request. A call refused
+   * `503 server-busy` (the server is making as many answers as it takes at a time) was not answered at all: the same
+   * bytes are sent again at the same height after {@link busyWait}, {@link BUSY_RETRIES} times at most, then
+   * {@link ServerBusy} is thrown.
+   */
+  async query(height: number, name: string, genesis: string, body: Uint8Array, counts?: string): Promise<Uint8Array> {
     const path = `${this.area}/${height}/query/${name}?genesis=${genesis}${counts === undefined ? "" : `&counts=${counts}`}`;
-    return this.#bytes("POST", path, { headers: { "content-type": "application/octet-stream" }, body }, [200], `a call to ${name}`);
+    const what = `a call to ${name}`;
+    for (let refusals = 1; ; refusals++) {
+      try {
+        return await this.#bytes("POST", path, { headers: { "content-type": "application/octet-stream" }, body }, [200], what);
+      } catch (error) {
+        if (!(error instanceof Refusal) || error.code !== "server-busy") throw error;
+        if (refusals > BUSY_RETRIES) throw new ServerBusy(what, refusals);
+        const wait = busyWait(error.retryAfterSeconds);
+        this.#onBusy?.(`${what}: 503 server-busy; sent again in ${(wait / 1000).toFixed(1)} s`);
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
   }
 
   /** The ledger parameters route, `GET /chain/parameters` (`common/parameters.md`). */
