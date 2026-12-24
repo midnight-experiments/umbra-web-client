@@ -27,6 +27,8 @@ export const UNSHIELDED_MODULE = "mod-unshielded";
 export const UNSHIELDED_AREA = "unshielded";
 /** The topic of each block's changes, filtered by address. */
 export const UNSHIELDED_TOPIC = "unshielded.changes";
+/** The most rows the server gives in a page. A read of a whole list asks for it: a request with no limit gets a short page. */
+export const UNSHIELDED_PAGE_LIMIT = 1_000;
 
 /** One unshielded output as the routes give it. */
 export interface UnshieldedRow {

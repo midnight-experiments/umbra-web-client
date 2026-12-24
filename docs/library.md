@@ -275,7 +275,8 @@ that is one committed height:
 
 `mod-unshielded` answers by address (`src/net/unshielded.ts`): `GET /unshielded/outputs?address=mn_addr_…`
 gives every output of the address, spent or not, in creation order, and `/unshielded/changes?address=mn_addr_…&since=H` the
-outputs created or spent above height H. Both answer `{ height, hash, outputs, nextCursor }` in pages. A pass of
+outputs created or spent above height H. Both answer `{ height, hash, outputs, nextCursor }` in pages; the wallet
+asks for the longest the server gives, `limit=1000`, on every page. A pass of
 `changes` gives an output created and spent above H twice, the same row both times.
 
 | When | What is read |
