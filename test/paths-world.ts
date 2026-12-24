@@ -134,6 +134,8 @@ export class PathsWorld {
   readonly time = BigInt(Math.floor(Date.now() / 1000));
   /** Calls answered `500` while this says so. */
   failing?: (area: "shielded" | "dust", name: string) => boolean;
+  /** Calls refused `503` with the code this gives, `server-busy` or `height-busy`, and a `Retry-After` of 10 ms. */
+  busy?: (area: "shielded" | "dust", name: string, height: number) => "server-busy" | "height-busy" | undefined;
   /** Calls answered with cells of zeros (an answer whose records fail their check) while this says so. */
   wrong?: (area: "shielded" | "dust", name: string) => boolean;
   /** Every route of `mod-dust` answered `404` while this is set: the server no longer serves it. */
@@ -398,6 +400,12 @@ export class PathsWorld {
       const body = new Uint8Array(init?.body as Uint8Array);
       const t = this.#at(height)[area].manifest[name] as { rows: number };
       const query = { area, height, name, requests: body.length / requestBytes(IPIR_SP_1, t.rows) };
+      const busy = this.busy?.(area, name, height);
+      if (busy !== undefined) {
+        this.queries.push({ ...query, status: 503 });
+        const headers = { "content-type": "application/json", "retry-after": "0.01", "x-umbra-height": String(this.height) };
+        return new Response(JSON.stringify({ code: busy, message: "the stand-in is busy", latest: this.height, manifest: `/${area}/${this.height}/manifest` }), { status: 503, headers });
+      }
       if (this.failing?.(area, name) === true) {
         this.queries.push({ ...query, status: 500 });
         return new Response(JSON.stringify({ code: "internal", message: "the stand-in fails this call" }), { status: 500, headers: { "content-type": "application/json" } });

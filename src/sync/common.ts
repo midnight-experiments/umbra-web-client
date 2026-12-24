@@ -97,9 +97,9 @@ export function due(foundAt: number | undefined, now: number | undefined, delay:
 }
 
 /**
- * The target height T is no longer served as the update needs it: it left the server's window (`410 height-gone`), or
- * a file's bytes of T are gone (`spends`, `generation-paths` changed since). The whole update, both modules, starts
- * again at a newer T, every file read as of it.
+ * The target height T is no longer served as the update needs it: it left the server's window (`410 height-gone`), a
+ * file's bytes of T are gone (`spends`, `generation-paths` changed since), or the server has no room to prepare T's
+ * tables again (`503 height-busy`). The whole update, both modules, starts again at a newer T, every file read as of it.
  */
 export class TargetGone extends Error {
   override readonly name = "TargetGone";
@@ -121,9 +121,12 @@ export function targetGone(error: unknown, target: number): TargetGone | undefin
   if (error instanceof TargetAhead) return new TargetGone(target, error.served, error.message, true);
   if (error instanceof MovedOn) return new TargetGone(target, undefined, `${error.message}: its bytes of height ${target} changed between two answers`);
   if (!(error instanceof Refusal)) return undefined;
-  if (error.code === "height-ahead" || error.code === "not-ready" || error.code === "chain-changed" || error.code === "era-changed") return undefined;
+  // `503 server-busy` holds at every height: a newer one is refused as this one is.
+  if (error.code === "height-ahead" || error.code === "not-ready" || error.code === "chain-changed" || error.code === "era-changed" || error.code === "server-busy") return undefined;
   // `410 height-gone`, and `410 file-changed`: a file rewritten since T (`spends`, `generation-paths`), whose bytes of T
-  // are not kept, refused naming the latest height. Any other refusal naming a latest height is taken the same way.
+  // are not kept, refused naming the latest height. `503 height-busy`: the server would have to prepare the tables of an
+  // older height again and has no room to, which the latest never needs. Any other refusal naming a latest height is
+  // taken the same way.
   if (error.status === 410 || error.code === "height-gone" || error.latest !== null) return new TargetGone(target, error.latest ?? undefined, `height ${target}: ${error.message}`);
   return undefined;
 }
