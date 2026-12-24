@@ -67,6 +67,8 @@ class MockUnshielded {
   readonly rows: ChainRow[] = [];
   /** Each request as its route, its `since`, whether it had a cursor, and its status. */
   readonly requests: string[] = [];
+  /** Each request's `limit`, as sent; null where it gave none. */
+  readonly limits: (string | null)[] = [];
   /** Called after each answer of a page with how many so far: a test moves the chain there. */
   afterAnswer?: (answers: number) => void;
   /** Answers the nth request (from 1) with a `500`. */
@@ -126,6 +128,7 @@ class MockUnshielded {
     const line = `${route}${since === null ? "" : ` since=${since}`}${cursor === null ? "" : " cursor"}`;
     const answer = (status: number, body: unknown): Response => {
       this.requests.push(`${line} ${status}`);
+      this.limits.push(query.get("limit"));
       return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     };
     if (!this.served) return answer(404, { error: { code: "not-found", message: url.pathname } });
@@ -187,6 +190,8 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     };
     const read = await readUnshielded(client, wallet);
     expect(mock.requests).toEqual(["outputs 200", "outputs cursor 200", "outputs cursor 200", "changes since=20 200"]);
+    // The first page and the later ones ask for the longest page the server gives.
+    expect(mock.limits).toEqual(["1000", "1000", "1000", "1000"]);
     // Five rows as of 20, and block 21's two: the output it spent, the one it created.
     expect(read).toEqual({ kind: "outputs", pages: 4, rows: 7, changed: 7, height: 21 });
     expect(wallet.state.height).toBe(21);
@@ -221,6 +226,7 @@ describe("the unshielded outputs of an address, read from the routes", () => {
     mock.create(23, 0, 7n);
     const read = await readUnshielded(client, wallet);
     expect(mock.requests.slice(first)).toEqual(["changes since=20 200", "changes since=20 cursor 200"]);
+    expect(mock.limits.slice(first)).toEqual(["1000", "1000"]);
     expect(read).toEqual({ kind: "changes", pages: 2, rows: 3, changed: 3, height: 23 });
     expect(wallet.state.outputs).toHaveLength(4);
     expect(wallet.state.outputs[0]).toMatchObject({ intentHash: a.intentHash, spentHeight: 22, spentTxIndex: 4 });
@@ -336,6 +342,7 @@ describe("the block time and the Dust flag of rows that lack them (Decision 10)"
     wallet.apply([{ intentHash: genesis.intentHash, outputNo: genesis.outputNo, tokenType: NIGHT, value: 60n, height: 0, txIndex: 0, blockTime: null, spentHeight: null, spentTxIndex: null }]);
     expect(await readBlockTimes(client, wallet, [genesis])).toBe(1);
     expect(mock.requests.slice(from + 2)).toEqual(["outputs 200", "outputs cursor 200", "outputs cursor 200"]);
+    expect(mock.limits.slice(from)).toEqual(["1000", "1000", "1000", "1000", "1000"]);
   });
 });
 

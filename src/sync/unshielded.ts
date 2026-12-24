@@ -19,7 +19,7 @@
  *   of what can be spent.
  */
 
-import { SinceAhead, type UnshieldedChanges, type UnshieldedClient, type UnshieldedPage, type UnshieldedRow } from "../net/unshielded.js";
+import { SinceAhead, UNSHIELDED_PAGE_LIMIT, type UnshieldedChanges, type UnshieldedClient, type UnshieldedPage, type UnshieldedRow } from "../net/unshielded.js";
 import { saveUnder, type Storage } from "../storage/storage.js";
 
 /** A row the wallet holds: the server's, and the wallet's own mark. */
@@ -212,16 +212,16 @@ export class UnshieldedWallet {
   }
 }
 
-/** Every page of a pass, from the first to the one with no cursor. */
-async function everyPage(page: (cursor: string | undefined) => Promise<UnshieldedPage>): Promise<{ readonly height: number; readonly hash: string; readonly rows: UnshieldedRow[]; readonly pages: number }> {
-  const first = await page(undefined);
+/** Every page of a pass, from the first to the one with no cursor, each asked for at the longest the server gives. */
+async function everyPage(page: (cursor: string | undefined, limit: number) => Promise<UnshieldedPage>): Promise<{ readonly height: number; readonly hash: string; readonly rows: UnshieldedRow[]; readonly pages: number }> {
+  const first = await page(undefined, UNSHIELDED_PAGE_LIMIT);
   const rows = [...first.outputs];
   const seen = new Set<string>();
   let pages = 1;
   for (let cursor = first.nextCursor; cursor !== null; pages++) {
     if (seen.has(cursor)) throw new Error("the server gave the same cursor twice: the pages do not end");
     seen.add(cursor);
-    const next = await page(cursor);
+    const next = await page(cursor, UNSHIELDED_PAGE_LIMIT);
     rows.push(...next.outputs);
     cursor = next.nextCursor;
   }
@@ -240,8 +240,8 @@ export async function readUnshielded(client: UnshieldedClient, wallet: Unshielde
   const since = wallet.state.height;
   let read: UnshieldedRead;
   if (since === null) {
-    const all = await everyPage((cursor) => client.outputs(address, cursor));
-    const after = await everyPage((cursor) => client.changes(address, all.height, cursor));
+    const all = await everyPage((cursor, limit) => client.outputs(address, cursor, limit));
+    const after = await everyPage((cursor, limit) => client.changes(address, all.height, cursor, limit));
     // The rows of a first read are the wallet's rows: marks of an earlier state are kept by their key.
     const marks = new Map(wallet.state.outputs.flatMap((o) => (o.sentIn === undefined ? [] : [[outputKey(o), o.sentIn] as const])));
     wallet.state.outputs = [];
@@ -254,7 +254,7 @@ export async function readUnshielded(client: UnshieldedClient, wallet: Unshielde
     wallet.state.hash = after.hash;
     read = { kind: "outputs", pages: all.pages + after.pages, rows: all.rows.length + after.rows.length, changed, height: after.height };
   } else {
-    const got = await everyPage((cursor) => client.changes(address, since, cursor));
+    const got = await everyPage((cursor, limit) => client.changes(address, since, cursor, limit));
     // A frame may have moved the synced height past this answer's while it was read: its rows are still applied.
     let changed = wallet.apply(got.rows);
     if (got.height >= (wallet.state.height ?? 0)) {
@@ -265,7 +265,7 @@ export async function readUnshielded(client: UnshieldedClient, wallet: Unshielde
     // The block times a frame's rows came without: only the outputs route gives them. Nothing else of its rows is taken.
     const timeless = wallet.timeless();
     if (timeless.length > 0) {
-      const all = await everyPage((cursor) => client.outputs(address, cursor));
+      const all = await everyPage((cursor, limit) => client.outputs(address, cursor, limit));
       pages += all.pages;
       const times = new Map(all.rows.map((row) => [outputKey(row), row.blockTime]));
       const wanted = new Set(timeless.map(outputKey));
@@ -301,7 +301,7 @@ export async function readBlockTimes(client: UnshieldedClient, wallet: Unshielde
   if (missing.length === 0) return 0;
   const address = wallet.addressText;
   const lowest = Math.min(...missing.map((o) => o.height));
-  const got = await everyPage((cursor) => (lowest === 0 ? client.outputs(address, cursor) : client.changes(address, lowest - 1, cursor)));
+  const got = await everyPage((cursor, limit) => (lowest === 0 ? client.outputs(address, cursor, limit) : client.changes(address, lowest - 1, cursor, limit)));
   const given = new Map(got.rows.map((r) => [outputKey(r), r]));
   let filled = 0;
   wallet.state.outputs = wallet.state.outputs.map((o) => {
